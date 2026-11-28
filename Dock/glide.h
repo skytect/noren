@@ -20,6 +20,12 @@ void NORGlideLayout(NSData *frames, NSSet<NSNumber *> *skip);
 // 0 to its own size at 1, eased out. Without motion it stays its own size.
 void NORGlideGrow(uint32_t window, double progress);
 
+// Puts each window on screen, but those gliding, back where it is: its transform the one its
+// frame gives it. A transform the Dock set stays only while the Dock runs; when the Dock restarts,
+// the window server resets it to none, which shows the window at the screen's corner, and the app
+// moving it later shifts that wrong place along. Run as the payload starts, and on its sweep.
+void NORGlideRepair(void);
+
 // A window of the Dock's at `frame`, in the window server's global coordinates, at `level` and
 // `subLevel`, drawn through *context at `resolution` pixels a point; clicks go through it to what
 // is under it, and it has no shadow. 0 when the window server makes none.

@@ -349,6 +349,9 @@ __attribute__((constructor)) static void NORDockPayloadStart(void) {
   gFades = [NSMutableDictionary dictionary];
   if (NORGlideStart(skyLight, gConnection, gQueue)) {
     NORShadeStart(gQueue);
+    dispatch_async(gQueue, ^{
+      NORGlideRepair();
+    });
   } else {
     NSLog(@"noren: SkyLight calls not found; windows move without motion, and none is dimmed");
   }
@@ -376,6 +379,7 @@ __attribute__((constructor)) static void NORDockPayloadStart(void) {
       if (![tagged containsObject:number]) TurnOffShadow(number.unsignedIntValue);
     }
     [tagged setSet:onScreen];
+    NORGlideRepair();
   });
   dispatch_resume(sweep);
   // The timer lives as long as the Dock

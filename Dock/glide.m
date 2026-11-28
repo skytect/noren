@@ -80,6 +80,7 @@ typedef CGError (*SLSTransactionSetWindowTransformFunction)(CFTypeRef, uint32_t,
                                                              CGAffineTransform);
 typedef CGError (*SLSTransactionOrderWindowGroupFunction)(CFTypeRef, uint32_t, int, uint32_t);
 typedef CGError (*SLSTransactionSetWindowSystemAlphaFunction)(CFTypeRef, uint32_t, float);
+typedef CGError (*SLSGetWindowTransformFunction)(int, uint32_t, CGAffineTransform *);
 
 static SLSGetWindowBoundsFunction gGetBounds;
 static SLSGetWindowLevelFunction gGetLevel;
@@ -102,6 +103,7 @@ static SLSTransactionCommitFunction gCommit;
 static SLSTransactionSetWindowTransformFunction gSetTransform;
 static SLSTransactionOrderWindowGroupFunction gOrderGroup;
 static SLSTransactionSetWindowSystemAlphaFunction gSetSystemAlpha;
+static SLSGetWindowTransformFunction gGetTransform;
 
 // A window gliding under its cover
 @interface NORGlide : NSObject {
@@ -572,6 +574,40 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   StartTicking();
 }
 
+void NORGlideRepair(void) {
+  // Started (NORGlideStart), or the calls below are not there
+  if (!gGlides) return;
+  pid_t dock = getpid();
+  NSArray<NSDictionary *> *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+      kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+  CFTypeRef transaction = NULL;
+  for (NSDictionary *info in windows) {
+    // The Dock's own windows (covers, shades) are where they are drawn
+    if ([info[(id)kCGWindowLayer] intValue] != 0 || [info[(id)kCGWindowOwnerPID] intValue] == dock) {
+      continue;
+    }
+    uint32_t window = [info[(id)kCGWindowNumber] unsignedIntValue];
+    if (gGlides[@(window)]) continue;
+    CGRect frame;
+    CGAffineTransform now;
+    if (gGetBounds(gConnection, window, &frame) != kCGErrorSuccess ||
+        gGetTransform(gConnection, window, &now) != kCGErrorSuccess) {
+      continue;
+    }
+    CGAffineTransform own = Showing(frame, frame);
+    if (fabs(now.a - own.a) < 0.001 && fabs(now.d - own.d) < 0.001 && fabs(now.b) < 0.001 &&
+        fabs(now.c) < 0.001 && fabs(now.tx - own.tx) < 0.5 && fabs(now.ty - own.ty) < 0.5) {
+      continue;
+    }
+    if (!transaction) transaction = gTransactionCreate(gConnection);
+    if (!transaction) return;
+    gSetTransform(transaction, window, 0, 0, own);
+  }
+  if (!transaction) return;
+  gCommit(transaction, 0);
+  CFRelease(transaction);
+}
+
 void NORGlideGrow(uint32_t window, double progress) {
   CGRect frame;
   if (gGetBounds(gConnection, window, &frame) != kCGErrorSuccess) return;
@@ -614,11 +650,12 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gSetTransform = dlsym(skyLight, "SLSTransactionSetWindowTransform");
   gOrderGroup = dlsym(skyLight, "SLSTransactionOrderWindowGroup");
   gSetSystemAlpha = dlsym(skyLight, "SLSTransactionSetWindowSystemAlpha");
+  gGetTransform = dlsym(skyLight, "SLSGetWindowTransform");
   if (!gGetBounds || !gGetLevel || !gGetSubLevel || !gCapture || !gNewRegion || !gEmptyRegion ||
       !gNewWindow || !gReleaseWindow || !gOrderWindow || !gSetEventShape || !gSetTags ||
       !gSetOpacity || !gSetResolution ||
       !gSetLevel || !gSetSubLevel || !gContextCreate || !gTransactionCreate || !gCommit ||
-      !gSetTransform || !gOrderGroup || !gSetSystemAlpha) {
+      !gSetTransform || !gOrderGroup || !gSetSystemAlpha || !gGetTransform) {
     return NO;
   }
   gConnection = connection;
