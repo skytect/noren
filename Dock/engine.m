@@ -39,6 +39,8 @@ static _Atomic pid_t gNoren;
 static dispatch_source_t gNorenExit;
 // Windows the engine has changed from how their app left them: hidden, transformed or covered
 static NSMutableSet<NSNumber *> *gChanged;
+// Windows the engine ordered out of the window list (HideMethod orderedOut)
+static NSMutableSet<NSNumber *> *gOrderedOut;
 // Covers up, by window id
 static NSMutableDictionary<NSNumber *, NORCover *> *gCovered;
 // The system alpha the engine gave each window it did not leave at 1, by window id: the cover's
@@ -98,6 +100,7 @@ static void Restore(void) {
     if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) continue;
     SLSTransactionSetWindowTransform(transaction, window, 0, 0, NORShowing(frame, frame));
     SLSTransactionSetWindowSystemAlpha(transaction, window, 1);
+    if ([gOrderedOut containsObject:key]) SLSTransactionOrderWindowGroup(transaction, window, 1, 0);
     SetTagged(window, NO);
   }
   SLSTransactionCommit(transaction, 0);
@@ -105,6 +108,7 @@ static void Restore(void) {
   for (NORCover *cover in gCovered.objectEnumerator) NORCoverRelease(cover);
   [gCovered removeAllObjects];
   [gChanged removeAllObjects];
+  [gOrderedOut removeAllObjects];
   [gAlpha removeAllObjects];
 }
 
@@ -179,6 +183,11 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
     }
     if (op.changes & NOROpOrder) {
       SLSTransactionOrderWindowGroup(transaction, op.window, op.order, op.relative);
+      if (op.order == 0) {
+        [gOrderedOut addObject:key];
+      } else {
+        [gOrderedOut removeObject:key];
+      }
     }
     if (op.changes & NOROpAlpha) {
       gAlpha[key] = op.alpha < 1 ? @(op.alpha) : nil;
@@ -242,6 +251,7 @@ void NOREngineTell(NORFact fact) {
       NORCoverRelease(gCovered[@(fact.window)]);
       [gCovered removeObjectForKey:@(fact.window)];
       [gChanged removeObject:@(fact.window)];
+      [gOrderedOut removeObject:@(fact.window)];
       [gAlpha removeObjectForKey:@(fact.window)];
     }
     BOOL due = gFacts.length == 0;
@@ -260,6 +270,7 @@ void NOREngineStart(int connection, dispatch_queue_t queue, BOOL covers) {
   gQueue = queue;
   gCovers = covers;
   gChanged = [NSMutableSet set];
+  gOrderedOut = [NSMutableSet set];
   gCovered = [NSMutableDictionary dictionary];
   gAlpha = [NSMutableDictionary dictionary];
   gFacts = [NSMutableData data];
