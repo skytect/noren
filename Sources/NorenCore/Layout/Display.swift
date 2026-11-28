@@ -83,10 +83,10 @@ public struct Display: Equatable, Sendable, Codable {
 
   /// The gap between stacked workspaces: a tenth of the display's height (niri `workspace_gap`,
   /// monitor.rs:1377-1381).
-  var workspaceStride: Double { spec.frame.height * 1.1 }
+  public var workspaceStride: Double { spec.frame.height * 1.1 }
 
   /// The workspace index shown at the top of the display at `time`, fractional mid-switch.
-  func renderIndex(at time: Double) -> Double {
+  public func renderIndex(at time: Double) -> Double {
     switch switching {
     case .still: Double(activeWorkspace)
     case .moving(let spring): spring.value(at: time)
