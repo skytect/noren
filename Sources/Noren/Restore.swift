@@ -383,23 +383,14 @@ final class Restore: Part {
   /// the main thread: Accessibility waits on the app, which may be slow to answer.
   @concurrent
   private nonisolated static func closeWindow(_ native: CGWindowID, of pid: pid_t) async -> Bool {
-    let app = AXUIElementCreateApplication(pid)
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-      let windows = value as? [AXUIElement]
+    guard let window = WindowElement.of(native, pid: pid) else { return false }
+    var button: CFTypeRef?
+    guard
+      AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button)
+        == .success, let button, CFGetTypeID(button) == AXUIElementGetTypeID()
     else { return false }
-    for window in windows {
-      var found: CGWindowID = 0
-      guard _AXUIElementGetWindow(window, &found) == .success, found == native else { continue }
-      var button: CFTypeRef?
-      guard
-        AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button)
-          == .success, let button, CFGetTypeID(button) == AXUIElementGetTypeID()
-      else { return false }
-      return AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
-        == .success
-    }
-    return false
+    return AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
+      == .success
   }
 
   /// The app is done: shown again, and once the last is, snapshots resume

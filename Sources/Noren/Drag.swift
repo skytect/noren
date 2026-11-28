@@ -253,7 +253,7 @@ nonisolated private final class Mover: @unchecked Sendable {
     self.pid = pid
     Self.queue.async { [self] in
       port = CFMessagePortCreateRemote(nil, NOR_DOCK_PORT as CFString)
-      element = Accessibility.shared.element(window, of: pid)
+      element = WindowElement.of(window, pid: pid, timeout: 0.1)
       raise()
     }
   }
@@ -319,19 +319,6 @@ nonisolated private final class Accessibility: @unchecked Sendable {
   /// The apps whose AXEnhancedUserInterface was turned off for a drag, to turn back on
   private var enhanced: Set<pid_t> = []
 
-  func element(_ window: CGWindowID, of pid: pid_t) -> AXUIElement? {
-    let app = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(app, 0.1)
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-      let windows = value as? [AXUIElement]
-    else { return nil }
-    return windows.first { element in
-      var found: CGWindowID = 0
-      return _AXUIElementGetWindow(element, &found) == .success && found == window
-    }
-  }
-
   func move(_ element: AXUIElement, of pid: pid_t, to point: CGPoint) {
     let app = AXUIElementCreateApplication(pid)
     var on: CFTypeRef?
@@ -342,9 +329,7 @@ nonisolated private final class Accessibility: @unchecked Sendable {
       AXUIElementSetAttributeValue(app, Self.enhancedUserInterface as CFString, kCFBooleanFalse)
       enhanced.insert(pid)
     }
-    var position = point
-    guard let value = AXValueCreate(.cgPoint, &position) else { return }
-    AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
+    WindowElement.move(element, to: point)
   }
 
   /// Turns the app's AXEnhancedUserInterface back on, if a drag turned it off
