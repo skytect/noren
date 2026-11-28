@@ -216,8 +216,15 @@ static void SetTarget(NORGlide *glide, CGRect frame) {
   glide->target[3] = frame.size.height;
 }
 
-static void Aim(NORGlide *glide, CGRect frame) {
+// Aims `glide` at `frame`. A glide `starting` sets off at the speed that has it ease out from its
+// first frame (a critically damped spring at rest would ease in, which reads as a delay); one under
+// way keeps its speed.
+static void Aim(NORGlide *glide, CGRect frame, BOOL starting) {
   SetTarget(glide, frame);
+  if (starting) {
+    double omega = 2 * M_PI / NOR_GLIDE_RESPONSE;
+    for (int i = 0; i < 4; i++) glide->speed[i] = -omega * (glide->now[i] - glide->target[i]);
+  }
   CGRect real;
   glide->aimedFrom = gGetBounds(gConnection, glide->window, &real) == kCGErrorSuccess ? real : frame;
   glide->realAimed = NO;
@@ -424,7 +431,7 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     if (glide) {
       // Under way: on from where its cover is
       glide->kind = move.kind;
-      Aim(glide, move.to);
+      Aim(glide, move.to, NO);
       continue;
     }
     planned[captures++] = move;
@@ -458,7 +465,7 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     NORGlide *under = gGlides[@(planned[i].window)];
     if (under) Finish(under);
     glide->kind = planned[i].kind;
-    Aim(glide, planned[i].to);
+    Aim(glide, planned[i].to, YES);
     gGlides[@(planned[i].window)] = glide;
     [started addObject:glide];
   }
@@ -485,7 +492,8 @@ void NORGlideGrow(uint32_t window, double progress) {
     // The glide's spring, from kGrowFrom to 1 over the fade
     double omega = 2 * M_PI / NOR_GLIDE_RESPONSE;
     double t = progress * NOR_FADE;
-    double scale = 1 - (1 - kGrowFrom) * (1 + omega * t) * exp(-omega * t);
+    // Setting off at speed, as a glide does (Aim)
+    double scale = 1 - (1 - kGrowFrom) * exp(-omega * t);
     shown = CGRectInset(frame, frame.size.width * (1 - scale) / 2,
                         frame.size.height * (1 - scale) / 2);
   }

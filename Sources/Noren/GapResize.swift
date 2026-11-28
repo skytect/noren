@@ -3,6 +3,9 @@
 // that lands on no window, and the drag after it; each move becomes `aerospace resize` on the
 // window left of or above the gap, which AeroSpace takes from or gives to its neighbours. Moves
 // come faster than AeroSpace answers, so they add up while a resize is under way and go as one.
+// A resize that leaves a window spilling over its neighbour, its app keeping it at the least size
+// it allows, is taken back (NorenCore/TileOverlap), and the gap goes no further that way until the
+// drag turns back.
 //
 // Over a gap the pointer is a resize arrow. Only the app under the pointer may set the cursor, the
 // desktop here, unless the window server lets noren's connection set it in the background
@@ -25,6 +28,8 @@ final class GapResize {
   private var resizing: (hit: GapHit, last: CGPoint)?
   /// Points dragged and not yet sent to AeroSpace
   private var pending = CGVector.zero
+  /// The way, -1 or 1 on each axis, the gap can go no further: an app's least size is there
+  private var stopped = CGVector.zero
   /// Sending `pending`, nil when nothing is
   private var sending: Task<Void, Never>?
   /// Whether noren set the cursor, and so must give it back
@@ -79,14 +84,21 @@ final class GapResize {
   func drag(to point: CGPoint) {
     guard let (hit, last) = resizing else { return }
     resizing = (hit, point)
-    pending.dx += hit.width == nil ? 0 : point.x - last.x
-    pending.dy += hit.height == nil ? 0 : point.y - last.y
+    let dx = hit.width == nil ? 0 : point.x - last.x
+    let dy = hit.height == nil ? 0 : point.y - last.y
+    // Turning back lets the gap go again; on towards an app's least size it stays
+    if dx != 0, dx.sign != stopped.dx.sign || stopped.dx == 0 { stopped.dx = 0 }
+    if dy != 0, dy.sign != stopped.dy.sign || stopped.dy == 0 { stopped.dy = 0 }
+    if stopped.dx == 0 { pending.dx += dx }
+    if stopped.dy == 0 { pending.dy += dy }
     showCursor(for: hit)
     if sending == nil { send(hit) }
   }
 
   func end() {
     resizing = nil
+    pending = .zero
+    stopped = .zero
     hover(at: Self.pointer)
   }
 
@@ -99,20 +111,49 @@ final class GapResize {
         guard dx != 0 || dy != 0 else { break }
         pending.dx -= dx
         pending.dy -= dy
-        if let id = hit.width, dx != 0 { await resize(id, "width", dx) }
-        if let id = hit.height, dy != 0 { await resize(id, "height", dy) }
+        if let id = hit.width, dx != 0, await !resize(id, "width", dx) {
+          stopped.dx = dx > 0 ? 1 : -1
+          pending.dx = 0
+        }
+        if let id = hit.height, dy != 0, await !resize(id, "height", dy) {
+          stopped.dy = dy > 0 ? 1 : -1
+          pending.dy = 0
+        }
       }
       sending = nil
     }
   }
 
-  private func resize(_ window: UInt32, _ dimension: String, _ by: CGFloat) async {
-    let amount = (by > 0 ? "+" : "-") + String(Int(abs(by)))
+  /// Resizes `window` by `by` points; false when that went past an app's least size and was taken
+  /// back
+  private func resize(_ window: UInt32, _ dimension: String, _ by: CGFloat) async -> Bool {
+    let windows = tiled.map(\.nativeId)
+    let before = WindowFrames.of(windows)
     do {
-      _ = try await aeroSpace.run(["resize", "--window-id", String(window), dimension, amount])
+      _ = try await aeroSpace.run(
+        ["resize", "--window-id", String(window), dimension, Self.amount(by)])
+      let after = await Self.settled(windows)
+      guard
+        TileOverlap.grew(
+          from: windows.compactMap { before[$0] }, to: windows.compactMap { after[$0] })
+      else { return true }
+      _ = try await aeroSpace.run(
+        ["resize", "--window-id", String(window), dimension, Self.amount(-by)])
+      return false
     } catch {
       log.error("could not resize window \(window): \(error, privacy: .public)")
+      return true
     }
+  }
+
+  private static func amount(_ by: CGFloat) -> String {
+    (by > 0 ? "+" : "-") + String(Int(abs(by)))
+  }
+
+  /// WindowFrames.settled, off the main thread: it waits
+  @concurrent
+  private nonisolated static func settled(_ windows: [CGWindowID]) async -> [CGWindowID: CGRect] {
+    WindowFrames.settled(windows)
   }
 
   /// Shows the resize arrow over a gap, and gives the cursor back once off it

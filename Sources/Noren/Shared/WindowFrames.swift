@@ -1,10 +1,15 @@
 // Windows' frames as the window server has them now, by window id, for the ones on screen.
 // CGWindowListCreateDescriptionFromArray takes the ids themselves as the array's values, not
-// numbers.
+// numbers. After AeroSpace is asked to resize, each app takes the new frame in its own time:
+// settled(_:) waits for the frames to hold still.
 import CoreGraphics
 import Foundation
 
-enum WindowFrames {
+nonisolated enum WindowFrames {
+  /// How often, and how long at most, settled(_:) looks
+  private static let settleLook: TimeInterval = 0.015
+  private static let settleLimit: TimeInterval = 0.2
+
   static func of(_ windows: [CGWindowID]) -> [CGWindowID: CGRect] {
     guard !windows.isEmpty else { return [:] }
     var ids = windows.map { UnsafeRawPointer(bitPattern: UInt($0)) }
@@ -19,6 +24,22 @@ enum WindowFrames {
         let frame = CGRect(dictionaryRepresentation: bounds)
       else { continue }
       frames[id] = frame
+    }
+    return frames
+  }
+
+  /// The frames of `windows` once two looks in a row agree, or as they are after settleLimit.
+  /// Blocks while it waits: callers keep it off the main thread.
+  static func settled(_ windows: [CGWindowID]) -> [CGWindowID: CGRect] {
+    let deadline = Date(timeIntervalSinceNow: settleLimit)
+    // The first look comes after a moment: AeroSpace has only just asked the apps
+    Thread.sleep(forTimeInterval: settleLook)
+    var frames = of(windows)
+    while Date() < deadline {
+      Thread.sleep(forTimeInterval: settleLook)
+      let again = of(windows)
+      if again == frames { break }
+      frames = again
     }
     return frames
   }

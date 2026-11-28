@@ -56,6 +56,15 @@ public struct EdgeResize: Equatable, Sendable {
 
   /// The AeroSpace command's arguments
   public var arguments: [String] {
+    Self.arguments(dimension, points)
+  }
+
+  /// The arguments of the resize that takes this one back
+  public var undo: [String] {
+    Self.arguments(dimension, -points)
+  }
+
+  private static func arguments(_ dimension: Dimension, _ points: Int) -> [String] {
     ["resize", dimension.rawValue, points > 0 ? "+\(points)" : "\(points)"]
   }
 }

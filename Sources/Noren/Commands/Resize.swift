@@ -1,6 +1,8 @@
 // `noren resize ARROW [POINTS]`: the resize keys, moving the edge the arrow points at
 // (NorenCore/EdgeResize) instead of AeroSpace's grow-or-shrink. Bind it in AeroSpace's config,
-// for example `alt-ctrl-h = 'exec-and-forget noren resize left'`.
+// for example `alt-ctrl-h = 'exec-and-forget noren resize left'`. A resize that leaves a window
+// spilling over its neighbour, its app keeping it at the least size it allows, is taken back
+// (NorenCore/TileOverlap): the edge stops there.
 import CoreGraphics
 import Foundation
 import NorenCore
@@ -32,14 +34,22 @@ enum Resize {
       else { return nil }
       return UInt32(fields[0])
     }
-    let frames = WindowFrames.of(tiled + [focused])
+    let windows = Array(Set(tiled + [focused]))
+    let frames = WindowFrames.of(windows)
     guard let frame = frames[focused] else {
       return Commands.fail("noren resize: the focused window is not on screen")
     }
     let resize = EdgeResize(
       arrow, by: points, focused: frame,
       others: tiled.filter { $0 != focused }.compactMap { frames[$0] })
-    return output(aerospace, resize.arguments) == nil ? 1 : 0
+    guard output(aerospace, resize.arguments) != nil else { return 1 }
+    let after = WindowFrames.settled(windows)
+    if TileOverlap.grew(
+      from: windows.compactMap { frames[$0] }, to: windows.compactMap { after[$0] })
+    {
+      _ = output(aerospace, resize.undo)
+    }
+    return 0
   }
 
   /// What `executable` prints, trimmed, or nil when it fails
