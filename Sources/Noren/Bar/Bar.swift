@@ -47,6 +47,9 @@ final class Bar: Part {
   /// order.
   private var following: Task<Void, Never>?
   private var refreshQueued = false
+  /// Counts the workspaces shown before AeroSpace was asked (`show`): a reading begun before the
+  /// latest is older than what the bar shows, and is dropped for a new one
+  private var shownChanges = 0
   /// Brings the bars back over the menu bar once it is left alone.
   private var watch: MenuBarWatch?
   /// Reads AeroSpace again when the focused window's title changes.
@@ -91,11 +94,7 @@ final class Bar: Part {
       redraw()
       return
     case .focusedWorkspaceChanged(let workspace, _):
-      if var state, let screen = state.screen(receiving: workspace) {
-        state.show(workspace, onScreen: screen)
-        self.state = state
-        redraw()
-      }
+      if let screen = state?.screen(receiving: workspace) { show(workspace, onScreen: screen) }
     case .connected:
       readMode()
     default:
@@ -108,10 +107,8 @@ final class Bar: Part {
 
   /// Switches to `workspace` on screen `index`, showing it at once.
   func switchTo(_ workspace: String, onScreen index: Int) {
-    guard var state else { return }
-    state.show(workspace, onScreen: index)
-    self.state = state
-    redraw()
+    guard state != nil else { return }
+    show(workspace, onScreen: index)
     stayPointer(workspace)
     follow { aeroSpace in
       _ = try await aeroSpace.run(["workspace", workspace])
@@ -145,6 +142,15 @@ final class Bar: Part {
   }
 
   // MARK: Drawing
+
+  /// Shows `workspace` on screen `index` before AeroSpace is asked again (BarState.show).
+  private func show(_ workspace: String, onScreen index: Int) {
+    guard var state else { return }
+    state.show(workspace, onScreen: index)
+    self.state = state
+    shownChanges += 1
+    redraw()
+  }
 
   func redraw() {
     for screen in screens {
@@ -215,7 +221,14 @@ final class Bar: Part {
       try? await Task.sleep(for: Self.coalesceDelay)
       refreshQueued = false
       follow { [unowned self] aeroSpace in
+        let changes = shownChanges
         let state = try await Self.readState(aeroSpace)
+        // A workspace was shown meanwhile: this reading may be from before it, and would show the
+        // one left again until the next
+        guard changes == shownChanges else {
+          log.debug("dropped a reading begun before a workspace was shown")
+          return refresh()
+        }
         self.state = state
         redraw()
         titles?.follow(pid: state.focused.flatMap { state.pids[$0.key] })
