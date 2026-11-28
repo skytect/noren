@@ -1,54 +1,47 @@
 import NorenCore
 import Testing
 
+/// Swallowing: a window opened from a terminal takes the terminal window's place.
 @Suite struct SwallowingTests {
-  let ghostty = "com.mitchellh.ghostty"
-  /// The shell (40) under Ghostty (30), and an app (50) the shell started; 60 started by launchd
-  let parents: [Int32: Int32] = [50: 40, 40: 30, 30: 1, 60: 1]
+  static let terminals: Set<String> = ["com.example.terminal"]
+  /// Process 300 (the new window's app) was started by 200, a shell of the terminal 100
+  static func parent(_ pid: Int32) -> Int32? { [300: 200, 200: 100, 100: 1][pid] }
 
-  func window(
-    _ id: UInt32, app pid: Int32, bundleId: String? = nil, layout: String = "h_tiles",
-    on workspace: String = "1"
-  ) -> ListedWindow {
-    ListedWindow(
-      id: id, nativeId: id, layout: layout, workspace: workspace, pid: pid, bundleId: bundleId,
-      appName: "App", title: "")
+  /// A terminal window (1) then a window (2) opened right of it, of the app with process `pid`
+  func model(newPid pid: Int32, terminal: String = "com.example.terminal") -> Model {
+    var model = Model(layout: layout([.open(1), .open(2)]))
+    model.windows[1] = Window(id: 1, pid: 100, bundleID: terminal, appName: "T", title: "")
+    model.windows[2] = Window(
+      id: 2, pid: pid, bundleID: "com.example.viewer", appName: "V", title: "")
+    return model
   }
 
-  func swallowed(_ window: UInt32, among windows: [ListedWindow]) -> UInt32? {
-    Swallowing.swallowed(by: window, among: windows, terminals: [ghostty]) { parents[$0] }?.id
+  @Test func `a window started from the terminal swallows the terminal window before it`() {
+    let swallowed = Swallowing.swallowed(
+      by: 2, in: model(newPid: 300), terminals: Self.terminals, parent: Self.parent)
+
+    #expect(swallowed == 1)
   }
 
-  @Test func `an app started from the terminal swallows the terminal window before it`() {
-    let windows = [window(1, app: 30, bundleId: ghostty), window(2, app: 50)]
+  @Test func `a window of an app the terminal did not start swallows nothing`() {
+    let swallowed = Swallowing.swallowed(
+      by: 2, in: model(newPid: 400), terminals: Self.terminals, parent: Self.parent)
 
-    #expect(swallowed(2, among: windows) == 1)
+    #expect(swallowed == nil)
   }
 
-  @Test func `an app launchd started swallows nothing`() {
-    let windows = [window(1, app: 30, bundleId: ghostty), window(2, app: 60)]
+  @Test func `a window after one that is no terminal swallows nothing`() {
+    let swallowed = Swallowing.swallowed(
+      by: 2, in: model(newPid: 300, terminal: "com.example.editor"), terminals: Self.terminals,
+      parent: Self.parent)
 
-    #expect(swallowed(2, among: windows) == nil)
+    #expect(swallowed == nil)
   }
 
-  @Test func `a window after another app's window swallows nothing`() {
-    let windows = [
-      window(1, app: 30, bundleId: ghostty), window(3, app: 70, bundleId: "other"),
-      window(2, app: 50),
-    ]
+  @Test func `the first window of a workspace swallows nothing`() {
+    let swallowed = Swallowing.swallowed(
+      by: 1, in: model(newPid: 300), terminals: Self.terminals, parent: Self.parent)
 
-    #expect(swallowed(2, among: windows) == nil)
-  }
-
-  @Test func `a floating window swallows nothing`() {
-    let windows = [window(1, app: 30, bundleId: ghostty), window(2, app: 50, layout: "floating")]
-
-    #expect(swallowed(2, among: windows) == nil)
-  }
-
-  @Test func `a terminal window on another workspace is not swallowed`() {
-    let windows = [window(1, app: 30, bundleId: ghostty, on: "2"), window(2, app: 50, on: "1")]
-
-    #expect(swallowed(2, among: windows) == nil)
+    #expect(swallowed == nil)
   }
 }
