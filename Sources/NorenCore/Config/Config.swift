@@ -31,6 +31,8 @@ public struct Config: Equatable, Sendable {
   public var sticky = StickyConfig()
   public var close = CloseConfig()
   public var focusRules: [FocusRule] = []
+  public var keys = KeysConfig()
+  public var windows = WindowRules()
 
   public init() {}
 }

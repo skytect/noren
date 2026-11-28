@@ -4,10 +4,6 @@
 // there, and glides on as it is nested: nesting waits for AeroSpace's whole refresh of the new
 // window, the most of the wait.
 //
-// With terminals to swallow (Swallowing), a window whose app the terminal window before it
-// started takes that window's tile instead of nesting, the terminal window waiting out of sight
-// until it closes (Swallow).
-//
 // With placement on (UsualWorkspace), a window its app opened by itself, no key pressed or button
 // clicked just before, goes first to the workspace holding most of the app's other windows,
 // unnested, and the focused workspace stays.
@@ -46,30 +42,20 @@ final class Dwindle: Part {
   private var existing: Set<CGWindowID> = []
   /// Whether a window an app opens by itself goes to the app's usual workspace
   private let places: Bool
-  /// The terminals whose windows a window their process started swallows (bundle ids)
-  private let terminals: Set<String>
-  private let swallow: Swallow
 
   init(
-    aeroSpace: AeroSpaceClient, places: Bool, terminals: Set<String>,
+    aeroSpace: AeroSpaceClient, places: Bool,
     show: @escaping (CGWindowID, Bool) -> Void, place: @escaping (CGWindowID) -> Void
   ) {
     self.aeroSpace = aeroSpace
     self.places = places
-    self.terminals = terminals
     self.show = show
     self.place = place
-    swallow = Swallow(
-      aeroSpace: aeroSpace, log: Logger(subsystem: "local.noren", category: "swallow"))
   }
 
   func handle(_ event: AeroSpaceEvent) {
     switch event {
-    case .connected:
-      existing = Self.appWindows()
-      releaseSwallowed()
-    // A window closing moves focus
-    case .focusChanged: releaseSwallowed()
+    case .connected: existing = Self.appWindows()
     default: break
     }
     guard case .windowDetected(let window, _, _, _) = event else { return }
@@ -81,13 +67,6 @@ final class Dwindle: Part {
       await nest(window, appOpened: appOpened)
       log.notice(
         "window \(window) placed \(detected.duration(to: .now), privacy: .public) after detected")
-    }
-  }
-
-  private func releaseSwallowed() {
-    following = Task { [previous = following, swallow] in
-      await previous?.value
-      await swallow.release()
     }
   }
 
@@ -115,15 +94,6 @@ final class Dwindle: Part {
       return
     }
     log.notice("window \(window) listed in \(listing.duration(to: .now), privacy: .public)")
-    if !terminals.isEmpty,
-      let terminal = Swallowing.swallowed(
-        by: window, among: windows, terminals: terminals, parent: Self.parent),
-      let nativeId = windows.first(where: { $0.id == window })?.nativeId
-    {
-      await swallow.swallow(terminal, by: nativeId)
-      show(nativeId, true)
-      return
-    }
     if appOpened, let workspace = UsualWorkspace.of(window, among: windows),
       let nativeId = windows.first(where: { $0.id == window })?.nativeId
     {
@@ -157,15 +127,6 @@ final class Dwindle: Part {
     case .gone:
       break
     }
-  }
-
-  /// The process that started `pid`, nil when it cannot be read
-  private static func parent(_ pid: Int32) -> Int32? {
-    var info = kinfo_proc()
-    var size = MemoryLayout<kinfo_proc>.stride
-    var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-    guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
-    return info.kp_eproc.e_ppid
   }
 
   /// The window server ids of every app window, on screen or not

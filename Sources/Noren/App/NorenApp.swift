@@ -50,6 +50,10 @@ final class NorenApp {
     ) { [unowned self, unowned world] notification in
       let words = (notification.object as? String)?.split(separator: " ").map(String.init) ?? []
       MainActor.assumeIsolated {
+        if let command = Command(action: words) {
+          world.send(command)
+          return
+        }
         guard let request = Request(arguments: words) else { return }
         if let command = Command(request, in: world.model) {
           world.send(command)

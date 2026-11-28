@@ -16,7 +16,7 @@ public struct RestoreSnapshot: Codable, Equatable, Sendable {
   }
 
   public struct Window: Codable, Equatable, Sendable {
-    /// The AeroSpace workspace the window was on.
+    /// The workspace the window was on, as `workspace(of:in:)` names it.
     public var workspace: String
     public var title: String
 
@@ -31,9 +31,6 @@ public struct RestoreSnapshot: Codable, Equatable, Sendable {
   public var apps: [App]
   /// Whether it was taken as the session ended (a logout, restart or shutdown).
   public var ending: Bool
-  /// Where each window was under the AeroSpace process noren last saw before it restarted, nil in
-  /// a snapshot from before noren kept them here
-  public var placements: WorkspacePlacements?
 
   public init(boot: String, apps: [App], ending: Bool) {
     self.boot = boot
@@ -66,5 +63,35 @@ public struct RestoreSnapshot: Codable, Equatable, Sendable {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     return try encoder.encode(self)
+  }
+}
+
+extension RestoreSnapshot {
+  /// How a niri-mode snapshot names a window's workspace: by its name when it has one, else by its
+  /// display and its place from the top ("display#index"); WorkspaceIDs start afresh with noren.
+  /// nil for a window on no workspace.
+  public static func workspace(of window: WindowID, in model: Model) -> String? {
+    for display in model.layout.displays {
+      for (index, workspace) in display.workspaces.enumerated()
+      where workspace.windows.contains(window) {
+        return workspace.name ?? "\(display.id.raw)#\(index)"
+      }
+    }
+    return nil
+  }
+
+  /// The workspace a niri-mode snapshot's `name` names in `model`: the one of that name, or the
+  /// one at that place on that display, else the display's last (empty) one when it has fewer
+  /// now. nil when no such display is attached.
+  public static func workspace(named name: String, in model: Model) -> WorkspaceID? {
+    let displays = model.layout.displays
+    if let named = displays.lazy.flatMap(\.workspaces).first(where: { $0.name == name }) {
+      return named.id
+    }
+    guard let mark = name.lastIndex(of: "#"), let index = Int(name[name.index(after: mark)...]),
+      let display = displays.first(where: { $0.id.raw == String(name[..<mark]) }),
+      let last = display.workspaces.last
+    else { return nil }
+    return display.workspaces.indices.contains(index) ? display.workspaces[index].id : last.id
   }
 }

@@ -1,7 +1,7 @@
 // The one model of everything on screen that noren decides (docs/niri-architecture.md): the
 // engine's Layout (displays, each with its vertical stack of workspaces, each a strip of columns of
-// tiles, and their motion), plus what noren knows of each window and the floating, special, sticky
-// and swallowed windows the Layout does not place. A value: the World holds one, reduces each Event
+// tiles, and floating windows, and their motion), plus what noren knows of each window and the
+// special, sticky and swallowed windows. A value: the World holds one, reduces each Event
 // into the next, and every part reads it. Nothing else holds screen state.
 //
 // Coordinates are the window server's: points, global, the main display's top-left corner at 0,0
@@ -15,11 +15,9 @@ public struct Model: Equatable, Sendable {
   public var layout: Layout
   /// Every window noren knows of, placed or not
   public var windows: [WindowID: Window] = [:]
-  /// Floating windows and the workspace each floats over, bottom to top per workspace
-  public var floating: [Floating] = []
   /// The displays the special workspace is shown over
   public var specialShown: Set<DisplayID> = []
-  /// The window with keyboard focus: the layout's focused tile, or a floating window over it
+  /// The window with keyboard focus: the Layout's focused window, or a special one
   public var focusedWindow: WindowID?
   /// The key binding mode, "main" unless a binding switched it
   public var mode = "main"
@@ -35,17 +33,6 @@ public struct Model: Equatable, Sendable {
   }
 }
 
-/// A floating window and the workspace it floats over.
-public struct Floating: Equatable, Sendable {
-  public var window: WindowID
-  public var workspace: WorkspaceID
-
-  public init(window: WindowID, workspace: WorkspaceID) {
-    self.window = window
-    self.workspace = workspace
-  }
-}
-
 public struct Window: Equatable, Sendable, Identifiable {
   public var id: WindowID
   public var pid: Int32
@@ -57,9 +44,7 @@ public struct Window: Equatable, Sendable, Identifiable {
   public var kind: WindowKind?
   /// Where the window server last said it is: written only from the Dock's facts
   public var actual: CGRect?
-  /// The smallest size its app takes, once seen refusing a smaller one
-  public var minimumSize: CGSize?
-  /// Kept on every workspace of its display, floating (`noren` sticky)
+  /// Floats over every workspace of its display (`noren pin`)
   public var sticky = false
   /// In the special workspace rather than any other
   public var special = false
@@ -78,14 +63,4 @@ public struct Window: Equatable, Sendable, Identifiable {
     self.title = title
     self.kind = kind
   }
-}
-
-/// What the classifier makes of a window (NorenCore/Windows).
-public enum WindowKind: Equatable, Sendable {
-  /// Goes into the strip as a column
-  case tile
-  /// Floats over the strip: dialogs, panels, fixed-size windows
-  case float
-  /// Left alone: not noren's to place (popups, menus, other apps' overlays)
-  case ignore
 }

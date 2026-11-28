@@ -200,6 +200,56 @@ When noren starts, and when AeroSpace comes back, noren cannot know what ran bef
 rule runs `enter` if the focused window matches it, and `leave` if not. Write `leave` commands
 that do no harm when nothing was entered.
 
+## Keys
+
+`[keys]` binds keys for the whole system, in modes. Each mode is a list of bindings; `main` is on
+from the start, and `noren mode NAME` changes to another, which a focus rule can do to hand every
+key to a remote desktop and back.
+
+```toml
+[[keys.main]]
+key = "ctrl-h"
+command = "focus-column-left"
+
+[[keys.main]]
+key = "ctrl-enter"
+run = ["open", "-a", "Terminal"]
+
+[[keys.main]]
+key = "ctrl-backslash"
+command = "lock"
+
+[[keys.passthrough]]
+key = "f18"
+command = "mode main"
+```
+
+- `key`: modifiers (`ctrl`, `alt`, `shift`, `cmd`), then a key, joined by `-`, as AeroSpace
+  writes them. Keys are the physical keys of a US keyboard: letters, digits, `f1` to `f20`,
+  `enter`, `esc`, `tab`, `space`, `backspace`, `left`, `right`, `up`, `down`, `minus`, `equal`,
+  `leftSquareBracket`, `rightSquareBracket`, `semicolon`, `quote`, `comma`, `period`, `slash`,
+  `backslash`, `backtick`, `home`, `end`, `pageUp`, `pageDown`, `forwardDelete`, `keypadEnter`.
+- `command`: one of niri's actions by its niri name (`focus-column-left`, `focus-workspace 2`,
+  `switch-preset-column-width`; `noren keys` lists the ones bound), or any other `noren` command,
+  the same words as on the command line (`lock`, `mode main`).
+- `run`: a program and its arguments, run without a shell; a program that is not a path is looked
+  up on `PATH`. For a shell, run it: `["/bin/sh", "-c", "..."]`.
+
+A key bound twice in one mode is an error. A key another app has taken already is reported, and
+the rest still work. `noren keys` prints the bindings as a cheat sheet. Mode names are one word.
+
+## `[windows]`
+
+Which apps' windows tile and which float, whatever the windows themselves suggest. noren tiles a
+standard window that can go full screen and floats dialogs, panels and windows without a full
+screen button, by the rules AeroSpace uses.
+
+- `tile-apps`: bundle ids of apps whose windows always tile, for example a browser whose pop-up
+  sign-in windows would otherwise float.
+- `float-apps`: bundle ids of apps whose windows always float.
+
+Popups, menus and tooltips are never tiled or floated, whatever these say.
+
 ## Trackpads
 
 The strip follows three-finger swipes on every trackpad, which needs the Input Monitoring

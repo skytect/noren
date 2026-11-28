@@ -22,7 +22,11 @@
 //                               screen; with move, the focused window goes along
 //   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
 //                               way ARROW (left, right, up, down) points, by POINTS (20)
-//   noren keys                  the running AeroSpace's bindings, as a cheat sheet
+//   noren keys                  the key bindings, as a cheat sheet: noren.toml's [keys], or
+//                               without them the running AeroSpace's
+//   noren mode NAME             changes the key bindings to those of mode NAME in [keys]
+//   noren ACTION [ARGS]         one of niri's actions, by its name, as [keys] binds them:
+//                               focus-column-left, move-column-to-workspace 2, ...
 //   noren close                 closes the focused window; an app in [close] quit-apps quits
 //                               instead when that was its last window
 //   noren wallpaper make OUT.heic HH:MM=IMAGE...  a dynamic wallpaper, each image shown from its
@@ -44,29 +48,35 @@ enum Commands {
            noren overview
            noren workspace next|prev [move]
            noren keys
+           noren mode NAME
+           noren ACTION [ARGS]
            noren close
            noren wallpaper make OUT.heic HH:MM=IMAGE...
     """
 
+  /// The commands run in their own process, by name
+  private static let commands: [String: @MainActor ([String]) -> Int32] = [
+    "sidecar": Sidecar.run, "lock": Lock.run, "displays-off": DisplaysOff.run,
+    "display-mode": DisplayModeCommand.run, "resize": Resize.run, "keys": Keys.run,
+    "close": Close.run, "wallpaper": WallpaperCommand.run,
+  ]
+
   /// Runs the command `name` with `arguments`, and returns its exit status.
   static func run(_ name: String, _ arguments: [String]) -> Int32 {
-    switch name {
-    case "sidecar": Sidecar.run(arguments)
-    case "lock": Lock.run(arguments)
-    case "displays-off": DisplaysOff.run(arguments)
-    case "display-mode": DisplayModeCommand.run(arguments)
-    case "resize": Resize.run(arguments)
-    case "keys": Keys.run(arguments)
-    case "close": Close.run(arguments)
-    case "wallpaper": WallpaperCommand.run(arguments)
-    case "special", "pin", "hints", "overview", "workspace": post([name] + arguments)
-    default: fail(usage, status: 2)
-    }
+    if let command = commands[name] { return command(arguments) }
+    return post([name] + arguments)
   }
 
-  /// Hands the request `words` make to the running app
+  /// Whether `name` is a command that runs in its own process rather than a request to the app
+  static func runsAlone(_ name: String) -> Bool {
+    commands[name] != nil
+  }
+
+  /// Hands the command or request `words` make to the running app
   private static func post(_ words: [String]) -> Int32 {
-    guard Request(arguments: words) != nil else { return fail(usage, status: 2) }
+    guard Command(action: words) != nil || Request(arguments: words) != nil else {
+      return fail(usage, status: 2)
+    }
     DistributedNotificationCenter.default().postNotificationName(
       .init(Request.notification), object: words.joined(separator: " "), userInfo: nil,
       deliverImmediately: true)

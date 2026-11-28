@@ -5,31 +5,32 @@ import NorenCore
 /// Objective-C noren's order, with Appear last (see below).
 func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any Part] {
   var parts: [any Part] = []
+  // First: the windows the World places
+  parts.append(Windows(rules: config.windows, world: world))
+  if !config.keys.modes.isEmpty {
+    parts.append(HotKeys(keys: config.keys, world: world))
+  }
   // Parts that reach one another do so through closures over these, so any of them can be off
   // Appear's holding and placing is the World's now (DockLink holds noren's port); its users go
   // as their parts move onto the World
   let appear: Appear? = nil
   let pointer = config.pointer.enable ? Pointer(aeroSpace: aeroSpace) : nil
   // Read once for the parts that mark the focused window
-  let focus = config.border.enable || config.dim.enable ? Focus(aeroSpace: aeroSpace) : nil
+  let focus = config.border.enable || config.dim.enable ? Focus(world: world) : nil
   let border = focus.flatMap { focus in
     config.border.enable
       ? Border(
-        config: config.border, glides: config.motion.enable, focus: focus,
+        config: config.border, glides: config.motion.enable, world: world, focus: focus,
         isHeld: { appear?.holds($0) ?? false })
       : nil
   }
   let shade = focus.flatMap { config.dim.enable ? Shade(config: config.dim, focus: $0) : nil }
-  let overview = config.overview.enable ? Overview(aeroSpace: aeroSpace) : nil
 
   if config.bar.enable {
-    parts.append(
-      Bar(
-        config: config.bar, showsStatus: config.status.enable, aeroSpace: aeroSpace,
-        stayPointer: { pointer?.stay(forSwitchTo: $0) }))
+    parts.append(Bar(config: config.bar, showsStatus: config.status.enable, world: world))
   }
   if config.strip.enable {
-    parts.append(Strip(aeroSpace: aeroSpace, swipedVertically: { overview?.swiped(up: $0) }))
+    parts.append(Gestures(world: world))
   }
   if config.stay.enable {
     parts.append(Stay(config: config.stay, aeroSpace: aeroSpace))
@@ -50,7 +51,6 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
     parts.append(
       Dwindle(
         aeroSpace: aeroSpace, places: config.placement.enable,
-        terminals: Set(config.swallow.terminals),
         show: { appear?.show($0, fade: $1) }, place: { appear?.place($0) }))
   }
   if config.overflow.enable {
@@ -60,7 +60,7 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
     parts.append(FocusRules(rules: config.focusRules, aeroSpace: aeroSpace))
   }
   if config.restore.enable {
-    parts.append(Restore(aeroSpace: aeroSpace))
+    parts.append(Restore(world: world))
   }
   if config.layers.enable {
     parts.append(
@@ -75,16 +75,16 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
     parts.append(Drag(config: config.drag, aeroSpace: aeroSpace, moved: { border?.dragged() }))
   }
   if config.sticky.enable {
-    parts.append(Sticky(config: config.sticky, aeroSpace: aeroSpace))
+    parts.append(Sticky(config: config.sticky, world: world))
+  }
+  if !config.swallow.terminals.isEmpty {
+    parts.append(Swallow(config: config.swallow, world: world))
   }
   if config.hints.enable {
-    parts.append(Hints(aeroSpace: aeroSpace))
-  }
-  if let overview {
-    parts.append(overview)
+    parts.append(Hints(world: world))
   }
   if config.special.enable {
-    parts.append(Special(aeroSpace: aeroSpace))
+    parts.append(Special(world: world))
   }
   // Always made: turned off, it puts back the system's cursors it replaced
   parts.append(Cursors(config: config.cursors))

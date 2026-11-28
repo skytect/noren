@@ -98,7 +98,8 @@ public struct KeySheet: Equatable, Sendable {
       "backtick": "`", "enter": "↩", "esc": "⎋", "backspace": "⌫", "left": "←", "right": "→",
       "up": "↑", "down": "↓", "slash": "/", "backslash": "\\", "comma": ",", "period": ".",
       "semicolon": ";", "quote": "'", "minus": "-", "equal": "=", "tab": "⇥", "space": "␣",
-      "leftSquareBracket": "[", "rightSquareBracket": "]",
+      "leftSquareBracket": "[", "rightSquareBracket": "]", "home": "↖", "end": "↘",
+      "pageUp": "⇞", "pageDown": "⇟", "forwardDelete": "⌦", "keypadEnter": "⌤",
     ]
     let parts = key.split(separator: "-").map(String.init)
     // macOS's order: ⌃⌥⇧⌘

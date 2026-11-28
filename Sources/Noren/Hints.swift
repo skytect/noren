@@ -1,68 +1,56 @@
 // Window hints (NorenCore/WindowHints): `noren hints` puts a letter on each window of the
-// workspaces on screen; typing one focuses its window. Escape, a click anywhere, a workspace switch
-// or `noren hints` again takes them away. It is a key pressed many times a day, so nothing
-// animates. Each letter is a small tile of the strip's dark glass at its window's centre, a panel
-// that takes the keys without making noren the active app; taken away with no letter typed, focus
-// goes back to the window that had it.
+// workspaces on screen, where the World's model has it; typing one focuses its window. Escape, a
+// click anywhere, a workspace switch or `noren hints` again takes them away. It is a key pressed
+// many times a day, so nothing animates. Each letter is a small tile of the strip's dark glass at
+// its window's centre, a panel that takes the keys without making noren the active app; taken
+// away with no letter typed, focus goes back to the window that had it.
 import AppKit
 import NorenCore
-import os
+import QuartzCore
 
 final class Hints: Part {
   private static let side: CGFloat = 44
   private static let radius: CGFloat = 12
   private static let escape: UInt16 = 53
 
-  private let log = Logger(subsystem: "local.noren", category: "hints")
-  private let aeroSpace: AeroSpaceClient
+  private let world: World
   private var tiles: [HintTile] = []
-  /// The window each letter focuses (AeroSpace's ids)
-  private var targets: [Character: UInt32] = [:]
+  /// The window each letter focuses
+  private var targets: [Character: WindowID] = [:]
   /// The window focused when the letters came up
-  private var focusedBefore: UInt32?
+  private var focusedBefore: WindowID?
   private var clicks: Any?
-  private var showing: Task<Void, Never>?
+  /// The workspaces shown when the letters came up: showing another takes them away
+  private var shownWorkspaces: [WorkspaceID] = []
 
-  init(aeroSpace: AeroSpaceClient) {
-    self.aeroSpace = aeroSpace
+  init(world: World) {
+    self.world = world
+  }
+
+  func start() {
+    world.onRevision { [unowned self] model in
+      if !tiles.isEmpty, Self.shownWorkspaces(model) != shownWorkspaces { dismiss(refocus: false) }
+    }
   }
 
   func handle(_ request: Request) {
     guard request == .toggleHints else { return }
-    if showing != nil || !tiles.isEmpty {
+    if !tiles.isEmpty {
       dismiss(refocus: true)
       return
     }
-    showing = Task { [self] in
-      await show()
-      showing = nil
-    }
+    show()
   }
 
-  func handle(_ event: AeroSpaceEvent) {
-    if case .focusedWorkspaceChanged = event { dismiss(refocus: false) }
+  private static func shownWorkspaces(_ model: Model) -> [WorkspaceID] {
+    model.layout.displays.map { $0.workspaces[$0.activeWorkspace].id }
   }
 
-  private func show() async {
-    let windows: [ListedWindow]
-    do {
-      windows = try await aeroSpace.run(
-        ["list-windows", "--workspace", "visible", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self)
-      focusedBefore =
-        try? await aeroSpace.run(
-          ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self
-        ).first?.id
-    } catch {
-      log.error("could not list the windows: \(error, privacy: .public)")
-      return
-    }
-    guard !Task.isCancelled else { return }
-    let frames = WindowFrames.of(windows.compactMap(\.nativeId))
-    let placed = windows.compactMap { window in
-      window.nativeId.flatMap { frames[$0] }.map { (id: window.id, frame: $0) }
-    }
+  private func show() {
+    let model = world.model
+    focusedBefore = model.focusedWindow
+    shownWorkspaces = Self.shownWorkspaces(model)
+    let placed = WindowHints.windows(in: model, at: CACurrentMediaTime())
     let frameOf = Dictionary(
       placed.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
     let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
@@ -97,8 +85,6 @@ final class Hints: Part {
   }
 
   private func dismiss(refocus: Bool) {
-    showing?.cancel()
-    showing = nil
     for tile in tiles { tile.orderOut(nil) }
     let hadTiles = !tiles.isEmpty
     tiles = []
@@ -109,14 +95,8 @@ final class Hints: Part {
     focusedBefore = nil
   }
 
-  private func focus(_ window: UInt32) {
-    Task { [aeroSpace, log] in
-      do {
-        _ = try await aeroSpace.run(["focus", "--window-id", String(window)])
-      } catch {
-        log.error("could not focus window \(window): \(error, privacy: .public)")
-      }
-    }
+  private func focus(_ window: WindowID) {
+    world.send(.focusWindow(window))
   }
 
   private static func tile(_ letter: Character, at center: CGPoint) -> HintTile {

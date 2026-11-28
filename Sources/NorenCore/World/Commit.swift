@@ -5,7 +5,7 @@ import CoreGraphics
 
 /// How one window is seen at a time.
 public struct Shown: Equatable, Sendable {
-  /// Where it is seen; nil for a window noren does not place (a floating one stays where it is)
+  /// Where it is seen; nil for one left where it is (a pinned window)
   public var frame: CGRect?
   public var visible: Bool
 
@@ -16,18 +16,18 @@ public struct Shown: Equatable, Sendable {
 }
 
 extension Model {
-  /// Every window noren shows or hides, at `now`: tiled ones where the Layout has them, floating
-  /// ones over their workspace (sticky ones over any), special ones centred on the focused display
-  /// while the special workspace is shown, and the rest (a swallowed terminal, a special window
+  /// Every window noren shows or hides, at `now`: tiled and floating ones where the Layout has
+  /// them, pinned ones over whatever workspace their display shows, special ones centred on the
+  /// display showing the special workspace, and the rest (a swallowed terminal, a special window
   /// put away) hidden. Windows classified `ignore` are left out: noren never touches them.
   public func shown(at now: Double) -> [WindowID: Shown] {
     var result: [WindowID: Shown] = [:]
     for placement in layout.placements(at: now) {
-      result[placement.window] = Shown(frame: placement.frame, visible: placement.isVisible)
-    }
-    for float in floating {
-      let sticky = windows[float.window]?.sticky ?? false
-      result[float.window] = Shown(frame: nil, visible: sticky || isShown(float.workspace))
+      if windows[placement.window]?.sticky == true {
+        result[placement.window] = Shown(frame: nil, visible: true)
+      } else {
+        result[placement.window] = Shown(frame: placement.frame, visible: placement.isVisible)
+      }
     }
     let specialArea = layout.displays.first { specialShown.contains($0.id) }?.spec.workArea
     for window in windows.values where window.kind != .ignore && result[window.id] == nil {

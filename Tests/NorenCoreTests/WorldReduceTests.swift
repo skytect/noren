@@ -65,16 +65,17 @@ import Testing
     #expect(!reported.contains { if case .focus = $0 { true } else { false } })
   }
 
-  @Test func `a floating window floats over the shown workspace, outside the layout`() {
+  @Test func `a floating window floats over the shown workspace and is not asked for a size`() {
     var model = world()
     _ = model.reduce(appear(1), at: 1, config: config)
     let shown = model.shownWorkspace
 
-    _ = model.reduce(appear(2, .float), at: 2, config: config)
+    let effects = model.reduce(appear(2, .float), at: 2, config: config)
 
-    #expect(!model.isTiled(2))
-    #expect(model.workspace(of: 2) == shown)
+    #expect(model.isFloating(2))
+    #expect(model.layout.workspace(of: 2) == shown)
     #expect(model.focusedWindow == 2)
+    #expect(!sizes(effects).contains(2))
   }
 
   @Test func `toggling floating takes a tile out of the layout and back in`() {
