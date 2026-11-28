@@ -13,11 +13,12 @@
 // the size noren presents, while the real window, at alpha 0, is resized under it. A covered
 // window's alpha and presented frame are its cover's.
 //
-// What the window server says comes back to noren as facts (NORMessageFacts): windows made and gone
-// (notifications 1325 and 1326, which payload.m hears), and moved and resized (806 and 807, as
-// JankyBorders reads them in src/events.c). Those two come only for windows a connection asks
-// about (SLSRequestNotificationsForWindows), and each ask replaces the last; the Dock's own
-// connection may ask for its own windows, so this asks on a connection of its own.
+// Windows made and gone come back to noren as facts (NORMessageFacts), from the notifications
+// payload.m hears (1325 and 1326), as the payload acts on them first: a new window is hidden before
+// noren hears of it. noren hears moves and sizes (806 and 807) on its own connection, as
+// JankyBorders does (src/events.c): they come only for windows a connection asks about
+// (SLSRequestNotificationsForWindows), each ask replaces the connection's last, and the Dock's
+// connection is the Dock's. A second connection made in the Dock hears none (tried on macOS 27.2).
 //
 // When noren's process ends, every window it hid, transformed or covered is shown where it is.
 #import "engine.h"
@@ -27,9 +28,6 @@
 #import "glide.h"
 #import "skylight.h"
 
-// The window server's notifications of a window moved and resized
-static const uint32_t kWindowMoved = 806;
-static const uint32_t kWindowResized = 807;
 // Clicks, scrolls and hovers go through a window with this tag (CGSInternal, CGSWindow.h)
 static const uint64_t kIgnoresEventsTag = 1ULL << 9;
 
@@ -44,11 +42,6 @@ static NSMutableSet<NSNumber *> *gChanged;
 // Covers up, by window id
 static NSMutableDictionary<NSNumber *, NORCover *> *gCovered;
 
-// The connection asking for windows' moves and sizes, the windows it asks about, and whether a new
-// ask is due. Read and written on the main thread, where the window server's notifications come.
-static int gWatcher;
-static NSMutableSet<NSNumber *> *gWatched;
-static BOOL gAskDue;
 // Facts heard and not yet sent, on gQueue
 static NSMutableData *gFacts;
 
@@ -104,26 +97,6 @@ static void Restore(void) {
   [gChanged removeAllObjects];
 }
 
-static void AskSoon(void);
-
-// Watches every app window there is, or none. Runs on the main thread.
-static void WatchAll(BOOL all) {
-  [gWatched removeAllObjects];
-  if (all) {
-    pid_t dock = getpid();
-    NSArray<NSDictionary *> *windows =
-        CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
-    for (NSDictionary *info in windows) {
-      if ([info[(id)kCGWindowLayer] intValue] != 0 ||
-          [info[(id)kCGWindowOwnerPID] intValue] == dock) {
-        continue;
-      }
-      [gWatched addObject:info[(id)kCGWindowNumber]];
-    }
-  }
-  AskSoon();
-}
-
 void NOREngineFollow(pid_t pid) {
   if (pid <= 0 || (pid == gNoren && gNorenExit)) return;
   if (gNorenExit) dispatch_source_cancel(gNorenExit);
@@ -137,24 +110,19 @@ void NOREngineFollow(pid_t pid) {
     gNoren = 0;
     [gFacts setLength:0];
     Restore();
-    dispatch_async(dispatch_get_main_queue(), ^{
-      WatchAll(NO);
-    });
   });
   dispatch_resume(gNorenExit);
-  dispatch_async(dispatch_get_main_queue(), ^{
-    WatchAll(YES);
-  });
   NSLog(@"noren: noren's engine (%d) places windows", pid);
 }
 
-// Puts a cover over `window` as it is now, ordered just above it; nil when it cannot be captured
-static NORCover *Cover(uint32_t window, CFTypeRef transaction) {
+// Puts a cover over `window` as it is now, ordered just above it, large enough to be presented at
+// `reach` unstretched; nil when it cannot be captured
+static NORCover *Cover(uint32_t window, CGSize reach, CFTypeRef transaction) {
   CGRect frame;
   if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) return nil;
   CGImageRef image = NORCapture(window);
   if (!image) return nil;
-  NORCover *cover = NORCoverCreate(window, frame, image, frame.size);
+  NORCover *cover = NORCoverCreate(window, frame, image, reach);
   CGImageRelease(image);
   if (!cover) return nil;
   SLSTransactionOrderWindowGroup(transaction, cover.drawn, 1, window);
@@ -178,7 +146,7 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
     if (op.changes & NOROpEvents && op.passThrough) SetTagged(op.window, YES);
     NORCover *cover = gCovered[key];
     if (op.changes & NOROpCover && !cover && gCovers) {
-      cover = Cover(op.window, transaction);
+      cover = Cover(op.window, op.reach, transaction);
       if (cover) gCovered[key] = cover;
     }
     if (op.changes & NOROpMove) {
@@ -237,57 +205,19 @@ static void SendFacts(void) {
   CFRelease(port);
 }
 
-// Asks the window server, once this turn of the main run loop is over, for the moves and sizes of
-// every window watched. Runs on the main thread.
-static void AskSoon(void) {
-  if (gAskDue) return;
-  gAskDue = YES;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    gAskDue = NO;
-    NSUInteger count = gWatched.count, i = 0;
-    uint32_t *windows = calloc(MAX(count, 1), sizeof *windows);
-    for (NSNumber *key in gWatched) windows[i++] = key.unsignedIntValue;
-    CGError error = SLSRequestNotificationsForWindows(gWatcher, windows, (int)count);
-    free(windows);
-    if (error != kCGErrorSuccess) {
-      NSLog(@"noren: window server refused to report moves (error %d)", error);
-    }
-  });
-}
-
 void NOREngineTell(NORFact fact) {
   if (!gNoren) return;
-  if (fact.kind == NORFactCreated || fact.kind == NORFactDestroyed) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      if (fact.kind == NORFactCreated) {
-        [gWatched addObject:@(fact.window)];
-      } else {
-        [gWatched removeObject:@(fact.window)];
-      }
-      AskSoon();
-    });
-  }
   dispatch_async(gQueue, ^{
     if (!gNoren) return;
     BOOL due = gFacts.length == 0;
     [gFacts appendBytes:&fact length:sizeof fact];
     // After whatever else is already on its way here
-    if (due)
+    if (due) {
       dispatch_async(gQueue, ^{
         SendFacts();
       });
+    }
   });
-}
-
-// Notifications 806 and 807 on gWatcher: the window id comes first in the data
-static void WindowChanged(uint32_t event, void *data, size_t length, void *context,
-                          int connection) {
-  uint32_t window = 0;
-  if (!data || length < sizeof window) return;
-  memcpy(&window, data, sizeof window);
-  NORFact fact = {.window = window, .kind = event == kWindowMoved ? NORFactMoved : NORFactResized};
-  if (SLSGetWindowBounds(gConnection, window, &fact.frame) != kCGErrorSuccess) return;
-  NOREngineTell(fact);
 }
 
 void NOREngineStart(int connection, dispatch_queue_t queue, BOOL covers) {
@@ -297,15 +227,4 @@ void NOREngineStart(int connection, dispatch_queue_t queue, BOOL covers) {
   gChanged = [NSMutableSet set];
   gCovered = [NSMutableDictionary dictionary];
   gFacts = [NSMutableData data];
-  dispatch_async(dispatch_get_main_queue(), ^{
-    gWatched = [NSMutableSet set];
-    CGError error = SLSNewConnection(0, &gWatcher);
-    if (error == kCGErrorSuccess)
-      error = SLSRegisterConnectionNotifyProc(gWatcher, WindowChanged, kWindowMoved, NULL);
-    if (error == kCGErrorSuccess)
-      error = SLSRegisterConnectionNotifyProc(gWatcher, WindowChanged, kWindowResized, NULL);
-    if (error != kCGErrorSuccess) {
-      NSLog(@"noren: no window server notifications of moves (error %d)", error);
-    }
-  });
 }

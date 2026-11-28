@@ -13,8 +13,8 @@ noren runs inside the Dock:
   just under it: an app cannot put its own windows under another app's.
 - `Dock/engine.m` is the niri build's: noren's engine sends each display frame as one message,
   and the payload applies every window's move, alpha, click-through, order, scale and resize
-  cover in one window server transaction, so they show in the same frame. It tells noren what the
-  window server says of windows: made, gone, moved and resized. When noren ends, every window it
+  cover in one window server transaction, so they show in the same frame. It tells noren of windows
+  made and gone, after hiding each new one. When noren ends, every window it
   hid or scaled shows as it is. The main build never turns it on.
 - `Dock/skylight.m` looks up the window server calls the payload makes as it starts. They are
   private, so a macOS update may take one away: the Dock's log then names each one missing, once,

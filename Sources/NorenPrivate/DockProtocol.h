@@ -13,8 +13,10 @@
 // The payload's port, in the Dock: noren's messages to the payload arrive here
 #define NOR_DOCK_PORT "local.noren.dock"
 // noren's port: the payload's NORMessageHeld arrives here. The payload hides no window while it is
-// gone.
+// gone. A build of the payload for a test beside the running one may name another.
+#ifndef NOR_APP_PORT
 #define NOR_APP_PORT "local.noren.app"
+#endif
 
 typedef CF_ENUM(SInt32, NORMessage) {
   NORMessageHeld = 1,  // payload to noren: these new windows are hidden until noren says otherwise
@@ -74,7 +76,8 @@ typedef CF_OPTIONS(uint16_t, NOROpChange) {
   NOROpEvents = 1 << 2,   // clicks, scrolls and hovers go through it when `passThrough` is 1
   NOROpOrder = 1 << 3,    // ordered `order` against `relative`
   NOROpPresent = 1 << 4,  // seen at `presented`: its cover there if it has one, else its transform
-  NOROpCover = 1 << 5,    // a still capture of it as it is now covers it, and it goes to alpha 0
+  NOROpCover = 1 << 5,    // a still capture of it as it is now covers it, and it goes to alpha 0;
+                          // presented up to `reach` without stretching
   NOROpUncover = 1 << 6,  // its cover comes down at once: show the window in an earlier commit
 };
 
@@ -91,15 +94,13 @@ typedef struct {
   uint32_t passThrough;
   CGPoint origin;
   CGRect presented;
+  CGSize reach;
 } NOROp;
 
 // What the window server said about a window
 typedef CF_ENUM(uint16_t, NORFactKind) {
   NORFactCreated = 0,    // it was made (notification 1325)
   NORFactDestroyed = 1,  // it is gone (1326); `frame` is zero
-  NORFactMoved = 2,      // its top-left changed
-  NORFactResized = 3,    // its size changed
-  NORFactFront = 4,      // its app came to the front, and it is that app's front window
 };
 
 typedef CF_OPTIONS(uint16_t, NORFactFlags) {
@@ -108,7 +109,8 @@ typedef CF_OPTIONS(uint16_t, NORFactFlags) {
 };
 
 // A NORMessageFacts entry: `frame` is the window's, in NORMove's coordinates, when the payload
-// heard of it. The payload sends what it heard once a turn of the Dock's run loop.
+// heard of it. The payload sends what it heard in batches, as soon as it can. Moves and sizes noren
+// hears itself (Dock/engine.m says why).
 typedef struct {
   uint32_t window;
   NORFactKind kind;

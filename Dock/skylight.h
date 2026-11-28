@@ -18,17 +18,11 @@ typedef NS_OPTIONS(uint32_t, NORPart) {
 };
 
 typedef void (*NORNotifyProc)(uint32_t event, void *data, size_t length, void *context);
-typedef void (*NORConnectionNotifyProc)(uint32_t event, void *data, size_t length, void *context,
-                                        int connection);
 
 // Each call: its name, return type, parameters, and the parts that need it
 #define NOR_SKYLIGHT_CALLS(X)                                                                      \
   X(SLSMainConnectionID, int, (void), NORPartWindows)                                              \
-  X(SLSNewConnection, CGError, (int, int *), NORPartEngine)                                        \
   X(SLSRegisterNotifyProc, CGError, (NORNotifyProc, uint32_t, void *), NORPartWindows)             \
-  X(SLSRegisterConnectionNotifyProc, CGError, (int, NORConnectionNotifyProc, uint32_t, void *),    \
-    NORPartEngine)                                                                                 \
-  X(SLSRequestNotificationsForWindows, CGError, (int, uint32_t *, int), NORPartEngine)             \
   X(SLSGetWindowOwner, CGError, (int, uint32_t, int *), NORPartWindows)                            \
   X(SLSSetWindowTags, CGError, (int, uint32_t, uint64_t *, int),                                   \
     NORPartWindows | NORPartDrawn | NORPartEngine)                                                 \
