@@ -2,6 +2,8 @@
 // that opens Notification Center. macOS has no call that opens it, so the click presses the
 // shortcut macOS binds to "Show Notification Center" (SymbolicHotKey), read at each click so a
 // change in Keyboard settings counts at once, or the key bar.notification-center-key names.
+// While it is open, the click is one outside it, which closes it, so the shortcut is not pressed:
+// it would turn it back as it closes.
 import AppKit
 import NorenCore
 import os
@@ -15,6 +17,7 @@ final class Clock {
     formatter.dateFormat = "EEE d MMM  HH:mm"
     return formatter
   }()
+  private static let notificationCenter = "com.apple.notificationcenterui"
   private var reportedNoShortcut = false
   private var changed: () -> Void = {}
   private var timer: Timer?
@@ -72,9 +75,10 @@ final class Clock {
     formatter.string(from: Date())
   }
 
-  /// Opens Notification Center by pressing its shortcut; does nothing, logging that once, when
-  /// it has none.
+  /// Opens Notification Center by pressing its shortcut; does nothing while it is open, and,
+  /// logging that once, when it has none.
   func openNotificationCenter() {
+    guard !Self.notificationCenterIsOpen() else { return }
     guard let shortcut = shortcut() else {
       if !reportedNoShortcut {
         reportedNoShortcut = true
@@ -91,6 +95,18 @@ final class Clock {
       event?.flags = CGEventFlags(rawValue: shortcut.modifiers)
       event?.post(tap: .cghidEventTap)
     }
+  }
+
+  /// Whether Notification Center shows: its one window, over every screen, is on screen only then.
+  private static func notificationCenterIsOpen() -> Bool {
+    guard
+      let pid = NSRunningApplication.runningApplications(
+        withBundleIdentifier: notificationCenter
+      ).first?.processIdentifier,
+      let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+        as? [[String: Any]]
+    else { return false }
+    return windows.contains { $0[kCGWindowOwnerPID as String] as? pid_t == pid }
   }
 
   /// The shortcut to press. A configured key is pressed with fn, as an F key is.
