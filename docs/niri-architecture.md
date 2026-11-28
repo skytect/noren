@@ -1,0 +1,85 @@
+# noren's niri mode: architecture
+
+noren places windows itself, in niri's model. AeroSpace is not used: it is neither started nor
+asked anything. The plan and its sources are in the niri plan (sections 2 and 5); this page is the
+contract the parts are built against.
+
+## The rule
+
+Visibility, position and motion go through the window server, applied by the Dock payload in one
+SLS transaction per display frame. Only sizes and focus go through Accessibility, and Accessibility
+is never on the path of a frame.
+
+## One model, one loop
+
+```
+inputs ──► World (main actor) ──reduce──► Model' + [Effect] ──► windows part: sizes, focus (AX)
+  windows part (AX facts)          │
+  Dock payload (window-server facts)│ every display frame
+  displays, keys, gestures, CLI    └──► Layout.placements ──► Frame (one Dock transaction)
+                                                   └──► parts redraw once per revision
+```
+
+- `NorenCore/Layout`, the engine's: `Layout` holds the displays (vertical, dynamic workspaces,
+  the last always empty), workspaces (columns and the view), columns (tiles, width, tabbed), and
+  their motion. It is changed by `LayoutCommand` at a time, and `placements(at:)` answers where each
+  tiled window is shown, where it settles, and whether it is visible.
+- `NorenCore/World` holds the contract around it. The niri helper owns these types; ask before
+  changing one.
+  - `Model.swift`: `Model` is `layout`, plus `windows` (facts and flags per `WindowID`),
+    `floating`, `specialShown`, `focusedWindow`, `mode` and `revision`.
+  - `Event.swift`: the inputs.
+  - `Command.swift`: `.layout(LayoutCommand)` plus noren's own (floating, special, sticky,
+    swallowing, overview, modes).
+  - `Effect.swift`: the AX effects, plus the Dock's `Frame` of `WindowOp`s and the `HideMethod`.
+- Ids:
+  - `WindowID` is the window server's CGWindowID.
+  - `DisplayID` is the display's name and serial, stable across reconnects. `DisplayFacts.number`
+    carries CGDirectDisplayID.
+  - `WorkspaceID` is the Layout's stable number.
+- Coordinates are the window server's: points, global, top-left, y down.
+
+### Frames: target, actual, shown
+
+- **target** is where the Layout settles a window (`Placement.target`).
+- **actual** is where the window server says it is. It is written only from the Dock's
+  `WindowFact`s.
+- **shown** is where it is seen at a time (`Placement.frame`). The Layout's springs produce it,
+  and it is asked once per display frame. A window whose shown frame differs from its actual one
+  only in position is moved server-side (`WindowOp.origin`). One whose size differs is shown through
+  its cover while the AX size lands.
+
+## Who owns what
+
+| Area | Owner | Where | Exposes |
+| --- | --- | --- | --- |
+| Contract types, `reduce`, `World`, integration, app entry | niri | `NorenCore/World`, `Noren/World` | `reduce(_:_:at:) -> [Effect]`, `World` |
+| Column layout, workspaces, focus and navigation, snap, springs, gesture tracker | engine | `NorenCore/Layout` | `Layout`, `LayoutCommand`, `Placement` |
+| Dock commit and facts | dock | `Dock/`, `NorenPrivate/DockProtocol.h`, `Noren/Shared/DockLink.swift` | sends a `Frame`; turns facts into `Event.observed` |
+| Window discovery, classification, AX sizes and focus, keys | windows | `NorenCore/Windows`, `NorenCore/Keys`, `Noren/Windows` | emits `windowAppeared`/`appFocused`/...; performs `Effect`s; keys emit `Command`s |
+| Bar, border, dim, special, sticky, hints, restore, swallow on the model | flash | the parts' own files | read `Model`; send `Command`s |
+
+### The engine (NorenCore/Layout)
+
+`Layout` is pure: `apply(_:at:)`, `trackView`/`trackWorkspaces` during swipes, `advance(to:)` once a
+frame, `placements(at:)`, `isSettled(at:)` and `focusedWindow`. `LayoutOptions` holds the gaps,
+the presets, the centering mode and the springs. The engine helper owns all of it.
+
+### reduce (NorenCore/World, niri helper)
+
+`reduce(_ model: inout Model, _ event: Event, at now: Double) -> [Effect]`. It is pure and
+synchronous, with no awaits. It bumps `revision` when anything changed. It emits `.setSize` for
+every window whose target size changed, with a generation number. It never writes `actual` from
+anything but `.observed`. Floating windows keep their own frame. A window that is special, or
+belongs to another workspace, is hidden.
+
+### The display frame (Noren/World, niri helper)
+
+On each display-link tick, the World:
+1. asks the Layout's placements for now;
+2. diffs shown frames and visibility against what the Dock last applied;
+3. sends one `Frame` through the dock part.
+
+A window that is placed and classified shows only once its actual size equals its target size.
+Until then it stays held or covered (the Dock rule, from flash's design). Hidden windows have their
+ignore-events tag re-asserted on each frame that touches them, and on a `tagsChanged` fact.

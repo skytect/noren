@@ -1,0 +1,111 @@
+// Everything the World reduces: facts from the window server (via the Dock payload) and from apps
+// (via Accessibility), the displays, and commands from keys, gestures, the bar and the `noren`
+// CLI. Reducing is pure and synchronous; nothing in it waits on anyone.
+import CoreGraphics
+
+public enum Event: Equatable, Sendable {
+  // From the windows part (Accessibility, one thread per app)
+  /// An app window was found and classified
+  case windowAppeared(WindowFacts)
+  /// Its title changed
+  case windowRetitled(WindowID, String)
+  /// The app says its focused window is now this one (activation, Cmd-Tab, a click)
+  case appFocused(WindowID)
+  /// The app quit: every window of its pid is gone
+  case appTerminated(pid: Int32)
+  /// The app would not take a size smaller than this
+  case sizeRefused(WindowID, minimum: CGSize)
+
+  // From the Dock payload (window-server notifications)
+  case observed(WindowFact)
+  /// The payload is (again) in the Dock: everything it applied before is lost, re-commit all
+  case dockReady
+  case dockGone
+
+  // From the displays part
+  /// The displays now attached, in arrangement order
+  case displays([DisplayFacts])
+
+  // From keys, gestures, the bar, the CLI
+  case command(Command)
+  case gesture(Gesture)
+}
+
+public struct WindowFacts: Equatable, Sendable {
+  public var id: WindowID
+  public var pid: Int32
+  public var bundleID: String?
+  public var appName: String
+  public var title: String
+  public var kind: WindowKind
+  /// Where it is now, from Accessibility
+  public var frame: CGRect
+
+  public init(
+    id: WindowID, pid: Int32, bundleID: String?, appName: String, title: String,
+    kind: WindowKind, frame: CGRect
+  ) {
+    self.id = id
+    self.pid = pid
+    self.bundleID = bundleID
+    self.appName = appName
+    self.title = title
+    self.kind = kind
+    self.frame = frame
+  }
+}
+
+/// A window-server note, forwarded by the Dock payload.
+public struct WindowFact: Equatable, Sendable {
+  public enum Kind: UInt16, Equatable, Sendable {
+    case created = 1
+    case destroyed = 2
+    case moved = 3
+    case resized = 4
+    /// Became the frontmost window
+    case front = 5
+    /// Its app changed its ignore-events tag: Hide re-asserts it if the window is hidden
+    case tagsChanged = 6
+  }
+
+  public var window: WindowID
+  public var kind: Kind
+  /// The server's bounds at the time; zero for destroyed
+  public var frame: CGRect
+
+  public init(window: WindowID, kind: Kind, frame: CGRect) {
+    self.window = window
+    self.kind = kind
+    self.frame = frame
+  }
+}
+
+public struct DisplayFacts: Equatable, Sendable {
+  /// Stable across reconnects: the display's name and serial
+  public var id: DisplayID
+  /// Core Graphics' number for it now (CGDirectDisplayID, NSScreen's "NSScreenNumber")
+  public var number: UInt32
+  public var frame: CGRect
+  public var workArea: CGRect
+
+  public init(id: DisplayID, number: UInt32, frame: CGRect, workArea: CGRect) {
+    self.id = id
+    self.number = number
+    self.frame = frame
+    self.workArea = workArea
+  }
+}
+
+/// A trackpad swipe, in touchpad travel as niri counts it; the Layout scales and snaps.
+public enum Gesture: Equatable, Sendable {
+  /// Three fingers sideways: the view follows, `delta` positive moving the view right
+  case viewBegan
+  case viewMoved(delta: Double, time: Double)
+  case viewEnded
+  /// Three fingers up and down: workspaces, `delta` positive toward the one below
+  case workspaceBegan
+  case workspaceMoved(delta: Double, time: Double)
+  case workspaceEnded
+  /// Four fingers up: the overview
+  case overview
+}
