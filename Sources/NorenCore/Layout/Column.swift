@@ -1,0 +1,191 @@
+// A column of the scrolling layout and the windows stacked in it, after niri's `Column` (niri
+// 0e0d706c src/layout/scrolling.rs:165-300 for the data, 4579-4935 for widths, heights and focus).
+// Every tile in a column has the column's width. Heights are shared out by weight, except a tile
+// given a fixed height. A tabbed column shows only its active tile, at the column's full height. A
+// fullscreen column fills the whole display, ignoring gaps and the bar.
+//
+// Frames here are in the display's view: points from the display's top-left corner, y down, with x
+// measured from the column's own left edge.
+
+import CoreGraphics
+
+/// The window server's id of a window (`CGWindowID`).
+public typealias WindowID = UInt32
+
+/// How wide a column is (niri `ColumnWidth`, scrolling.rs:265-271).
+public enum ColumnWidth: Equatable, Sendable {
+  /// A share of the working area, gaps included: two columns of 0.5 fill it exactly.
+  case proportion(Double)
+  /// Points.
+  case fixed(Double)
+
+  /// The width in points in a working area `available` wide (niri `resolve_column_width`,
+  /// scrolling.rs:4579-4590).
+  public func resolved(in available: Double, gaps: Double) -> Double {
+    switch self {
+    case .proportion(let share): max((available - gaps) * share - gaps, 1)
+    case .fixed(let width): max(width, 1)
+    }
+  }
+}
+
+/// How tall a tile is in its column (niri `WindowHeight`, scrolling.rs:285-298, without presets).
+public enum TileHeight: Equatable, Sendable {
+  /// A share of the height the fixed tiles leave, by weight.
+  case auto(weight: Double)
+  /// Points.
+  case fixed(Double)
+}
+
+/// One window in a column.
+public struct Tile: Equatable, Sendable {
+  public let window: WindowID
+  public internal(set) var height: TileHeight
+  /// How far the shown frame is from the laid-out one, gliding back to nothing.
+  var motion: FrameMotion?
+
+  init(window: WindowID, height: TileHeight = .auto(weight: 1)) {
+    self.window = window
+    self.height = height
+  }
+}
+
+/// A column of tiles.
+public struct Column: Equatable, Sendable {
+  public internal(set) var tiles: [Tile]
+  public internal(set) var activeTile = 0
+  public internal(set) var width: ColumnWidth
+  /// The preset the width was last cycled to, so the next cycle steps from it rather than from a
+  /// width the app rounded (niri `preset_width_idx`, scrolling.rs:4033-4044).
+  var presetIndex: Int?
+  public internal(set) var isFullscreen = false
+  public internal(set) var isTabbed = false
+
+  init(tile: Tile, width: ColumnWidth, presets: [ColumnWidth]) {
+    self.tiles = [tile]
+    self.width = width
+    self.presetIndex = presets.firstIndex(of: width)
+  }
+
+  public var activeWindow: WindowID { tiles[activeTile].window }
+
+  func contains(_ window: WindowID) -> Bool { tiles.contains { $0.window == window } }
+
+  func index(of window: WindowID) -> Int? { tiles.firstIndex { $0.window == window } }
+
+  /// The column's width on screen.
+  func resolvedWidth(_ area: LayoutArea) -> Double {
+    isFullscreen ? area.view.width : width.resolved(in: area.work.width, gaps: area.gaps)
+  }
+
+  /// Each tile's frame, x from the column's left edge (niri `tile_offsets_iter` and
+  /// `update_tile_sizes`, scrolling.rs:5384-5430 and 4605-4898).
+  func tileFrames(_ area: LayoutArea) -> [CGRect] {
+    let width = resolvedWidth(area)
+    if isFullscreen {
+      return tiles.map { _ in CGRect(x: 0, y: 0, width: width, height: area.view.height) }
+    }
+    let top = area.work.minY + area.gaps
+    let full = max(area.work.height - 2 * area.gaps, 1)
+    if isTabbed {
+      return tiles.map { _ in CGRect(x: 0, y: top, width: width, height: full) }
+    }
+    let heights = Self.shareHeights(
+      tiles.map(\.height), available: full - Double(tiles.count - 1) * area.gaps)
+    var y = top
+    return heights.map { height in
+      defer { y += height + area.gaps }
+      return CGRect(x: 0, y: y, width: width, height: height)
+    }
+  }
+
+  /// Fixed heights first, shrunk together when they would not fit, then what is left by weight.
+  static func shareHeights(_ heights: [TileHeight], available: Double) -> [Double] {
+    var fixedTotal = 0.0
+    var weightTotal = 0.0
+    for height in heights {
+      switch height {
+      case .fixed(let points): fixedTotal += points
+      case .auto(let weight): weightTotal += weight
+      }
+    }
+    let autoMinimum = weightTotal > 0 ? 1.0 : 0
+    let fixedScale =
+      fixedTotal > available - autoMinimum ? (available - autoMinimum) / fixedTotal : 1
+    let left = max(available - fixedTotal * fixedScale, 0)
+    return heights.map { height in
+      switch height {
+      case .fixed(let points): max(points * fixedScale, 1)
+      case .auto(let weight): max(left * weight / weightTotal, 1)
+      }
+    }
+  }
+
+  // MARK: Focus and order within the column (niri scrolling.rs:4916-4990)
+
+  /// Focuses the tile `step` away, if there is one.
+  mutating func focus(by step: Int) -> Bool {
+    let target = activeTile + step
+    guard tiles.indices.contains(target) else { return false }
+    activeTile = target
+    return true
+  }
+
+  /// Swaps the active tile with the one `step` away, if there is one.
+  mutating func moveActive(by step: Int) -> Bool {
+    let target = activeTile + step
+    guard tiles.indices.contains(target) else { return false }
+    tiles.swapAt(activeTile, target)
+    activeTile = target
+    return true
+  }
+
+  mutating func insert(_ tile: Tile, at index: Int) {
+    tiles.insert(tile, at: index)
+    if index <= activeTile && tiles.count > 1 { activeTile += 1 }
+  }
+
+  /// Removes the tile at `index`, keeping the active tile where it was or moving to the one that
+  /// takes its place (niri `remove_tile_by_idx`, scrolling.rs:1129-1143).
+  mutating func remove(at index: Int) -> Tile {
+    let tile = tiles.remove(at: index)
+    if index < activeTile {
+      activeTile -= 1
+    } else if activeTile == tiles.count {
+      activeTile = max(tiles.count - 1, 0)
+    }
+    if tiles.count == 1, case .auto = tiles[0].height { tiles[0].height = .auto(weight: 1) }
+    return tile
+  }
+
+  /// Gives the active tile `height`, turning the others to auto weighted to keep their current
+  /// heights, so the change comes out of their shares (niri `set_window_height` and
+  /// `convert_heights_to_auto`, scrolling.rs:5104-5182 and 5260-5274).
+  mutating func setActiveHeight(_ height: TileHeight, _ area: LayoutArea) {
+    let current = tileFrames(area).map(\.height)
+    for index in tiles.indices where index != activeTile {
+      tiles[index].height = .auto(weight: current[index])
+    }
+    tiles[activeTile].height = height
+  }
+
+  /// Steps the width through `presets` (niri `toggle_width`, scrolling.rs:4991-5040): from the
+  /// preset last chosen, or else to the first preset wider (or narrower, going back) than now.
+  mutating func cycleWidth(forward: Bool, presets: [ColumnWidth], _ area: LayoutArea) {
+    guard !presets.isEmpty else { return }
+    let count = presets.count
+    let next: Int
+    if let presetIndex {
+      next = (presetIndex + (forward ? 1 : count - 1)) % count
+    } else {
+      let current = width.resolved(in: area.work.width, gaps: area.gaps)
+      let resolved = presets.map { $0.resolved(in: area.work.width, gaps: area.gaps) }
+      next =
+        forward
+        ? resolved.firstIndex { current + 1 < $0 } ?? 0
+        : resolved.lastIndex { $0 + 1 < current } ?? count - 1
+    }
+    width = presets[next]
+    presetIndex = next
+  }
+}
