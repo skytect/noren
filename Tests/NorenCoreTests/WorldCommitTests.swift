@@ -115,4 +115,24 @@ import Testing
     #expect(first == [WindowOp(window: 1, visible: false)])
     #expect(second.isEmpty)
   }
+
+  @Test func `the overview zooms a shown window where it is, and closing it puts it back`() {
+    var model = world(size: .zero)
+    var committer = Committer()
+    resized(&model, to: target(model).size)
+    let frame = target(model)
+    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
+
+    _ = model.reduce(.command(.toggleOverview), at: 2, config: config)
+    let opened = committer.ops(for: model.shown(at: 2), in: model, at: 2)
+    _ = model.reduce(.command(.toggleOverview), at: 3, config: config)
+    let closed = committer.ops(for: model.shown(at: 3), in: model, at: 3)
+
+    // The 1200 by 800 display's middle is 600, 400: half the frame's offset from it, half its size
+    let zoomed = CGRect(
+      x: 600 + (frame.minX - 600) / 2, y: 400 + (frame.minY - 400) / 2, width: frame.width / 2,
+      height: frame.height / 2)
+    #expect(opened == [WindowOp(window: 1, presented: zoomed)])
+    #expect(closed == [WindowOp(window: 1, presented: frame)])
+  }
 }

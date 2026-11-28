@@ -62,9 +62,7 @@ final class StackOverview: Part {
     let now = CACurrentMediaTime()
     guard let display = model.layout.displays.first(where: { $0.spec.frame.contains(global) })
     else { return }
-    let zoom = OverviewZoom(
-      display: display.spec.frame, stride: display.workspaceStride,
-      top: Int(display.renderIndex(at: now).rounded()), count: display.workspaces.count)
+    let zoom = OverviewZoom(display, at: now)
     // Later placements are drawn over earlier ones: floating windows over tiles
     let presented = model.layout.placements(at: now).reversed()
       .filter { $0.display == display.id }

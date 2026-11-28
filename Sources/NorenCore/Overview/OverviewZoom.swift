@@ -56,3 +56,12 @@ public struct OverviewZoom: Equatable, Sendable {
     presented.first { $0.frame.contains(point) }?.window
   }
 }
+
+extension OverviewZoom {
+  /// `display`'s overview at `now`, its stack where it is then
+  public init(_ display: Display, at now: Double) {
+    self.init(
+      display: display.spec.frame, stride: display.workspaceStride,
+      top: Int(display.renderIndex(at: now).rounded()), count: display.workspaces.count)
+  }
+}

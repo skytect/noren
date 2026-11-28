@@ -8,10 +8,14 @@ public struct Shown: Equatable, Sendable {
   /// Where it is seen; nil for one left where it is (a pinned window)
   public var frame: CGRect?
   public var visible: Bool
+  /// Where it is seen when not at its frame, through a transform (scale down only), the window
+  /// staying where it is: the overview. nil: at its frame.
+  public var presented: CGRect?
 
-  public init(frame: CGRect?, visible: Bool) {
+  public init(frame: CGRect?, visible: Bool, presented: CGRect? = nil) {
     self.frame = frame
     self.visible = visible
+    self.presented = presented
   }
 }
 
@@ -23,6 +27,7 @@ extension Model {
   /// holds every new document window hidden until it is shown, so even one noren does not place
   /// needs that once.
   public func shown(at now: Double) -> [WindowID: Shown] {
+    if overviewShown { return overview(at: now) }
     var result: [WindowID: Shown] = [:]
     for placement in layout.placements(at: now) {
       if windows[placement.window]?.sticky == true {
@@ -43,6 +48,26 @@ extension Model {
       }
       let origin = CGPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2)
       result[window.id] = Shown(frame: CGRect(origin: origin, size: size), visible: true)
+    }
+    return result
+  }
+
+  /// The overview (OverviewZoom): every placed window stays where it is, seen zoomed out with its
+  /// display's workspace stack, and shown while that is on its display. The rest are hidden.
+  private func overview(at now: Double) -> [WindowID: Shown] {
+    var zooms: [DisplayID: OverviewZoom] = [:]
+    for display in layout.displays {
+      zooms[display.id] = OverviewZoom(display, at: now)
+    }
+    var result: [WindowID: Shown] = [:]
+    for placement in layout.placements(at: now) {
+      guard let zoom = zooms[placement.display] else { continue }
+      let presented = zoom.presented(placement.frame)
+      result[placement.window] = Shown(
+        frame: nil, visible: zoom.shows(presented), presented: presented)
+    }
+    for window in windows.values where window.kind != .ignore && result[window.id] == nil {
+      result[window.id] = Shown(frame: nil, visible: false)
     }
     return result
   }
@@ -106,18 +131,25 @@ public struct Committer: Equatable, Sendable {
         let sized = want.frame.map { frame in
           actual.map { Self.sameSize($0.size, frame.size) } ?? false
         }
+        var covers = false
         if let frame = want.frame {
           if had.origin != frame.origin {
             op.origin = frame.origin
             had.origin = frame.origin
           }
           // Shown through a cover while its app resizes it, but only once it has been shown
-          let covers = sized == false && had.visible == true
-          if covers != had.covered { op.covered = covers }
-          if covers, had.presented != frame { op.presented = frame }
-          had.covered = covers
-          had.presented = covers ? frame : nil
+          covers = sized == false && had.visible == true
         }
+        if covers != had.covered { op.covered = covers }
+        had.covered = covers
+        // Seen elsewhere than where it is (zoomed, or its cover's frame), or back where it is
+        let seen = want.presented ?? (covers ? want.frame : nil)
+        if let at = seen ?? (had.presented == nil ? nil : want.frame ?? actual),
+          at != had.presented
+        {
+          op.presented = at
+        }
+        had.presented = seen
         if had.visible != true {
           let since = waiting[id] ?? now
           waiting[id] = since
