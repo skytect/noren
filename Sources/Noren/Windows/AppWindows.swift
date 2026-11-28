@@ -91,6 +91,12 @@ nonisolated final class AppWindows: @unchecked Sendable {
     perform { [self] in refresh() }
   }
 
+  /// Calls `done` on the app's thread once the windows the app has open now are reported. An app
+  /// that cannot be followed never calls it.
+  func whenScanned(_ done: @escaping @Sendable () -> Void) {
+    perform(done)
+  }
+
   /// Reports the app's focused window as focused: the app was just activated.
   func reportFocus() {
     perform { [self] in focusChanged() }

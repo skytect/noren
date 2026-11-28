@@ -90,8 +90,9 @@ final class HotKeys: Part {
     guard let binding = bound[id] else { return }
     switch binding.action {
     case .command(let words):
-      if let command = Command(action: words) {
-        world.send(command)
+      if Command.isAction(words[0]) {
+        // An action that does not apply now (a resize with nothing focused) does nothing
+        if let command = Command(action: words, in: world.model) { world.send(command) }
       } else if Commands.runsAlone(words[0]) {
         if let executable = Bundle.main.executablePath { start([executable] + words) }
       } else {
@@ -128,7 +129,7 @@ final class HotKeys: Part {
   private func reportUnknownCommands() {
     let unknown = keys.modes.sorted { $0.key < $1.key }.flatMap { mode, bindings in
       bindings.compactMap { binding -> String? in
-        guard case .command(let words) = binding.action, Command(action: words) == nil,
+        guard case .command(let words) = binding.action, !Command.isAction(words[0]),
           Request(arguments: words) == nil, !Commands.runsAlone(words[0])
         else { return nil }
         return "\(mode) \(binding.chord) (\(words.joined(separator: " ")))"

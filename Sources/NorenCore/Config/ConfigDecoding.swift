@@ -39,7 +39,7 @@ extension Config: Decodable {
     case cursors, motion, duplicates, dim, battery, hints, overview, special, sticky
     case close
     case focusRules = "focusRule"
-    case keys, windows
+    case keys, windows, layout
   }
 
   public init(from decoder: any Decoder) throws {
@@ -69,6 +69,7 @@ extension Config: Decodable {
     focusRules = try container.value(.focusRules, default: focusRules)
     keys = try container.value(.keys, default: keys)
     windows = try container.value(.windows, default: windows)
+    layout = try container.value(.layout, default: layout)
   }
 }
 
@@ -377,6 +378,83 @@ extension WindowRules: Decodable {
         debugDescription: "\(both) is in tile-apps too; an app tiles or floats, not both")
     }
     self.init(tileApps: Set(tile), floatApps: Set(float))
+  }
+}
+
+extension LayoutConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case gaps, presetWidths, newColumnWidth, display, workspaces
+  }
+
+  /// `[[layout.display]]`: the width a new column opens at on one display
+  private struct Display: Decodable {
+    enum CodingKeys: String, CodingKey, CaseIterable {
+      case name, newColumnWidth
+    }
+
+    let name: String
+    let newColumnWidth: ColumnWidth
+
+    init(from decoder: any Decoder) throws {
+      try rejectUnknownKeys(decoder, CodingKeys.self)
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      name = try container.required(String.self, .name)
+      newColumnWidth = try container.required(Width.self, .newColumnWidth).width
+    }
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    gaps = try container.value(.gaps, default: gaps)
+    if let widths = try container.optional([Width].self, .presetWidths) {
+      guard !widths.isEmpty else {
+        throw DecodingError.dataCorruptedError(
+          forKey: .presetWidths, in: container, debugDescription: "needs at least one width")
+      }
+      presetWidths = widths.map(\.width)
+    }
+    newColumnWidth = try container.optional(Width.self, .newColumnWidth)?.width ?? newColumnWidth
+    for display in try container.value(.display, default: [Display]()) {
+      guard displays.updateValue(display.newColumnWidth, forKey: display.name) == nil else {
+        throw DecodingError.dataCorruptedError(
+          forKey: .display, in: container, debugDescription: "\(display.name) is named twice")
+      }
+    }
+    workspaces = try container.value(.workspaces, default: workspaces)
+  }
+}
+
+/// A column width as written: a share of the display as a fraction or a percentage ("1/2",
+/// "50%"), or points as a number (800).
+private struct Width: Decodable {
+  let width: ColumnWidth
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    if let points = try? container.decode(Double.self) {
+      guard points > 0 else {
+        throw DecodingError.dataCorruptedError(
+          in: container, debugDescription: "a width is more than 0 points")
+      }
+      width = .fixed(points)
+      return
+    }
+    let text = try container.decode(String.self)
+    guard let share = Self.share(text), share > 0, share <= 1 else {
+      throw DecodingError.dataCorruptedError(
+        in: container,
+        debugDescription: "\(text) is no width: write a share (\"1/2\", \"50%\") or points (800)")
+    }
+    width = .proportion(share)
+  }
+
+  private static func share(_ text: String) -> Double? {
+    if text.hasSuffix("%") { return Double(text.dropLast()).map { $0 / 100 } }
+    let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+    guard parts.count == 2, let top = Double(parts[0]), let bottom = Double(parts[1]), bottom > 0
+    else { return nil }
+    return top / bottom
   }
 }
 

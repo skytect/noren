@@ -29,6 +29,17 @@ public struct WorldConfig: Equatable, Sendable {
     self.quitApps = quitApps
     self.placesWindows = placesWindows
   }
+
+  /// The World's settings from noren.toml's `[layout]`, `[close]` and `[placement]`.
+  public init(_ config: Config) {
+    var layout = LayoutOptions()
+    layout.gaps = config.layout.gaps
+    layout.presetWidths = config.layout.presetWidths
+    self.init(
+      layout: layout, newColumnWidths: config.layout.displays,
+      newColumnWidth: config.layout.newColumnWidth, namedWorkspaces: config.layout.workspaces,
+      quitApps: config.close.quitApps, placesWindows: config.placement.enable)
+  }
 }
 
 extension Model {

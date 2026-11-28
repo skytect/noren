@@ -53,6 +53,56 @@ import Testing
     #expect(config.close.quitApps == ["com.example.chat"])
   }
 
+  @Test func `layout sets the World's gaps, widths and workspaces`() throws {
+    let config = try Config(
+      toml: """
+        [layout]
+        gaps = 8
+        preset-widths = ["1/3", "50%", 1200]
+        new-column-width = "2/3"
+        workspaces = ["web", "code"]
+
+        [[layout.display]]
+        name = "Wide Display 4242"
+        new-column-width = "1/2"
+        """)
+
+    let world = WorldConfig(config)
+
+    #expect(world.layout.gaps == 8)
+    #expect(world.layout.presetWidths == [.proportion(1.0 / 3), .proportion(0.5), .fixed(1200)])
+    #expect(world.newColumnWidth == .proportion(2.0 / 3))
+    #expect(world.newColumnWidths == ["Wide Display 4242": .proportion(0.5)])
+    #expect(world.namedWorkspaces == ["web", "code"])
+  }
+
+  @Test func `a width that is no share or point count is refused`() {
+    #expect(throws: ConfigError.self) {
+      try Config(toml: "[layout]\nnew-column-width = \"3/2\"")
+    }
+    #expect(throws: ConfigError.self) {
+      try Config(toml: "[layout]\nnew-column-width = \"half\"")
+    }
+    #expect(throws: ConfigError.self) {
+      try Config(toml: "[layout]\npreset-widths = []")
+    }
+  }
+
+  @Test func `a display given two widths is refused`() {
+    #expect(throws: ConfigError.self) {
+      try Config(
+        toml: """
+          [[layout.display]]
+          name = "Wide Display 4242"
+          new-column-width = "1/2"
+
+          [[layout.display]]
+          name = "Wide Display 4242"
+          new-column-width = "2/3"
+          """)
+    }
+  }
+
   @Test func `an unknown key is named with its table`() {
     #expect(throws: ConfigError("bar.colour: unknown key")) {
       try Config(toml: "[bar]\ncolour = \"ffffff\"")
