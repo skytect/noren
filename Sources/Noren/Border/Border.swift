@@ -5,12 +5,12 @@
 // under the floating ones. Inside the window's edge, so the gaps between windows look the same
 // whichever window has focus. Ordering it just above the window instead did not hold: activating
 // an app raises its windows over the ring. The level's cost: a window on the same level overlapping
-// the focused one shows the ring over it. A window AeroSpace fills its monitor with has no ring.
+// the focused one shows the ring over it.
 //
 // The focused window comes from Focus, told as soon as it is known; its frame and stacking from the
 // window server. Nothing is looked at while nothing happens: the ring is fitted again when the
 // window server says the window moved, resized, was raised, hidden (minimized, or its app hidden),
-// shown or closed (WindowEvents), and after any AeroSpace event. Those notifications come from the
+// shown or closed (WindowEvents), and after each revision of the World's model. Those notifications come from the
 // window server itself, not the window's app, so they keep up with an app slow to answer
 // Accessibility, and none is missed for a change the app does not report. For a moment after each
 // of those, and while the mouse drags, the frame is followed every frame of the display too, in
@@ -21,7 +21,7 @@
 //
 // The ring keeps out of the way of motion. Focus going to another window moves it there at once
 // (focus moves many times a day). A window the pointer drags or resizes is followed frame by
-// frame. A window moved any other way, as AeroSpace re-tiling it, glides there under the Dock
+// frame. A window moved any other way, as the layout re-tiling it, glides there under the Dock
 // payload's cover (Dock/glide.m) while its frame is already the new one: the ring leaves at once
 // and fades back in, quickly, once the frame has held for as long as a glide takes
 // (NOR_GLIDE_RESPONSE), instead of jumping ahead of the window or trailing every step. So too on a
@@ -53,7 +53,10 @@ final class Border: Part {
   private static let moveSlack: CGFloat = 2
 
   private let config: BorderConfig
+  private let world: World
   private let focus: Focus
+  /// The workspace each display showed at the last revision; nil before the first
+  private var shownWorkspaces: [WorkspaceID]?
   private let isHeld: (CGWindowID) -> Bool
   /// Whether windows glide under the Dock payload's covers (Motion): only then does the ring wait
   private let glides: Bool
@@ -74,9 +77,11 @@ final class Border: Part {
 
   /// `isHeld` tells whether the Dock payload holds a new window hidden, or it is still fading in.
   init(
-    config: BorderConfig, glides: Bool, focus: Focus, isHeld: @escaping (CGWindowID) -> Bool
+    config: BorderConfig, glides: Bool, world: World, focus: Focus,
+    isHeld: @escaping (CGWindowID) -> Bool
   ) {
     self.config = config
+    self.world = world
     self.glides = glides
     self.focus = focus
     self.isHeld = isHeld
@@ -86,6 +91,7 @@ final class Border: Part {
   func start() {
     applyColors()
     focus.observe { [unowned self] in retarget($0) }
+    world.onRevision { [unowned self] model in follow(model) }
     WindowEvents.observe { [unowned self] event in
       switch event {
       case .changed(let window), .reordered(let window):
@@ -112,22 +118,21 @@ final class Border: Part {
     }
   }
 
-  func handle(_ event: AeroSpaceEvent) {
-    switch event {
-    case .focusedWorkspaceChanged:
-      // The workspace's windows pan in (Dock/glide.m): the ring waits for them
-      if glides {
-        movedAt = Date()
-        ring.leave()
-      }
-    // Focus reads the focused window and tells
-    case .connected, .focusChanged, .bindingTriggered: break
-    default: wake()
+  /// Follows a revision of the World's model: on a workspace switch the windows slide in, and the
+  /// ring waits for them; any other change may move windows about.
+  private func follow(_ model: Model) {
+    let shown = model.layout.displays.map { $0.workspaces[$0.activeWorkspace].id }
+    defer { shownWorkspaces = shown }
+    if glides, let before = shownWorkspaces, before != shown {
+      movedAt = Date()
+      ring.leave()
+      return
     }
+    wake()
   }
 
-  /// Looks at the focused window again now, and follows it closely for a moment: AeroSpace is
-  /// moving windows about, or a window the ring left alone may have appeared.
+  /// Looks at the focused window again now, and follows it closely for a moment: windows are
+  /// moving about, or a window the ring left alone may have appeared.
   func wake() {
     followUntil = Date(timeIntervalSinceNow: Self.followAfterEvent)
     tick()

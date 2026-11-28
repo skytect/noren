@@ -112,7 +112,7 @@ final class BarView: NSView {
     let labels = names.map { name in
       let isVisible = name == onScreen
       return NSAttributedString(
-        string: name,
+        string: state.labels[name] ?? name,
         attributes: Self.attributes(Fonts.bold, ink(isVisible), isVisible ? nil : inks.shadow))
     }
     let icons = names.map { name in
