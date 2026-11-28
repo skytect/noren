@@ -12,6 +12,7 @@
 //   bench F DX W...      F frames at 120 Hz, each one transaction moving every W by DX more; back
 //   transform W S X Y    show W at scale S with its top-left at X,Y; "transform W reset" undoes it
 //   info W               server bounds, tags, ordered in
+//   chain X Y            every window at X,Y from the top down, as id/owner pid
 //   hit X Y [W]          the window the server routes a click at X,Y to; under W if given
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
@@ -37,6 +38,7 @@ static CFTypeRef (*QueryCopy)(CFTypeRef);
 static bool (*Advance)(CFTypeRef);
 static uint64_t (*GetTagsOf)(CFTypeRef);
 static float (*GetAlphaOf)(CFTypeRef);
+static CGError (*ConnectionPid)(int, pid_t *);
 static CGError (*FindWindow)(int, uint32_t, int, int, CGPoint *, CGPoint *, uint32_t *, int *);
 
 static int gCid;
@@ -89,7 +91,7 @@ static NSString *Info(uint32_t w) {
     if (it) CFRelease(it);
     CFRelease(q);
   }
-  return [NSString stringWithFormat:@"%u err=%d bounds=%.0f,%.0f %.0fx%.0f orderedIn=%d ignoreEvents=%d tags=0x%llx alpha=%.2f",
+  return [NSString stringWithFormat:@"%u err=%d bounds=%.0f,%.0f %.0fx%.0f orderedIn=%d ignoreEvents=%d tags=0x%llx appAlpha=%.2f",
                                     w, e, b.origin.x, b.origin.y, b.size.width, b.size.height, in,
                                     (tags & kIgnoreForEvents) != 0, tags, alpha];
 }
@@ -195,6 +197,21 @@ static NSString *Run(NSString *line) {
     uint32_t below = words.count > 3 ? (uint32_t)words[3].longLongValue : 0;
     CGError e = FindWindow(gCid, below, below ? -1 : 1, 0, &p, &local, &w, &owner);
     return [NSString stringWithFormat:@"err=%d window=%u owner=%d", e, w, owner];
+  } else if ([verb isEqual:@"chain"]) {
+    // Every window at X,Y from the top down, as clicks would fall through them: id and owner pid
+    CGPoint p = CGPointMake(words[1].doubleValue, words[2].doubleValue), local;
+    NSMutableArray *chain = [NSMutableArray array];
+    uint32_t below = 0;
+    for (int i = 0; i < 24; i++) {
+      uint32_t w = 0;
+      int owner = 0;
+      if (FindWindow(gCid, below, below ? -1 : 1, 0, &p, &local, &w, &owner) || !w || w == below) break;
+      pid_t pid = 0;
+      ConnectionPid(owner, &pid);
+      [chain addObject:[NSString stringWithFormat:@"%u/%d", w, pid]];
+      below = w;
+    }
+    return [chain componentsJoinedByString:@" "];
   } else {
     return @"unknown";
   }
@@ -229,6 +246,7 @@ __attribute__((constructor)) static void SpikeStart(void) {
   FindWindow = dlsym(sl, "SLSFindWindowAndOwner");
   // Optional: printed as -1 when missing
   GetAlphaOf = dlsym(sl, "SLSWindowIteratorGetAlpha");
+  ConnectionPid = dlsym(sl, "SLSConnectionGetPID");
   void *all[] = {MainConnection, SetTags, ClearTags, TransactionCreate, TransactionCommit,
                  TransactionSystemAlpha, TransactionMove, MoveWithGroup, Reassociate, GetBounds,
                  SetTransform, IsOrderedIn, QueryWindows, QueryCopy, Advance, GetTagsOf, FindWindow};

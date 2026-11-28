@@ -13,6 +13,7 @@ gui bash -c "./spike-app 2 2>app.log &"
 sleep 1.5
 read -r under top < <(sapp ids)
 front=$(sapp frontmost)
+apid=$(pgrep -n spike-app)
 say "ids under=$under top=$top; frontmost before: $front"
 frame=$(dock info "$top"); say "$frame"
 read -r x y w h < <(echo "$frame" | sed -E 's/.*bounds=([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+).*/\1 \2 \3 \4/')
@@ -20,7 +21,7 @@ cx=$((x + w / 2)); cy=$((y + h / 2))
 first=$(dock hit $cx $cy | sed -E 's/.*window=([0-9]+).*/\1/')
 shield=""; [ "$first" != "$top" ] && shield=$first
 say "topmost at the slot: $first (shield: ${shield:-none})"
-hit() { echo "  dock: $(dock hit $cx $cy $shield)   app: $(sapp hit $cx $cy $shield)"; }
+hit() { echo "  chain at slot: $(dock chain $cx $cy)   (app pid $apid)"; }
 
 say "visible (expect top=$top)"; hit
 say "hide top: tag + alpha 0 (expect under=$under)"; dock hide "$top"; dock info "$top"; hit
