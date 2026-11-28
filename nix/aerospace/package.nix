@@ -51,6 +51,11 @@ let
   # And lazy-unbind-stack (noren's own): each unbind named its whole call stack, for one crash
   # message; every refresh rebinds each workspace with a monitor assigned, so a quick second key
   # waited on those names. The return addresses are kept, and named only for the message.
+  # And key-window (https://github.com/nikitabobko/AeroSpace/pull/2399, for issue #101; the
+  # SkyLight calls looked up at run time instead of linked): activating an app keys the window
+  # macOS last had key, not the one asked for, often one on the other monitor, and AeroSpace
+  # followed it there; with more than one monitor the asked-for window is now keyed by its id, as
+  # yabai does.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
@@ -59,6 +64,7 @@ let
     ./window-glide.patch
     ./fast-queries.patch
     ./lazy-unbind-stack.patch
+    ./key-window.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),
