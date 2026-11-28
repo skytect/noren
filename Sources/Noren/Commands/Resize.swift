@@ -14,15 +14,10 @@ enum Resize {
     guard (1...2).contains(arguments.count), let arrow = ResizeArrow(rawValue: arguments[0]),
       let points = arguments.count == 2 ? Int(arguments[1]) : 20, points > 0
     else { return Commands.fail(usage, status: 2) }
-    // The `aerospace` beside this noren, so the two always speak the same protocol
-    guard let executable = Bundle.main.executableURL else { return 1 }
-    let aerospace = executable.resolvingSymlinksInPath().deletingLastPathComponent()
-      .appending(path: "aerospace").path
     guard
       let focused = UInt32(
-        output(aerospace, ["list-windows", "--focused", "--format", "%{window-id-native}"]) ?? ""),
-      let listing = output(
-        aerospace,
+        AeroSpaceCommand.output(["list-windows", "--focused", "--format", "%{window-id-native}"]) ?? ""),
+      let listing = AeroSpaceCommand.output(
         [
           "list-windows", "--workspace", "focused", "--format",
           "%{window-id-native} %{window-parent-container-layout}",
@@ -42,31 +37,13 @@ enum Resize {
     let resize = EdgeResize(
       arrow, by: points, focused: frame,
       others: tiled.filter { $0 != focused }.compactMap { frames[$0] })
-    guard output(aerospace, resize.arguments) != nil else { return 1 }
+    guard AeroSpaceCommand.output(resize.arguments) != nil else { return 1 }
     let after = WindowFrames.settled(windows)
     if TileOverlap.grew(
       from: windows.compactMap { frames[$0] }, to: windows.compactMap { after[$0] })
     {
-      _ = output(aerospace, resize.undo)
+      _ = AeroSpaceCommand.output(resize.undo)
     }
     return 0
-  }
-
-  /// What `executable` prints, trimmed, or nil when it fails
-  private static func output(_ executable: String, _ arguments: [String]) -> String? {
-    let process = Process()
-    process.executableURL = URL(filePath: executable)
-    process.arguments = arguments
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    do {
-      try process.run()
-    } catch {
-      return nil
-    }
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    guard process.terminationStatus == 0 else { return nil }
-    return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }

@@ -91,13 +91,15 @@ every part runs with its defaults.
 ## Commands
 
 The same binary runs a few one-shot commands instead of the app: `noren sidecar` (connect or
-disconnect an iPad as a screen), `noren lock` (lock the screen) and `noren display-mode` (list or
-change the built-in screen's size). Any other argument prints the usage.
+disconnect an iPad as a screen), `noren lock` (lock the screen), `noren display-mode` (list or
+change the built-in screen's size), `noren resize` (move the edge an arrow points at),
+`noren special` and `noren pin` (the special workspace and pinned windows) and `noren keys` (the
+running AeroSpace's bindings as a cheat sheet). Any other argument prints the usage.
 
 ## The Dock payload
 
 `Dock/` holds an optional payload that noren puts into the Dock: it hides each new window until
-AeroSpace has put it in place, and turns off window shadows. It needs System Integrity Protection
+AeroSpace has put it in place, turns off window shadows, and moves windows with motion. It needs System Integrity Protection
 partly off; see [docs/dock.md](docs/dock.md).
 
 ## License

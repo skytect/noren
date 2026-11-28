@@ -15,6 +15,7 @@
 //   noren pin                   pins the focused window to every workspace, or unpins it
 //   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
 //                               way ARROW (left, right, up, down) points, by POINTS (20)
+//   noren keys                  the running AeroSpace's bindings, as a cheat sheet
 import Foundation
 import NorenCore
 
@@ -27,6 +28,7 @@ enum Commands {
            noren resize left|right|up|down [POINTS]
            noren special [send]
            noren pin
+           noren keys
     """
 
   /// Runs the command `name` with `arguments`, and returns its exit status.
@@ -36,6 +38,7 @@ enum Commands {
     case "lock": Lock.run(arguments)
     case "display-mode": DisplayModeCommand.run(arguments)
     case "resize": Resize.run(arguments)
+    case "keys": Keys.run(arguments)
     case "special", "pin": post([name] + arguments)
     default: fail(usage, status: 2)
     }
