@@ -24,6 +24,9 @@ import Testing
     alt-q = 'close'
     alt-shift-q = ['close --quit-if-last-window', 'workspace-back-and-forth']
     alt-enter = 'exec-and-forget open -a Terminal'
+    ctrl-q = 'exec-and-forget noren close'
+    ctrl-shift-q = 'exec-and-forget /Applications/Noren.app/Contents/MacOS/noren close'
+    alt-backslash = 'exec-and-forget noren lock'
 
     [mode.service.binding]
     q = ['close', 'mode main']
@@ -35,10 +38,10 @@ import Testing
     #expect(facts.floatingApps == ["com.example.calculator", "com.example.settings"])
   }
 
-  @Test func `bindings that close a window, in any mode, close`() throws {
+  @Test func `bindings that close a window or run noren close, in any mode, close`() throws {
     let facts = try AeroSpaceConfigFacts(toml: toml)
 
-    #expect(facts.closeBindings == ["alt-q", "alt-shift-q", "q"])
+    #expect(facts.closeBindings == ["alt-q", "alt-shift-q", "q", "ctrl-q", "ctrl-shift-q"])
   }
 
   @Test func `a config without rules or modes has no facts`() throws {

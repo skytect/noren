@@ -27,6 +27,7 @@ public struct Config: Equatable, Sendable {
   public var hints = PartConfig()
   public var special = PartConfig()
   public var sticky = StickyConfig()
+  public var close = CloseConfig()
   public var focusRules: [FocusRule] = []
 
   public init() {}
@@ -89,6 +90,20 @@ public struct StickyConfig: Equatable, Sendable {
   public var apps: [String] = []
 
   public init() {}
+}
+
+/// `noren close`: what closing an app's last window does.
+public struct CloseConfig: Equatable, Sendable {
+  /// Bundle ids of apps that quit when their last window closes, instead of running on
+  public var quitApps: [String] = []
+
+  public init() {}
+
+  /// The AeroSpace command that closes the focused window, which belongs to the app `appId`.
+  public func command(app appId: String?) -> [String] {
+    guard let appId, quitApps.contains(appId) else { return ["close"] }
+    return ["close", "--quit-if-last-window"]
+  }
 }
 
 /// A part with nothing to set but whether it runs.

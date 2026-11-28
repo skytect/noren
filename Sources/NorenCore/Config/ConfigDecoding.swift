@@ -37,6 +37,7 @@ extension Config: Decodable {
     case displays
     case restore, layers
     case cursors, motion, duplicates, dim, battery, hints, special, sticky
+    case close
     case focusRules = "focusRule"
   }
 
@@ -65,6 +66,7 @@ extension Config: Decodable {
     hints = try container.value(.hints, default: hints)
     special = try container.value(.special, default: special)
     sticky = try container.value(.sticky, default: sticky)
+    close = try container.value(.close, default: close)
     focusRules = try container.value(.focusRules, default: focusRules)
   }
 }
@@ -94,6 +96,18 @@ extension StickyConfig: Decodable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     enable = try container.value(.enable, default: enable)
     apps = try container.value(.apps, default: apps)
+  }
+}
+
+extension CloseConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case quitApps
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    quitApps = try container.value(.quitApps, default: quitApps)
   }
 }
 

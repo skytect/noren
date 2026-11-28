@@ -27,10 +27,7 @@ in
 
   # Vicinae: below. AeroSpace comes inside noren, whose module runs it and puts `aerospace` on PATH
   home.packages = [ pkgs.vicinae ];
-  home.file.".aerospace.toml".source = pkgs.replaceVars ./aerospace.toml {
-    inherit profile;
-    home = "/Users/${username}";
-  };
+  home.file.".aerospace.toml".source = pkgs.replaceVars ./aerospace.toml { inherit profile; };
   # AeroSpace reads its config only at start and on reload-config
   home.activation.reloadAerospaceConfig = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
     run ${aerospace} reload-config 2>/dev/null || true
@@ -74,19 +71,6 @@ in
     run touch "$HOME/.local/state/vicinae/login-item-registered"
   '';
 
-  # Ctrl+Q (aerospace.toml): close the focused window. A script rather than AeroSpace's `close`,
-  # for an app that refuses a plain window close and is quit instead
-  home.file.".local/bin/aerospace-close" = {
-    executable = true;
-    text = ''
-      #!/bin/sh
-      if [ "$(${aerospace} list-windows --focused --format '%{app-bundle-id}')" = dev.herdr.app ]; then
-        exec /usr/bin/osascript -e 'quit app "Herdr"'
-      fi
-      exec ${aerospace} close
-    '';
-  };
-
   services.noren = {
     enable = true;
     app = signed.noren.path;
@@ -102,8 +86,9 @@ in
         warn = "e5c07b";
         base = "282c34";
       };
-      # Ctrl+Q runs a script rather than AeroSpace's `close`, so noren cannot work it out
-      stay.close-bindings = [ "ctrl-q" ];
+      # Ctrl+Q runs `noren close` (aerospace.toml): an app that refuses a plain close of its one
+      # window quits instead
+      close.quit-apps = [ "dev.herdr.app" ];
       # Super+drag moves windows, on Ctrl as AeroSpace's bindings
       drag.modifier = "ctrl";
       # Blue into purple, as Hyprland's gradient borders

@@ -58,7 +58,16 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[bat
 
 | Key | Default | |
 | --- | --- | --- |
-| `close-bindings` | worked out | AeroSpace bindings that close a window, such as `["alt-q"]`; by default those AeroSpace's config binds to `close` |
+| `close-bindings` | worked out | AeroSpace bindings that close a window, such as `["alt-q"]`; by default those AeroSpace's config binds to `close` or to `exec-and-forget noren close` |
+
+## `[close]`
+
+What `noren close` does, the command noren's AeroSpace config binds to Alt+Q. It closes the
+focused window, as AeroSpace's `close` does.
+
+| Key | Default | |
+| --- | --- | --- |
+| `quit-apps` | `[]` | Bundle ids of apps that quit when their last window closes, instead of running on with none, such as `["com.example.chat"]`. Also for an app that refuses a plain close of its one window |
 
 ## `[border]`
 

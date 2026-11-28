@@ -8,7 +8,7 @@ public struct AeroSpaceConfigFacts: Equatable, Sendable {
   /// `app-id` and whose only command is `layout floating`. A rule that also tests a title or a
   /// workspace floats only some of the app's windows, so it does not count.
   public let floatingApps: Set<String>
-  /// The bindings, in any mode, whose commands include `close`.
+  /// The bindings, in any mode, whose commands include `close`, or run `noren close`.
   public let closeBindings: Set<String>
 
   /// The facts in AeroSpace's config `toml`.
@@ -28,10 +28,18 @@ public struct AeroSpaceConfigFacts: Equatable, Sendable {
       })
     closeBindings = Set(
       config.modes.values.flatMap { mode in
-        mode.bindings.filter { $0.value.contains { $0.split(separator: " ").first == "close" } }
-          .keys
+        mode.bindings.filter { $0.value.contains(where: closes) }.keys
       })
   }
+}
+
+/// Whether the AeroSpace command `command` closes the focused window: AeroSpace's `close`, or
+/// `exec-and-forget noren close`, by name or by path.
+private func closes(_ command: String) -> Bool {
+  let words = command.split(separator: " ")
+  return words.first == "close"
+    || (words.count == 3 && words[0] == "exec-and-forget"
+      && words[1].split(separator: "/").last == "noren" && words[2] == "close")
 }
 
 /// The parts of aerospace.toml read here; AeroSpace's other keys are left alone.
