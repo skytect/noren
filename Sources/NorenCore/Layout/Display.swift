@@ -6,14 +6,14 @@
 import CoreGraphics
 
 /// A stable id for a display, kept across reconnects (its name and serial).
-public struct DisplayID: Hashable, Sendable, CustomStringConvertible {
+public struct DisplayID: Hashable, Sendable, Codable, CustomStringConvertible {
   public let raw: String
   public init(_ raw: String) { self.raw = raw }
   public var description: String { raw }
 }
 
 /// What the layout is told about a connected display.
-public struct DisplaySpec: Equatable, Sendable {
+public struct DisplaySpec: Equatable, Sendable, Codable {
   public let id: DisplayID
   /// The display's frame in the window server's global coordinates (y down).
   public let frame: CGRect
@@ -53,8 +53,8 @@ struct WorkspaceGesture: Equatable, Sendable {
   var current: Double
 }
 
-/// A display and its workspaces.
-public struct Display: Equatable, Sendable {
+/// A display and its workspaces. It saves at rest: no switch under way.
+public struct Display: Equatable, Sendable, Codable {
   /// Touchpad travel that switches one workspace (niri `WORKSPACE_GESTURE_MOVEMENT`,
   /// monitor.rs:37).
   public static let workspaceGestureTravel = 300.0
@@ -63,6 +63,10 @@ public struct Display: Equatable, Sendable {
   public internal(set) var workspaces: [Workspace]
   public internal(set) var activeWorkspace = 0
   var switching = WorkspaceSwitch.still
+
+  private enum CodingKeys: String, CodingKey {
+    case spec, workspaces, activeWorkspace
+  }
 
   public var id: DisplayID { spec.id }
 

@@ -12,6 +12,7 @@ final class NorenApp {
   private let log = Logger(subsystem: "local.noren", category: "app")
   private let aeroSpace = AeroSpaceClient()
   private var world: World?
+  private var dock: DockLink?
   private var parts: [any Part] = []
   private var watcher: ConfigWatcher?
   /// The config file's text noren runs with, nil for no file
@@ -37,20 +38,27 @@ final class NorenApp {
   private func start(_ config: Config) {
     let world = World(config: WorldConfig())
     self.world = world
+    let dock = DockLink { [unowned world] event in world.handle(event) }
+    world.commit = { [unowned dock] frame in dock.send(frame) }
+    self.dock = dock
     parts = makeParts(config: config, aeroSpace: aeroSpace, world: world)
     for part in parts { part.start() }
     world.followDisplays()
     log.info("started \(self.parts.count) parts")
     DistributedNotificationCenter.default().addObserver(
       forName: .init(Request.notification), object: nil, queue: .main
-    ) { [unowned self] notification in
+    ) { [unowned self, unowned world] notification in
       let words = (notification.object as? String)?.split(separator: " ").map(String.init) ?? []
       MainActor.assumeIsolated {
         if let command = Command(action: words) {
           world.send(command)
-        } else if let request = Request(arguments: words) {
-          for part in parts { part.handle(request) }
+          return
         }
+        guard let request = Request(arguments: words) else { return }
+        if let command = Command(request, in: world.model) {
+          world.send(command)
+        }
+        for part in parts { part.handle(request) }
       }
     }
   }

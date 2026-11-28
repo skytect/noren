@@ -12,7 +12,7 @@
 // hears `dockReady` and sends every window anew, and `dockGone` while the payload is not there.
 //
 // Only one part may hold noren's port for the payload's messages: this one in the niri mode, Appear
-// in the AeroSpace mode.
+// in the AeroSpace mode. This one opens it as it is made.
 import AppKit
 import NorenCore
 import NorenPrivate

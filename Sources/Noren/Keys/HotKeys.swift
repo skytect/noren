@@ -1,8 +1,9 @@
 // noren.toml's [keys] as global hotkeys: each chord of the current mode is registered with the
 // system (Carbon's RegisterEventHotKey, as AeroSpace's HotKey dependency does), so a press goes to
 // noren and not to the app in front. A press runs its binding: one of niri's actions goes straight
-// to the World; any other `noren` command does what it does on the command line, run as a process
-// of this same program; a program runs as it is. The World's mode (`noren mode NAME`) picks the
+// to the World; any other `noren` command does what it does on the command line (a request to the
+// app the same way, a command of its own as a process of this same program); a program runs as it
+// is. The World's mode (`noren mode NAME`) picks the
 // bindings; a chord another app holds is reported.
 import AppKit
 import Carbon.HIToolbox
@@ -91,8 +92,13 @@ final class HotKeys: Part {
     case .command(let words):
       if let command = Command(action: words) {
         world.send(command)
-      } else if let executable = Bundle.main.executablePath {
-        start([executable] + words)
+      } else if Commands.runsAlone(words[0]) {
+        if let executable = Bundle.main.executablePath { start([executable] + words) }
+      } else {
+        // A request goes where the `noren` command's go, so it is answered the same way
+        DistributedNotificationCenter.default().postNotificationName(
+          .init(Request.notification), object: words.joined(separator: " "), userInfo: nil,
+          deliverImmediately: true)
       }
     case .run(let arguments):
       start(["/usr/bin/env"] + arguments)

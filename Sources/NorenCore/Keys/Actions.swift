@@ -1,7 +1,7 @@
-// niri's action names (its config's `binds` and `niri msg action`), and noren's own around the
-// layout, as Commands: what [keys] binds and `noren ACTION` runs. The names are niri's, so a
-// binding reads as it would in niri's config; an action noren has no command for yet is no
-// action, and is reported where it is bound.
+// niri's action names (its config's `binds` and `niri msg action`) as Commands: what [keys] binds
+// and `noren ACTION` runs. The names are niri's, so a binding reads as it would in niri's config;
+// an action noren has no command for yet is no action, and is reported where it is bound. noren's
+// own commands around the layout (special, pin, ...) keep their Request words (RequestCommand).
 
 extension Command {
   /// The command action `words` name, nil for none: `["focus-workspace", "2"]` is
@@ -23,8 +23,6 @@ extension Command {
       self = .layout(.moveToWorkspace(index - 1))
     case "mode":
       self = .setMode(argument)
-    case "special" where argument == "send":
-      self = .moveToSpecial(nil)
     default:
       return nil
     }
@@ -59,8 +57,5 @@ extension Command {
     "toggle-window-floating": .toggleFloating(nil),
     "toggle-overview": .toggleOverview,
     "close-window": .closeWindow(nil),
-    // noren's own, around the layout
-    "special": .toggleSpecial,
-    "pin": .toggleSticky(nil),
   ]
 }

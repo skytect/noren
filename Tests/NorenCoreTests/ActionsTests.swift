@@ -24,12 +24,6 @@ import Testing
     #expect(Command(action: words) == nil)
   }
 
-  @Test func `noren's special workspace and pinning keep their command words`() {
-    #expect(Command(action: ["special"]) == .toggleSpecial)
-    #expect(Command(action: ["special", "send"]) == .moveToSpecial(nil))
-    #expect(Command(action: ["pin"]) == .toggleSticky(nil))
-  }
-
   @Test func `a mode is changed to by its name`() {
     #expect(Command(action: ["mode", "passthrough"]) == .setMode("passthrough"))
   }

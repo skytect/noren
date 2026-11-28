@@ -154,15 +154,18 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
     NOROp op = ops[i];
     NSNumber *key = @(op.window);
     // Tagged before the transaction and untagged after it, so a window is never seen and
-    // clickable through in the same frame
-    if (op.changes & NOROpEvents && op.passThrough) SetTagged(op.window, YES);
+    // clickable through in the same frame. A hidden window's tag is set again with every op on it:
+    // its app may have cleared it (AppKit's setIgnoresMouseEvents does).
+    BOOL hidden = op.changes & NOROpEvents ? op.passThrough : [gAlpha[key] isEqual:@0];
+    if (hidden) SetTagged(op.window, YES);
+    // In an op: move, then cover, then alpha
+    if (op.changes & NOROpMove) {
+      SLSTransactionMoveWindowWithGroup(transaction, op.window, op.origin);
+    }
     NORCover *cover = gCovered[key];
     if (op.changes & NOROpCover && !cover && gCovers) {
       cover = Cover(op.window, op.reach, transaction);
       if (cover) gCovered[key] = cover;
-    }
-    if (op.changes & NOROpMove) {
-      SLSTransactionMoveWindowWithGroup(transaction, op.window, op.origin);
     }
     if (op.changes & NOROpOrder) {
       SLSTransactionOrderWindowGroup(transaction, op.window, op.order, op.relative);

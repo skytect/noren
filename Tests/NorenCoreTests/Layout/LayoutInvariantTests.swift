@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import NorenCore
 import Testing
 
@@ -20,12 +21,25 @@ struct SeededGenerator: RandomNumberGenerator {
 @Suite struct LayoutInvariantTests {
   let directions: [Direction] = [.left, .right, .up, .down]
 
-  func randomCommand(_ random: inout SeededGenerator, open: [WindowID], next: WindowID)
-    -> LayoutCommand
-  {
+  func randomCommand(
+    _ random: inout SeededGenerator, _ layout: Layout, open: [WindowID], next: WindowID
+  ) -> LayoutCommand {
     let direction = directions.randomElement(using: &random)!
     let any = open.randomElement(using: &random)
-    switch Int.random(in: 0..<20, using: &random) {
+    func size() -> CGSize {
+      CGSize(
+        width: Double.random(in: 100...1200, using: &random),
+        height: Double.random(in: 100...900, using: &random))
+    }
+    switch Int.random(in: 0..<22, using: &random) {
+    case 20: return .open(next, float: size())
+    case 21:
+      // The window server only reports windows on screen, where they are.
+      guard
+        let shown = layout.placements(at: 0).filter(\.isTargetVisible).randomElement(
+          using: &random)
+      else { return .open(next) }
+      return .observe(shown.window, frame: CGRect(origin: shown.target.origin, size: size()))
     case 0, 1, 2: return .open(next)
     case 3: return any.map { .close($0) } ?? .open(next)
     case 4: return any.map { .activate($0) } ?? .open(next)
@@ -60,11 +74,17 @@ struct SeededGenerator: RandomNumberGenerator {
         swipe(&layout, &random, &now)
         continue
       }
-      let command = randomCommand(&random, open: open, next: next)
+      if Int.random(in: 0..<15, using: &random) == 0,
+        let window = open.randomElement(using: &random)
+      {
+        drag(window, &layout, &random, &now)
+        continue
+      }
+      let command = randomCommand(&random, layout, open: open, next: next)
       let before = layout.placements(at: now)
       layout.apply(command, at: now)
       switch command {
-      case .open(let window):
+      case .open(let window, _):
         open.append(window)
         next += 1
       case .close(let window): open.removeAll { $0 == window }
@@ -77,6 +97,7 @@ struct SeededGenerator: RandomNumberGenerator {
         now += 5
         layout.advance(to: now)
         checkSettled(layout, at: now)
+        checkSaved(layout)
       }
     }
   }
@@ -97,6 +118,29 @@ struct SeededGenerator: RandomNumberGenerator {
     layout.apply(horizontal ? .endViewGesture : .endWorkspaceGesture, at: now)
   }
 
+  /// A drag of random edges of `window` with the mouse.
+  func drag(
+    _ window: WindowID, _ layout: inout Layout, _ random: inout SeededGenerator,
+    _ now: inout Double
+  ) {
+    let edges = ResizeEdges(rawValue: Int.random(in: 1...15, using: &random))
+    layout.apply(.beginResize(window, edges: edges), at: now)
+    for _ in 0..<Int.random(in: 1...6, using: &random) {
+      now += Double.random(in: 0.005...0.05, using: &random)
+      let delta = CGSize(
+        width: Double.random(in: -400...400, using: &random),
+        height: Double.random(in: -400...400, using: &random))
+      layout.trackResize(by: delta, at: now)
+    }
+    layout.apply(.endResize, at: now)
+  }
+
+  /// A layout at rest reads back as itself.
+  func checkSaved(_ layout: Layout) {
+    let restored = try? JSONDecoder().decode(Layout.self, from: JSONEncoder().encode(layout))
+    #expect(restored == layout)
+  }
+
   /// Every window in exactly one place, every index valid, one empty workspace at the bottom.
   func checkWhole(_ layout: Layout, open: [WindowID]) {
     let placed = layout.displays.flatMap { $0.workspaces.flatMap(\.windows) }
@@ -108,7 +152,7 @@ struct SeededGenerator: RandomNumberGenerator {
       #expect(display.workspaces.last?.name == nil)
       for workspace in display.workspaces {
         #expect(
-          workspace.isEmpty
+          workspace.columns.isEmpty
             ? workspace.activeColumn == 0
             : workspace.columns.indices.contains(workspace.activeColumn))
         for column in workspace.columns {
@@ -125,6 +169,7 @@ struct SeededGenerator: RandomNumberGenerator {
   ) {
     let after = Dictionary(uniqueKeysWithValues: layout.placements(at: now).map { ($0.window, $0) })
     for old in before {
+      if case .observe(old.window, _) = command { continue }
       guard let new = after[old.window] else { continue }
       let moved = max(
         abs(new.frame.minX - old.frame.minX), abs(new.frame.minY - old.frame.minY),
