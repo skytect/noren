@@ -6,7 +6,8 @@
 // app's window, and the drag
 // that follows: the app sees neither, so it works the same in every app, AppKit or not (Chromium
 // and Electron windows ignore macOS's own Ctrl+Cmd+drag, NSWindowShouldDragOnGesture). The window
-// is focused at the press, so AeroSpace takes the move for a drag of the focused window, and the
+// is focused at the press and AeroSpace is told the button is down (it cannot see a press macOS
+// never got), so it takes the move for a drag of the focused window, and the
 // release goes on to the app and AeroSpace, which puts the window where it was dropped. The cost:
 // a click with the key over a window no longer reaches the app (with Ctrl: no right-click).
 //
@@ -120,8 +121,7 @@ final class Drag: Part {
     CFRunLoopRemoveSource(CFRunLoopGetMain(), tap.source, .commonModes)
     CFMachPortInvalidate(tap.port)
     self.tap = nil
-    dragged?.mover.finish()
-    dragged = nil
+    endDrag()
     log.info("Accessibility permission gone: dragging windows off until it is back")
   }
 
@@ -132,8 +132,7 @@ final class Drag: Part {
       if let tap { CGEvent.tapEnable(tap: tap.port, enable: true) }
       return true
     case .leftMouseDown:
-      dragged?.mover.finish()
-      dragged = nil
+      endDrag()
       gaps.end()
       let held = event.flags.intersection([.maskControl, .maskAlternate, .maskCommand])
       // A gap first: most presses land in a tiled window, which rules a gap out without the hit
@@ -148,6 +147,7 @@ final class Drag: Part {
       let mover = Mover(window: window.id, pid: window.pid)
       NSRunningApplication(processIdentifier: window.pid)?.activate()
       dragged = Dragged(mover: mover, origin: window.frame.origin, start: event.location)
+      Self.tellAeroSpace(began: true)
       return false
     case .leftMouseDragged:
       if gaps.isResizing {
@@ -164,13 +164,29 @@ final class Drag: Part {
       dragged.mover.move(to: point)
       return false
     case .leftMouseUp:
-      dragged?.mover.finish()
-      dragged = nil
+      endDrag()
       gaps.end()
       return true
     default:
       return true
     }
+  }
+
+  /// Ends the drag going on, if one is
+  private func endDrag() {
+    guard let dragged else { return }
+    dragged.mover.finish()
+    self.dragged = nil
+    Self.tellAeroSpace(began: false)
+  }
+
+  /// Tells AeroSpace a drag holds the button, or let it go: the press never reached macOS, so
+  /// AeroSpace cannot see the button down, and would lay the window back in its tile at every
+  /// move (nix/aerospace/external-drag.patch)
+  private static func tellAeroSpace(began: Bool) {
+    DistributedNotificationCenter.default().postNotificationName(
+      .init(began ? "local.noren.drag.began" : "local.noren.drag.ended"), object: nil,
+      userInfo: nil, deliverImmediately: true)
   }
 
   /// The app window a click at `point` (the window server's global coordinates) goes to, if it is

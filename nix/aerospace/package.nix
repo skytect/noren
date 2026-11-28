@@ -40,10 +40,14 @@ let
   # And monitor-geometry (https://github.com/nikitabobko/AeroSpace/pull/2405 at e948c6a, as is): a
   # monitor's size was taken again only when the number of monitors changed, so a screen that took
   # another's place at the same corner (unplugging an external display) kept that display's size.
+  # And external-drag (noren's own): noren's modifier drag takes the press before macOS sees it, so
+  # AeroSpace read the button as up and laid the dragged window back in its tile at every move;
+  # noren's local.noren.drag.began and .ended notifications stand for the button meanwhile.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
     ./monitor-geometry.patch
+    ./external-drag.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),

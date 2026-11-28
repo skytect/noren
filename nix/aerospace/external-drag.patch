@@ -1,0 +1,45 @@
+diff --git a/Sources/AppBundle/GlobalObserver.swift b/Sources/AppBundle/GlobalObserver.swift
+index a7b1c29..e9a6af9 100644
+--- a/Sources/AppBundle/GlobalObserver.swift
++++ b/Sources/AppBundle/GlobalObserver.swift
+@@ -53,6 +53,21 @@ enum GlobalObserver {
+         nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: onNotif)
+         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: onNotif)
+ 
++        let distributed = DistributedNotificationCenter.default()
++        distributed.addObserver(forName: .init("local.noren.drag.began"), object: nil, queue: .main) { _ in
++            isExternalMouseDrag.withLock { $0 = true }
++        }
++        distributed.addObserver(forName: .init("local.noren.drag.ended"), object: nil, queue: .main) { _ in
++            isExternalMouseDrag.withLock { $0 = false }
++            // The release reaches the leftMouseUp monitor too, maybe before this: either way the
++            // window is let go
++            Task.startUnstructured { @MainActor in
++                guard let _: RunSessionGuard = .isServerEnabled else { return }
++                try await resetManipulatedWithMouseIfPossible()
++                scheduleCancellableCompleteRefreshSession(.globalObserverLeftMouseUp)
++            }
++        }
++
+         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
+             guard let token: RunSessionGuard = .isServerEnabled else { return }
+             // todo reduce number of refreshSession in the callback
+diff --git a/Sources/AppBundle/mouse/mouse.swift b/Sources/AppBundle/mouse/mouse.swift
+index 7915648..ff2bf91 100644
+--- a/Sources/AppBundle/mouse/mouse.swift
++++ b/Sources/AppBundle/mouse/mouse.swift
+@@ -1,8 +1,13 @@
+ import AppKit
++import os
+ import Common
+ 
+ @MainActor var currentlyManipulatedWithMouseWindowId: OpaqueWindowId? = nil
+-var isLeftMouseButtonDown: Bool { NSEvent.pressedMouseButtons == 1 }
++/// A drag whose press another app took before macOS saw it, so NSEvent.pressedMouseButtons reads 0
++/// (noren's modifier drag, which moves the window itself): set by that app's distributed
++/// notifications, observed in GlobalObserver
++let isExternalMouseDrag = OSAllocatedUnfairLock(initialState: false)
++var isLeftMouseButtonDown: Bool { NSEvent.pressedMouseButtons == 1 || isExternalMouseDrag.withLock { $0 } }
+ 
+ @MainActor
+ func isManipulatedWithMouse(_ window: Window) async throws -> Bool {
