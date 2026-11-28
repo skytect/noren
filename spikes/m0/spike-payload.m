@@ -12,7 +12,7 @@
 //   bench F DX W...      F frames at 120 Hz, each one transaction moving every W by DX more; back
 //   transform W S X Y    show W at scale S with its top-left at X,Y; "transform W reset" undoes it
 //   info W               server bounds, tags, ordered in
-//   hit X Y              the window the server routes a click at X,Y to
+//   hit X Y [W]          the window the server routes a click at X,Y to; under W if given
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
@@ -36,6 +36,7 @@ static CFTypeRef (*QueryWindows)(int, CFArrayRef, uint32_t);
 static CFTypeRef (*QueryCopy)(CFTypeRef);
 static bool (*Advance)(CFTypeRef);
 static uint64_t (*GetTagsOf)(CFTypeRef);
+static float (*GetAlphaOf)(CFTypeRef);
 static CGError (*FindWindow)(int, uint32_t, int, int, CGPoint *, CGPoint *, uint32_t *, int *);
 
 static int gCid;
@@ -77,16 +78,20 @@ static NSString *Info(uint32_t w) {
   uint8_t in = 0;
   IsOrderedIn(gCid, w, &in);
   uint64_t tags = 0;
+  float alpha = -1;
   CFTypeRef q = QueryWindows(gCid, (__bridge CFArrayRef) @[ @(w) ], 0);
   if (q) {
     CFTypeRef it = QueryCopy(q);
-    if (it && Advance(it)) tags = GetTagsOf(it);
+    if (it && Advance(it)) {
+      tags = GetTagsOf(it);
+      if (GetAlphaOf) alpha = GetAlphaOf(it);
+    }
     if (it) CFRelease(it);
     CFRelease(q);
   }
-  return [NSString stringWithFormat:@"%u err=%d bounds=%.0f,%.0f %.0fx%.0f orderedIn=%d ignoreEvents=%d tags=0x%llx",
+  return [NSString stringWithFormat:@"%u err=%d bounds=%.0f,%.0f %.0fx%.0f orderedIn=%d ignoreEvents=%d tags=0x%llx alpha=%.2f",
                                     w, e, b.origin.x, b.origin.y, b.size.width, b.size.height, in,
-                                    (tags & kIgnoreForEvents) != 0, tags];
+                                    (tags & kIgnoreForEvents) != 0, tags, alpha];
 }
 
 static NSString *Bench(NSArray<NSString *> *words) {
@@ -185,7 +190,10 @@ static NSString *Run(NSString *line) {
     CGPoint p = CGPointMake(words[1].doubleValue, words[2].doubleValue), local;
     uint32_t w = 0;
     int owner = 0;
-    CGError e = FindWindow(gCid, 0, 1, 0, &p, &local, &w, &owner);
+    // With a window id after the point: the window under that one there, as yabai finds the
+    // window below the cursor (window_manager_find_window_below_cursor)
+    uint32_t below = words.count > 3 ? (uint32_t)words[3].longLongValue : 0;
+    CGError e = FindWindow(gCid, below, below ? -1 : 1, 0, &p, &local, &w, &owner);
     return [NSString stringWithFormat:@"err=%d window=%u owner=%d", e, w, owner];
   } else {
     return @"unknown";
@@ -219,6 +227,8 @@ __attribute__((constructor)) static void SpikeStart(void) {
   Advance = dlsym(sl, "SLSWindowIteratorAdvance");
   GetTagsOf = dlsym(sl, "SLSWindowIteratorGetTags");
   FindWindow = dlsym(sl, "SLSFindWindowAndOwner");
+  // Optional: printed as -1 when missing
+  GetAlphaOf = dlsym(sl, "SLSWindowIteratorGetAlpha");
   void *all[] = {MainConnection, SetTags, ClearTags, TransactionCreate, TransactionCommit,
                  TransactionSystemAlpha, TransactionMove, MoveWithGroup, Reassociate, GetBounds,
                  SetTransform, IsOrderedIn, QueryWindows, QueryCopy, Advance, GetTagsOf, FindWindow};

@@ -106,7 +106,7 @@ let findWindow = unsafeBitCast(dlsym(skyLight, "SLSFindWindowAndOwner"), to: Fin
 
 func run(_ line: String) -> String {
   let words = line.split(separator: " ").map(String.init)
-  func window(_ at: Int) -> SpikeWindow { windows[Int(words[at])!] }
+  let top = windows[1]
   switch words.first {
   case "ids":
     return windows.map { String($0.windowNumber) }.joined(separator: " ")
@@ -116,29 +116,30 @@ func run(_ line: String) -> String {
     return windows.enumerated().map { "\($0) \($1.occlusionState.contains(.visible))" }
       .joined(separator: " ")
   case "cgl":
-    let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(window(1).windowNumber))
+    let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(top.windowNumber))
       as? [[String: Any]]
     return info.map { "\($0)" } ?? "none"
   case "activate":
     // What Cmd-Tab does: the app comes forward and its key window with it
     app.activate(ignoringOtherApps: true)
-    window(1).makeKeyAndOrderFront(nil)
+    top.makeKeyAndOrderFront(nil)
     return "ok"
   case "front":
-    window(1).orderFrontRegardless()
+    top.orderFrontRegardless()
     return "ok"
   case "ignore":
-    window(1).ignoresMouseEvents = words[2] == "1"
+    top.ignoresMouseEvents = words[2] == "1"
     return "ok"
   case "appalpha":
-    window(1).alphaValue = CGFloat(Double(words[2])!)
+    top.alphaValue = CGFloat(Double(words[2])!)
     return "ok"
   case "hit":
     var point = CGPoint(x: Double(words[1])!, y: Double(words[2])!)
     var local = CGPoint.zero
     var found: UInt32 = 0
     var owner: Int32 = 0
-    let error = findWindow(mainConnection(), 0, 1, 0, &point, &local, &found, &owner)
+    let below = words.count > 3 ? UInt32(words[3])! : 0
+    let error = findWindow(mainConnection(), below, below == 0 ? 1 : -1, 0, &point, &local, &found, &owner)
     return "err=\(error.rawValue) window=\(found)"
   case "click":
     // A real click at a point, the cursor put back after; only the spike's own windows lie there
