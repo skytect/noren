@@ -10,7 +10,6 @@ import os
 /// carries on as it was until the file is fixed.
 final class NorenApp {
   private let log = Logger(subsystem: "local.noren", category: "app")
-  private let aeroSpace = AeroSpaceClient()
   private var world: World?
   private var dock: DockLink?
   private var parts: [any Part] = []
@@ -37,12 +36,12 @@ final class NorenApp {
 
   private func start(_ config: Config) {
     BundledAeroSpace.retire()
-    let world = World(config: WorldConfig())
+    let world = World(config: WorldConfig(quitApps: config.close.quitApps))
     self.world = world
     let dock = DockLink { [unowned world] event in world.handle(event) }
     world.commit = { [unowned dock] frame in dock.send(frame) }
     self.dock = dock
-    parts = makeParts(config: config, aeroSpace: aeroSpace, world: world)
+    parts = makeParts(config: config, world: world)
     for part in parts { part.start() }
     world.followDisplays()
     log.info("started \(self.parts.count) parts")

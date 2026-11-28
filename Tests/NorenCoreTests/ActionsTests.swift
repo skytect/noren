@@ -62,10 +62,6 @@ import Testing
     #expect(Command.isAction("resize"))
   }
 
-  @Test func `noren close closes the focused window, as close-window does`() {
-    #expect(Command(action: ["close"], in: empty) == .closeWindow(nil))
-  }
-
   @Test func `a mode is changed to by its name`() {
     #expect(Command(action: ["mode", "passthrough"], in: empty) == .setMode("passthrough"))
   }

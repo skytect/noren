@@ -12,7 +12,6 @@ import os
 final class Windows: Part {
   private let log = Logger(subsystem: "local.noren", category: "windows")
   private let rules: WindowRules
-  private let close: CloseConfig
   private let world: World
   private var apps: [pid_t: AppWindows] = [:]
   /// Which app each window is of, for its effects
@@ -20,9 +19,8 @@ final class Windows: Part {
   private var observers: [any NSObjectProtocol] = []
   private var mouseUp: Any?
 
-  init(rules: WindowRules, close: CloseConfig, world: World) {
+  init(rules: WindowRules, world: World) {
     self.rules = rules
-    self.close = close
     self.world = world
   }
 
@@ -81,14 +79,9 @@ final class Windows: Part {
       }
       app.focus(window, previous: previous)
     case .close(let window):
-      // An app that runs on with no windows, or refuses to close its last one, quits instead
-      guard let facts = world.model.windows[window], close.quitsWithLastWindow(facts.bundleID),
-        !world.model.windows.values.contains(where: { $0.pid == facts.pid && $0.id != window })
-      else {
-        app(of: window)?.close(window)
-        return
-      }
-      NSRunningApplication(processIdentifier: facts.pid)?.terminate()
+      app(of: window)?.close(window)
+    case .quit(let pid):
+      NSRunningApplication(processIdentifier: pid)?.terminate()
     }
   }
 

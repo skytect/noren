@@ -8,6 +8,8 @@ public enum Effect: Equatable, Sendable {
   case setSize(WindowID, CGSize, generation: UInt64)
   case focus(WindowID)
   case close(WindowID)
+  /// Quits the app: its last window was asked to close and it is one of `[close] quit-apps`
+  case quit(pid: Int32)
 }
 
 /// How a window out of view is hidden. One choice for every window, so a morning test flips it

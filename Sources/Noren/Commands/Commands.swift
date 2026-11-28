@@ -20,10 +20,7 @@
 //                               there
 //   noren workspace next|prev [move]  the next or previous workspace with windows on the focused
 //                               screen; with move, the focused window goes along
-//   noren resize ARROW [POINTS]  right and down make the focused column wider and its window
-//                               taller by POINTS (20), left and up narrower and shorter
-//   noren keys                  the key bindings, as a cheat sheet: noren.toml's [keys], or
-//                               without them the running AeroSpace's
+//   noren keys                  the key bindings, as a cheat sheet: noren.toml's [keys]
 //   noren mode NAME             changes the key bindings to those of mode NAME in [keys]
 //   noren ACTION [ARGS]         one of niri's actions, by its name, as [keys] binds them:
 //                               focus-column-left, move-column-to-workspace 2, ...
@@ -41,7 +38,6 @@ enum Commands {
            noren lock [check]
            noren displays-off [check]
            noren display-mode [WIDTH HEIGHT]
-           noren resize left|right|up|down [POINTS]
            noren special [send]
            noren pin
            noren hints
@@ -74,7 +70,7 @@ enum Commands {
 
   /// Hands the command or request `words` make to the running app
   private static func post(_ words: [String]) -> Int32 {
-    guard Command.isAction(words[0]) || Request(arguments: words) != nil else {
+    guard Command(action: words) != nil || Request(arguments: words) != nil else {
       return fail(usage, status: 2)
     }
     DistributedNotificationCenter.default().postNotificationName(

@@ -2,7 +2,7 @@
 // and `noren ACTION` runs. The names are niri's, so a binding reads as it would in niri's config;
 // an action noren has no command for yet is no action, and is reported where it is bound. noren's
 // own commands around the layout (special, pin, ...) keep their Request words (RequestCommand);
-// `close` and `resize`, which went to AeroSpace before, are actions here.
+// `resize`, which went to AeroSpace before, is an action here.
 import CoreGraphics
 
 extension Command {
@@ -70,8 +70,6 @@ extension Command {
     "toggle-window-floating": .toggleFloating(nil),
     "toggle-overview": .toggleOverview,
     "close-window": .closeWindow(nil),
-    // `noren close`, as on the AeroSpace build
-    "close": .closeWindow(nil),
   ]
 
   /// The resize keys (`resize left|right|up|down [POINTS]`, 20 points unless said): right and down

@@ -103,10 +103,6 @@ public struct CloseConfig: Equatable, Sendable {
 
   public init() {}
 
-  /// Whether closing the last window of the app `bundleID` quits it
-  public func quitsWithLastWindow(_ bundleID: String?) -> Bool {
-    bundleID.map(quitApps.contains) ?? false
-  }
 }
 
 /// A part with nothing to set but whether it runs.

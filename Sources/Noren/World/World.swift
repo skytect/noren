@@ -32,6 +32,11 @@ final class World {
     observer(model)
   }
 
+  /// Whether `window` is shown on screen: the Dock was last told to show it.
+  func isShown(_ window: WindowID) -> Bool {
+    committer.applied[window]?.visible == true
+  }
+
   func send(_ command: Command) {
     handle(.command(command))
   }
