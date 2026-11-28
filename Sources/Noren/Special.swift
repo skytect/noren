@@ -1,7 +1,8 @@
 // The special workspace (NorenCore/SpecialWorkspace), Hyprland's scratchpad: `noren special`
 // brings the windows of the AeroSpace workspace "special" over the focused workspace, floating,
 // centred on the screen under the pointer, the first focused, with the rest of the screen dimmed;
-// again, going to another workspace, or closing the last of them puts them back. `noren special
+// again, the workspace they show on leaving its screen, or closing the last of them puts them
+// back; focusing another screen leaves them showing. `noren special
 // send` puts the focused window in it and shows the special workspace with it, or, for one of the
 // special windows showing, takes it back out, tiled where it is.
 //
@@ -51,7 +52,8 @@ final class Special: Part {
     guard shown != nil else { return }
     switch event {
     case .focusedWorkspaceChanged(let workspace, _) where workspace != shown?.workspace:
-      next { [self] in await hide() }
+      // Another screen focused keeps them; their workspace gone from its screen puts them back
+      next { [self] in if await !isVisible(shown?.workspace) { await hide() } }
     case .focusChanged:
       // A window closing moves the focus: the last special window closed ends the showing
       next { [self] in await forgetClosed() }
@@ -90,6 +92,19 @@ final class Special: Part {
       dim.show(on: Self.screenUnderPointer())
     } catch {
       log.error("could not show the special workspace: \(error, privacy: .public)")
+    }
+  }
+
+  /// Whether `workspace` is on a screen; true when AeroSpace cannot say, so nothing is put back on
+  /// a guess
+  private func isVisible(_ workspace: String?) async -> Bool {
+    guard let workspace else { return false }
+    do {
+      return try await aeroSpace.run(["list-workspaces", "--monitor", "all", "--visible"])
+        .split(whereSeparator: \.isNewline).contains { $0 == workspace }
+    } catch {
+      log.error("could not read the workspaces on screen: \(error, privacy: .public)")
+      return true
     }
   }
 
