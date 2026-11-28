@@ -52,7 +52,12 @@ final class Drag: Part {
   private var dragged: Dragged?
   private let gaps: GapResize
 
-  init(config: DragConfig, aeroSpace: AeroSpaceClient) {
+  /// Called for each move of a dragged window or gap: the border follows
+  private let moved: () -> Void
+
+  /// `moved` is called for each move of a window being dragged.
+  init(config: DragConfig, aeroSpace: AeroSpaceClient, moved: @escaping () -> Void) {
+    self.moved = moved
     gaps = GapResize(aeroSpace: aeroSpace)
     modifier =
       switch config.modifier {
@@ -152,6 +157,7 @@ final class Drag: Part {
     case .leftMouseDragged:
       if gaps.isResizing {
         gaps.drag(to: event.location)
+        moved()
         return false
       }
       guard let dragged else { return true }
@@ -162,6 +168,7 @@ final class Drag: Part {
       // The title bar stays on the screen under the pointer, below its top edge
       if let top = Self.screenTop(at: pointer) { point.y = max(point.y, top) }
       dragged.mover.move(to: point)
+      moved()
       return false
     case .leftMouseUp:
       endDrag()

@@ -12,7 +12,7 @@
 // stacking from the window server. Nothing is looked at while nothing happens: the ring is fitted
 // again when Accessibility says the window moved, resized, minimized or closed, or its app hid
 // (WindowWatch), and after any AeroSpace event. For a moment after each of those, and while the
-// mouse drags, the frame is followed every frame too, in case the notifications come too far
+// mouse drags, the frame is followed every frame of the display too, in case the notifications come too far
 // apart to keep the ring on a window being dragged or resized, and because the window server may
 // report a window's new corners a moment after it moved.
 //
@@ -30,7 +30,6 @@ import NorenCore
 import os
 
 final class Border: Part {
-  private static let frameInterval: TimeInterval = 1.0 / 60
   /// How long the ring follows every frame after something moved the window, or may have
   private static let followAfterEvent: TimeInterval = 0.5
 
@@ -44,8 +43,9 @@ final class Border: Part {
   /// Accessibility's notifications about the focused window
   private var watch: WindowWatch?
   private var reportedUntrusted = false
-  /// Runs every frame while the ring follows the window closely, nil otherwise
-  private var timer: Timer?
+  /// Calls on every frame of the ring's screen while the ring follows the window closely, nil
+  /// otherwise: in step with the display, at its rate (120 Hz on ProMotion), so the ring keeps up
+  private var frames: CADisplayLink?
   private var followUntil = Date.distantPast
   /// The latest read of the focused window; each waits for the one before, so the ring ends on
   /// the window focused last
@@ -99,9 +99,11 @@ final class Border: Part {
   }
 
   /// Follows the window every frame for a moment, without fitting the ring now if it already is.
-  private func follow() {
+  /// Called too by Drag for each move of a window it drags: it takes those mouse events from
+  /// every other app, the global monitor below included.
+  func follow() {
     followUntil = Date(timeIntervalSinceNow: Self.followAfterEvent)
-    if timer == nil { tick() }
+    if frames == nil { tick() }
   }
 
   private func applyColors() {
@@ -167,15 +169,11 @@ final class Border: Part {
   private func tick() {
     fit()
     let following = followUntil.timeIntervalSinceNow > 0
-    if following, timer == nil {
-      let timer = Timer(timeInterval: Self.frameInterval, repeats: true) { [unowned self] _ in
-        MainActor.assumeIsolated { tick() }
-      }
-      RunLoop.main.add(timer, forMode: .common)
-      self.timer = timer
+    if following, frames == nil {
+      frames = ring.displayLink { [unowned self] in tick() }
     } else if !following {
-      timer?.invalidate()
-      timer = nil
+      frames?.invalidate()
+      frames = nil
     }
   }
 
@@ -270,6 +268,15 @@ private final class Ring {
   }
 
   /// Fits the ring over `frame` with `corners`, and orders it in if it is out.
+  /// A display link on the ring window's screen calling `action` every frame, added to the main
+  /// run loop
+  func displayLink(_ action: @escaping () -> Void) -> CADisplayLink {
+    let link = window.displayLink(
+      target: FrameTarget(action), selector: #selector(FrameTarget.frame))
+    link.add(to: .main, forMode: .common)
+    return link
+  }
+
   func show(frame: CGRect, corners: WindowCorners, below: Bool) {
     let ordered = !window.isVisible
     if below != shownBelow {
@@ -323,5 +330,18 @@ private final class Ring {
       ring.cornerRadius = radii[index]
     }
     CATransaction.commit()
+  }
+}
+
+/// The display link's target: a display link calls an Objective-C selector, and holds its target
+private final class FrameTarget: NSObject {
+  private let action: () -> Void
+
+  init(_ action: @escaping () -> Void) {
+    self.action = action
+  }
+
+  @objc func frame() {
+    action()
   }
 }
