@@ -34,7 +34,7 @@ extension Config {
 extension Config: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
     case bar, status, strip, stay, pointer, border, drag, dwindle, appear, displays, restore, layers
-    case cursors, motion, special, sticky
+    case cursors, motion, duplicates, special, sticky
     case focusRules = "focusRule"
   }
 
@@ -55,6 +55,7 @@ extension Config: Decodable {
     layers = try container.value(.layers, default: layers)
     cursors = try container.value(.cursors, default: cursors)
     motion = try container.value(.motion, default: motion)
+    duplicates = try container.value(.duplicates, default: duplicates)
     special = try container.value(.special, default: special)
     sticky = try container.value(.sticky, default: sticky)
     focusRules = try container.value(.focusRules, default: focusRules)

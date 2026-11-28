@@ -63,6 +63,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   parts.append(Cursors(config: config.cursors))
   // Always made: turned off, it tells the Dock payload so
   parts.append(Motion(config: config.motion))
+  if config.duplicates.enable {
+    parts.append(Duplicates())
+  }
   if config.displays.enable {
     parts.append(Displays(config: config.displays))
   }

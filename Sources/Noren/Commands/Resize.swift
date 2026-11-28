@@ -16,7 +16,8 @@ enum Resize {
     else { return Commands.fail(usage, status: 2) }
     guard
       let focused = UInt32(
-        AeroSpaceCommand.output(["list-windows", "--focused", "--format", "%{window-id-native}"]) ?? ""),
+        AeroSpaceCommand.output(["list-windows", "--focused", "--format", "%{window-id-native}"])
+          ?? ""),
       let listing = AeroSpaceCommand.output(
         [
           "list-windows", "--workspace", "focused", "--format",

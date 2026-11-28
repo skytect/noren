@@ -52,7 +52,9 @@ public struct KeySheet: Equatable, Sendable {
       if let digit = key.last?.wholeNumberValue, !(key.dropLast().last?.isNumber ?? false),
         let number = action.matches(of: /\b\d+\b/).last.flatMap({ Int(action[$0.range]) })
       {
-        let template = action.replacing(/\b\d+\b/) { Int(action[$0.range]) == number ? "#" : action[$0.range] }
+        let template = action.replacing(/\b\d+\b/) {
+          Int(action[$0.range]) == number ? "#" : action[$0.range]
+        }
         runs["\(key.dropLast())\u{0}\(template)", default: []].append((digit, key, number))
         continue
       }
@@ -61,7 +63,9 @@ public struct KeySheet: Equatable, Sendable {
     for (run, members) in runs {
       let parts = run.split(separator: "\u{0}", omittingEmptySubsequences: false)
       // In the keyboard's order: 1 to 9, then 0
-      let ordered = members.sorted { ($0.digit == 0 ? 10 : $0.digit) < ($1.digit == 0 ? 10 : $1.digit) }
+      let ordered = members.sorted {
+        ($0.digit == 0 ? 10 : $0.digit) < ($1.digit == 0 ? 10 : $1.digit)
+      }
       let first = ordered.first!
       let last = ordered.last!
       let keys = ordered.count == 1 ? symbols(first.key) : symbols(first.key) + "…\(last.digit)"
