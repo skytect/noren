@@ -13,8 +13,11 @@
 // windows and the focused one, so empty ones are skipped. With `move`, the focused window goes
 // along, and the strip ends with its spare empty workspace, to carry a window to a fresh one.
 //
-// macOS's own three-finger swipe between Spaces and full-screen apps should be off, or both
-// follow the same swipe.
+// The same three fingers swiping up open the overview, and swiping down take it away
+// (Noren/Overview); the strip hands those swipes on.
+//
+// macOS's own three-finger swipes, between Spaces and full-screen apps and up to Mission Control,
+// should be off, or both follow the same swipe.
 import AppKit
 import IOKit.hid
 import NorenCore
@@ -26,6 +29,8 @@ final class Strip: Part {
 
   private let log = Logger(subsystem: "local.noren", category: "strip")
   private let aeroSpace: AeroSpaceClient
+  /// Hands on a vertical swipe: true for up
+  private let swipedVertically: (Bool) -> Void
   private let panel = StripPanel()
   private var gesture = SwipeGesture()
   private var prefetch = SwipeGesture.Prefetch.unavailable
@@ -38,8 +43,9 @@ final class Strip: Part {
   /// prefetch for a touch before the switch it ends in
   private var following: Task<Void, Never>?
 
-  init(aeroSpace: AeroSpaceClient) {
+  init(aeroSpace: AeroSpaceClient, swipedVertically: @escaping (Bool) -> Void) {
     self.aeroSpace = aeroSpace
+    self.swipedVertically = swipedVertically
   }
 
   func start() {
@@ -116,6 +122,8 @@ final class Strip: Part {
         panel.show()
       case .moved(let position):
         panel.place(position, animated: false)
+      case .vertical(let up):
+        swipedVertically(up)
       case .ended(let target, let workspace):
         panel.place(Double(target), animated: true)
         panel.hide(after: Self.holdAfterSwipe)

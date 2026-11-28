@@ -20,6 +20,7 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
       isHeld: { appear?.holds($0) ?? false })
     : nil
   let shade = config.dim.enable ? Shade(config: config.dim, aeroSpace: aeroSpace) : nil
+  let overview = config.overview.enable ? Overview(aeroSpace: aeroSpace) : nil
 
   if config.bar.enable {
     parts.append(
@@ -28,7 +29,7 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
         stayPointer: { pointer?.stay(forSwitchTo: $0) }))
   }
   if config.strip.enable {
-    parts.append(Strip(aeroSpace: aeroSpace))
+    parts.append(Strip(aeroSpace: aeroSpace, swipedVertically: { overview?.swiped(up: $0) }))
   }
   if config.stay.enable {
     parts.append(Stay(config: config.stay, aeroSpace: aeroSpace))
@@ -72,6 +73,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   }
   if config.hints.enable {
     parts.append(Hints(aeroSpace: aeroSpace))
+  }
+  if let overview {
+    parts.append(overview)
   }
   if config.special.enable {
     parts.append(Special(aeroSpace: aeroSpace))

@@ -25,6 +25,7 @@ public struct Config: Equatable, Sendable {
   public var dim = DimConfig()
   public var battery = BatteryConfig()
   public var hints = PartConfig()
+  public var overview = PartConfig()
   public var special = PartConfig()
   public var sticky = StickyConfig()
   public var focusRules: [FocusRule] = []

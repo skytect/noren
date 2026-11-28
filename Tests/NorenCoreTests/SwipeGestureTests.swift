@@ -124,7 +124,7 @@ import Testing
     #expect(steps == [.ended(target: 1, workspace: nil)])
   }
 
-  @Test func `a vertical swipe is let go until every finger lifts`() {
+  @Test func `a swipe that starts vertical never moves the strip`() {
     var gesture = SwipeGesture()
     _ = gesture.follow(frame(0.5, 0), prefetch: .ready(middle))
 
@@ -132,6 +132,51 @@ import Testing
     #expect(gesture.follow(frame(0.3, 0.2), prefetch: .ready(middle)) == [])
     #expect(gesture.follow(frame(0.3, 0.3, fingers: 0), prefetch: .ready(middle)) == [])
     #expect(gesture.follow(frame(0.3, 0.4), prefetch: .ready(middle)) == [.armed])
+  }
+
+  @Test func `swiping up far enough opens the overview while the fingers are down`() {
+    var gesture = SwipeGesture()
+    _ = gesture.follow(frame(0.5, 0), prefetch: .ready(middle))
+
+    let early = gesture.follow(frame(0.5, 0.05, y: 0.55), prefetch: .ready(middle))
+    let far = gesture.follow(frame(0.5, 0.1, y: 0.62), prefetch: .ready(middle))
+
+    #expect(early == [])
+    #expect(far == [.vertical(up: true)])
+  }
+
+  @Test func `swiping down far enough closes the overview`() {
+    var gesture = SwipeGesture()
+    _ = gesture.follow(frame(0.5, 0, y: 0.6), prefetch: .ready(middle))
+
+    #expect(
+      gesture.follow(frame(0.5, 0.1, y: 0.45), prefetch: .ready(middle)) == [.vertical(up: false)])
+  }
+
+  @Test func `a vertical swipe counts once, then waits for every finger to lift`() {
+    var gesture = SwipeGesture()
+    _ = gesture.follow(frame(0.5, 0), prefetch: .ready(middle))
+    _ = gesture.follow(frame(0.5, 0.1, y: 0.62), prefetch: .ready(middle))
+
+    #expect(gesture.follow(frame(0.5, 0.2, y: 0.9), prefetch: .ready(middle)) == [])
+    #expect(gesture.follow(frame(0.5, 0.3, y: 0.2), prefetch: .ready(middle)) == [])
+    #expect(gesture.follow(frame(0.5, 0.4, fingers: 0), prefetch: .ready(middle)) == [])
+    #expect(gesture.follow(frame(0.5, 0.5), prefetch: .ready(middle)) == [.armed])
+  }
+
+  @Test func `a vertical swipe needs nothing from AeroSpace`() {
+    var gesture = SwipeGesture()
+    _ = gesture.follow(frame(0.5, 0), prefetch: .pending)
+
+    #expect(gesture.follow(frame(0.5, 0.1, y: 0.62), prefetch: .pending) == [.vertical(up: true)])
+  }
+
+  @Test func `fingers lifted short of the distance do nothing`() {
+    var gesture = SwipeGesture()
+    _ = gesture.follow(frame(0.5, 0), prefetch: .ready(middle))
+    _ = gesture.follow(frame(0.5, 0.1, y: 0.56), prefetch: .ready(middle))
+
+    #expect(gesture.follow(frame(0.5, 0.2, fingers: 0, y: 0.56), prefetch: .ready(middle)) == [])
   }
 
   @Test func `the swipe waits for AeroSpace's answer and then catches up with the fingers`() throws

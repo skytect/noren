@@ -109,7 +109,8 @@ in
     trackpad = {
       # Three-finger horizontal swipes belong to noren's strip, not to macOS's Spaces
       TrackpadThreeFingerHorizSwipeGesture = 0;
-      # AeroSpace's workspaces stand in for Mission Control, App Exposé, the desktop and Launchpad
+      # Three-finger vertical swipes belong to noren's overview; AeroSpace's workspaces stand in for
+      # Mission Control, App Exposé, the desktop and Launchpad
       TrackpadThreeFingerVertSwipeGesture = 0;
       TrackpadFourFingerPinchGesture = 0;
       TrackpadThreeFingerDrag = false;

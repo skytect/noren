@@ -14,6 +14,8 @@
 //                               send, puts the focused window in it or takes it back out
 //   noren pin                   pins the focused window to every workspace, or unpins it
 //   noren hints                 a letter on each window on screen: typing one focuses its window
+//   noren overview              every workspace with windows: clicking one or typing its name goes
+//                               there
 //   noren workspace next|prev [move]  the next or previous workspace with windows on the focused
 //                               screen; with move, the focused window goes along
 //   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
@@ -32,6 +34,7 @@ enum Commands {
            noren special [send]
            noren pin
            noren hints
+           noren overview
            noren workspace next|prev [move]
            noren keys
     """
@@ -44,7 +47,7 @@ enum Commands {
     case "display-mode": DisplayModeCommand.run(arguments)
     case "resize": Resize.run(arguments)
     case "keys": Keys.run(arguments)
-    case "special", "pin", "hints", "workspace": post([name] + arguments)
+    case "special", "pin", "hints", "overview", "workspace": post([name] + arguments)
     default: fail(usage, status: 2)
     }
   }

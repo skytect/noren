@@ -4,6 +4,9 @@
 // the swipe was both too short and too slow. One swipe moves one workspace. Fingers moving left
 // go to the next workspace, as content follows the fingers with natural scrolling.
 //
+// The same fingers swiping up or down instead open or close the overview (Noren/Overview): once
+// they have gone far enough that way, while still down, so it answers without waiting for the lift.
+//
 // Distances are in trackpad widths (0 to 1 across the pad), times in seconds.
 
 /// One finger on a trackpad, as MultitouchSupport reports it.
@@ -72,11 +75,16 @@ public struct SwipeGesture {
     /// The fingers lifted: the selection settles on slot `target`, and focus switches to
     /// `workspace`, nil when it stays.
     case ended(target: Int, workspace: String?)
+    /// The fingers went far enough up (true) or down (false): open or close the overview.
+    case vertical(up: Bool)
   }
 
   static let fingers = 3
-  /// Travel before the swipe takes a direction, or is let go as a vertical one
+  /// Travel before the swipe takes a direction
   static let lockTravel = 0.02
+  /// Of a vertical swipe, in trackpad heights: the overview opens or closes once the fingers are
+  /// this far up or down
+  static let verticalTravel = 0.1
   /// Travel for one whole workspace
   static let stepTravel = 0.30
   /// Of a workspace: a shorter drag snaps back, unless flicked (Hyprland's ratio)
@@ -93,6 +101,8 @@ public struct SwipeGesture {
     case armed
     /// Dragging the strip
     case tracking(StripWorkspaces)
+    /// Going up or down, not yet far enough
+    case vertical
     /// Not a swipe; waits for every finger to lift
     case ignored
   }
@@ -145,8 +155,8 @@ public struct SwipeGesture {
       let dx = frame.x - startX
       let dy = frame.y - startY
       if abs(dy) > Self.lockTravel && abs(dy) > abs(dx) {
-        phase = .ignored
-        return []
+        phase = .vertical
+        return vertical(frame)
       }
       guard abs(dx) >= Self.lockTravel else { return [] }
       switch prefetch {
@@ -163,7 +173,22 @@ public struct SwipeGesture {
       }
     case .tracking(let strip):
       return track(frame, strip)
+    case .vertical:
+      return vertical(frame)
     }
+  }
+
+  /// Follows a vertical swipe: it counts once, as soon as it is far enough, and only with the same
+  /// fingers down.
+  private mutating func vertical(_ frame: TouchFrame) -> [Step] {
+    guard frame.fingers == Self.fingers else {
+      phase = frame.fingers == 0 ? .idle : .ignored
+      return []
+    }
+    let dy = frame.y - startY  // up the trackpad
+    guard abs(dy) >= Self.verticalTravel else { return [] }
+    phase = .ignored
+    return [.vertical(up: dy > 0)]
   }
 
   private mutating func track(_ frame: TouchFrame, _ strip: StripWorkspaces) -> [Step] {

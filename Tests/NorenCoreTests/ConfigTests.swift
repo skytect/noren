@@ -99,6 +99,11 @@ import Testing
     #expect(dim.enable && dim.opacity == 0.3)
   }
 
+  @Test func `the overview runs unless turned off`() throws {
+    #expect(try Config(toml: "").overview.enable)
+    #expect(try Config(toml: "[overview]\nenable = false").overview.enable == false)
+  }
+
   @Test func `swallowing and placement are off unless asked for`() throws {
     let config = try Config(toml: "")
     #expect(config.swallow.terminals.isEmpty)
