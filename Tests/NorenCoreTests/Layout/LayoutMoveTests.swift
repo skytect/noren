@@ -116,6 +116,57 @@ import Testing
   }
 }
 
+@Suite struct EdgeScrollTests {
+  /// Three half-width columns with window 3 lifted at the middle of the display and everything
+  /// settled: windows 1 and 2 shown, 1 at x 10.
+  func lifted() -> Layout {
+    var layout = layout([.open(1), .open(2), .open(3)])
+    layout.apply(.beginMove(3, at: CGPoint(x: 700, y: 400)), at: rest)
+    layout.trackMove(to: CGPoint(x: 500, y: 400), at: rest + 0.1)
+    layout.advance(to: 2 * rest)
+    return layout
+  }
+
+  @Test func `held near the left edge, the view scrolls left after a moment, faster deeper in`() {
+    var layout = lifted()
+    let start = layout.frame(1, at: 2 * rest)?.minX
+
+    layout.trackMove(to: CGPoint(x: 5, y: 400), at: 2 * rest)
+
+    #expect(start == 10)
+    #expect(layout.frame(1, at: 2 * rest + 0.1)?.minX == 10)
+    // 25 of the 30 point zone deep: 1250 points a second.
+    #expect(layout.frame(1, at: 2 * rest + 0.2)?.minX.rounded() == 135)
+  }
+
+  @Test func `the view scrolls no further than the first column leaving the screen`() {
+    var layout = lifted()
+
+    layout.trackMove(to: CGPoint(x: 0, y: 400), at: 2 * rest)
+
+    #expect(layout.frame(1, at: 2 * rest + 10)?.minX == 1010)
+  }
+
+  @Test func `moved out of the edge, the view stays where it scrolled to`() {
+    var layout = lifted()
+    layout.trackMove(to: CGPoint(x: 5, y: 400), at: 2 * rest)
+
+    layout.trackMove(to: CGPoint(x: 500, y: 400), at: 2 * rest + 0.2)
+
+    #expect(layout.frame(1, at: 2 * rest + 0.2)?.minX.rounded() == 135)
+    #expect(layout.frame(1, at: 3 * rest)?.minX.rounded() == 135)
+  }
+
+  @Test func `a drag that will land floating does not scroll the view`() {
+    var layout = lifted()
+    layout.apply(.toggleFloating, at: 2 * rest)
+
+    layout.trackMove(to: CGPoint(x: 5, y: 400), at: 2 * rest)
+
+    #expect(layout.frame(1, at: 2 * rest + 0.5)?.minX == 10)
+  }
+}
+
 @Suite struct LayoutUsualWorkspaceTests {
   @Test func `the usual workspace is the one holding most of the app's other windows`() {
     let layout = layout([.open(1), .open(2), .focus(.down), .open(3)])

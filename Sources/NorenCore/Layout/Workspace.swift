@@ -21,18 +21,23 @@ enum ViewOffset: Equatable, Sendable {
   case still(Double)
   case moving(Spring)
   case tracking(ViewGesture)
+  case edgeScrolling(EdgeScroll)
 
   func current(at time: Double) -> Double {
     switch self {
     case .still(let offset): offset
     case .moving(let spring): spring.value(at: time)
     case .tracking(let gesture): gesture.current
+    case .edgeScrolling(let scroll): scroll.value(at: time)
     }
   }
 
   func velocity(at time: Double) -> Double {
-    if case .moving(let spring) = self { return spring.velocity(at: time) }
-    return 0
+    switch self {
+    case .moving(let spring): spring.velocity(at: time)
+    case .edgeScrolling(let scroll): scroll.velocity(at: time)
+    case .still, .tracking: 0
+    }
   }
 
   /// Where the view is headed (niri `ViewOffset::target`, scrolling.rs:3899-3906).
@@ -41,6 +46,7 @@ enum ViewOffset: Equatable, Sendable {
     case .still(let offset): offset
     case .moving(let spring): spring.target
     case .tracking(let gesture): gesture.current
+    case .edgeScrolling(let scroll): scroll.from
     }
   }
 
@@ -51,6 +57,7 @@ enum ViewOffset: Equatable, Sendable {
     case .still(let offset): offset
     case .moving(let spring): spring.target
     case .tracking(let gesture): gesture.stationary
+    case .edgeScrolling(let scroll): scroll.from
     }
   }
 
@@ -63,7 +70,7 @@ enum ViewOffset: Equatable, Sendable {
     switch self {
     case .still: true
     case .moving(let spring): spring.isSettled(at: time)
-    case .tracking: false
+    case .tracking, .edgeScrolling: false
     }
   }
 
@@ -80,7 +87,41 @@ enum ViewOffset: Equatable, Sendable {
       gesture.deltaFromTracker += delta
       gesture.current += delta
       self = .tracking(gesture)
+    case .edgeScrolling(var scroll):
+      scroll.from += delta
+      scroll.lower += delta
+      scroll.upper += delta
+      self = .edgeScrolling(scroll)
     }
+  }
+}
+
+/// The view scrolling on its own while a dragged window is held near the edge of the display
+/// (niri's DnD edge scroll, workspace.rs:1942-1969 and scrolling.rs:3194-3266): at a speed set by
+/// how deep in the edge zone the pointer is, from `since`, kept within the strip. A function of
+/// time, so it scrolls on while the pointer rests there.
+struct EdgeScroll: Equatable, Sendable {
+  /// The edge zone's width (niri's `trigger-width`, from GTK 4).
+  static let zone = 30.0
+  /// How long the pointer must be in the zone before the view moves (niri's `delay-ms`), so
+  /// crossing between displays does not scroll.
+  static let delay = 0.1
+  /// The speed deep in the zone, points per second (niri's `max-speed`).
+  static let maxSpeed = 1500.0
+
+  var from: Double
+  var since: Double
+  var speed: Double
+  var lower: Double
+  var upper: Double
+
+  func value(at time: Double) -> Double {
+    min(max(from + speed * max(time - since, 0), lower), upper)
+  }
+
+  func velocity(at time: Double) -> Double {
+    let value = value(at: time)
+    return time < since || value <= lower || value >= upper ? 0 : speed
   }
 }
 

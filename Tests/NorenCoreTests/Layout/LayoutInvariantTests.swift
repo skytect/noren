@@ -144,7 +144,8 @@ struct SeededGenerator: RandomNumberGenerator {
     layout.apply(.endResize, at: now)
   }
 
-  /// A drag of a shown window to random points on either display, sometimes toggled to float.
+  /// A drag of a shown window to random points on either display, sometimes toggled to float or
+  /// held at an edge.
   /// Only the held window moves with the pointer; nothing else jumps.
   func moveWindow(_ layout: inout Layout, _ random: inout SeededGenerator, _ now: inout Double) {
     guard let held = layout.placements(at: now).filter(\.isVisible).randomElement(using: &random)
@@ -152,7 +153,8 @@ struct SeededGenerator: RandomNumberGenerator {
     let start = CGPoint(x: held.frame.midX, y: held.frame.midY)
     layout.apply(.beginMove(held.window, at: start), at: now)
     for _ in 0..<Int.random(in: 1...6, using: &random) {
-      now += Double.random(in: 0.005...0.05, using: &random)
+      // Long enough at times for a held edge to scroll the view.
+      now += Double.random(in: 0.005...0.3, using: &random)
       let point = CGPoint(
         x: Double.random(in: -100...1100, using: &random),
         y: Double.random(in: -100...1700, using: &random))
