@@ -85,6 +85,31 @@ Until then it stays held or covered (the Dock rule, from flash's design). Hidden
 ignore-events tag re-asserted on each frame that touches them; alpha 0 alone already keeps clicks
 from them.
 
+## Safe exit: no window is left hidden
+
+The Dock payload hides windows (system alpha 0, the ignore-events tag, and with the `orderedOut`
+hide method, out of the window list) only while noren's engine is on. Every way that stops gives
+each window back as its app left it, through `Restore` in Dock/engine.m (alpha 1, no transform,
+untagged, ordered back in, covers down):
+
+| How noren's engine stops | What restores |
+| --- | --- |
+| noren quits, crashes or is killed | The payload's watch on noren's pid (`NOREngineFollow`) runs `Restore` |
+| noren starts afresh on a config change (`execv`, same pid) | `DockLink.stop()` first sends `NORMessageEngine` with pid 0, which runs `Restore` |
+| The Dock restarts | The new payload says `NORMessageHello`; noren turns the engine on again and resends every window, so the new Dock knows what it hid, to restore later |
+| A message to the payload fails | `dockGone`, then `dockReady` on the next reach: every window is sent again |
+
+While noren runs, no window is hidden for good:
+
+- A new document window the payload hides as it is created shows after `NOR_HOLD_LIMIT` unless a
+  frame has said otherwise; a window noren classifies `ignore` is shown at once (Commit.swift).
+- A tiled or floating window found before any display is known is placed when the displays come
+  (`placeStrays` in Reduce.swift).
+- The model never hides a window it is not placing, special or swallowing.
+
+A change to hiding must keep each row true. Check it live: hide a window on another workspace,
+then quit, restart and reload noren and restart the Dock, and the window must come back each time.
+
 ## Focus and new windows
 
 - **Focus** comes from the window server first: the Dock's `front` fact, within milliseconds of a
