@@ -7,3 +7,4 @@ clang -arch arm64e -O2 -fobjc-arc -Wall -Werror -shared -o spike-payload.dylib s
 swiftc -O -o spike-app SpikeApp.swift
 swiftc -O -o spikectl spikectl.swift
 swiftc -O -o lockq lockq.swift
+swiftc -O -o s5 s5.swift
