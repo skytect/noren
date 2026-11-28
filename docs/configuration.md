@@ -25,7 +25,7 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[bat
 | `[stay]` | Staying on a workspace whose last window closed |
 | `[pointer]` | The pointer following keyboard focus |
 | `[border]` | The focused window's border |
-| `[drag]` | Moving a window by dragging anywhere in it with a key held, and resizing tiled windows by dragging the gap between them |
+| `[drag]` | Moving a window by dragging its title bar, or anywhere in it with a key held |
 | `[dwindle]` | New windows nesting as in a dwindle layout |
 | `[overflow]` | A tiled container whose windows cannot all fit, their apps keeping them wider or taller than their tiles, becoming an accordion, and tiles again once they fit. An accordion you make, or a container you set back to tiles, is left as you made it |
 | `[placement]` | A window an app opens by itself, with no key pressed or click just before, going quietly to the workspace holding most of the app's other windows (with `[dwindle]`). Off unless `enable = true` |
@@ -113,13 +113,12 @@ focused window, as AeroSpace's `close` does.
 | --- | --- | --- |
 | `modifier` | `"alt"` | The key held: `"alt"`, `"ctrl"` or `"cmd"` |
 
-A drag with the key held moves the window under the pointer, in any app. It needs noren allowed Accessibility,
-which it asks for when it starts. With the [Dock payload](dock.md) the window moves as smoothly as
-one dragged by its title bar; without it, through Accessibility, which a busy app answers late.
-A click with the key held over a window no longer reaches the app (with Ctrl: no right-click).
-
-Dragging the gap between two tiled windows, with no key held, resizes them; where gaps cross, both
-ways. Over a gap the pointer turns into a resize arrow.
+A drag with the key held moves the window under the pointer, in any app; so does a drag of a window's
+title bar, with the mouse or a finger on a touchscreen. Dragged far enough, the window leaves its
+place, and where it is let go it becomes a new column or joins one, on whichever display it is over.
+Held near the left or right edge of a display, the view scrolls. It needs noren allowed
+Accessibility, which it asks for when it starts, and Input Monitoring for a touchscreen. A click
+with the key held over a window no longer reaches the app (with Ctrl: no right-click).
 
 ## `[appear]`
 

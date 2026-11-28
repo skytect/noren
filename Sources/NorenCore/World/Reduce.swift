@@ -60,6 +60,7 @@ extension Model {
           }), at: now)
     case .command(let command): effects += perform(command, now: now, quitApps: config.quitApps)
     case .gesture(let gesture): track(gesture, now: now)
+    case .pointer(let pointer): drag(pointer, now: now)
     }
     // A special window keeps focus while the special workspace is shown; otherwise the Layout's
     let keepsSpecial =
@@ -108,7 +109,10 @@ extension Model {
     case .moved, .resized:
       guard windows[fact.window] != nil else { return }
       windows[fact.window]?.actual = fact.frame
-      if isPlaced(fact.window) { layout.apply(.observe(fact.window, frame: fact.frame), at: now) }
+      // A dragged window is where the drag puts it
+      guard isPlaced(fact.window), !follow(fact, now: now), layout.movingWindow != fact.window
+      else { return }
+      layout.apply(.observe(fact.window, frame: fact.frame), at: now)
     case .created, .front, .tagsChanged: break
     }
   }
@@ -204,6 +208,53 @@ extension Model {
     }
   }
 
+  // MARK: Dragging
+
+  private mutating func drag(_ pointer: PointerEvent, now: Double) {
+    switch pointer {
+    case .pressed(let point):
+      press = Press(point: point)
+    case .grabbed(let window, let point):
+      press = Press(point: point)
+      guard isPlaced(window) else { return }
+      layout.apply(.activate(window), at: now)
+      layout.apply(.beginMove(window, at: point), at: now)
+    case .moved(let point):
+      if press?.follows == nil { layout.trackMove(to: point, at: now) }
+    case .released:
+      press = nil
+      if layout.movingWindow != nil { layout.apply(.endMove, at: now) }
+    }
+  }
+
+  /// Follows a move the window server made of a window held by a press: its title bar is
+  /// dragged, so the Layout moves it as niri's interactive move does, the pointer where the press
+  /// holds it. False when the move is no such drag: the window was not still where the Layout put
+  /// it, it changed size (an edge dragged), or the press is elsewhere.
+  private mutating func follow(_ fact: WindowFact, now: Double) -> Bool {
+    guard var press else { return false }
+    if press.follows == fact.window {
+      layout.trackMove(to: fact.frame.origin + press.grip, at: now)
+      return true
+    }
+    guard press.follows == nil, layout.movingWindow == nil,
+      let placed = layout.placements(at: now).first(where: { $0.window == fact.window }),
+      placed.isVisible, placed.frame == placed.target,
+      abs(fact.frame.width - placed.target.width) < 1,
+      abs(fact.frame.height - placed.target.height) < 1,
+      hypot(fact.frame.minX - placed.target.minX, fact.frame.minY - placed.target.minY) >= 2
+    else { return false }
+    // A finger's place is unknown: it holds the title bar, so its middle stands in
+    let point = press.point ?? CGPoint(x: placed.target.midX, y: placed.target.minY + 10)
+    guard placed.target.contains(point) else { return false }
+    press.follows = fact.window
+    press.grip = CGVector(dx: point.x - placed.target.minX, dy: point.y - placed.target.minY)
+    self.press = press
+    layout.apply(.beginMove(fact.window, at: point), at: now)
+    layout.trackMove(to: fact.frame.origin + press.grip, at: now)
+    return true
+  }
+
   // MARK: Sizes
 
   /// Asks each tile once for each new target size. Floating windows keep the size their app
@@ -260,11 +311,17 @@ extension Model {
   }
 }
 
+extension CGPoint {
+  fileprivate static func + (point: CGPoint, offset: CGVector) -> CGPoint {
+    CGPoint(x: point.x + offset.dx, y: point.y + offset.dy)
+  }
+}
+
 extension Event {
   /// Focus noren changes itself, as against focus an app reports, which needs no asking
   fileprivate var isCommandOrGesture: Bool {
     switch self {
-    case .command, .gesture: true
+    case .command, .gesture, .pointer: true
     default: false
     }
   }

@@ -29,6 +29,9 @@ public enum Event: Equatable, Sendable {
   // From keys, gestures, the bar, the CLI
   case command(Command)
   case gesture(Gesture)
+
+  // From the drag and touchscreen parts
+  case pointer(PointerEvent)
 }
 
 public struct WindowFacts: Equatable, Sendable {
@@ -94,6 +97,19 @@ public struct DisplayFacts: Equatable, Sendable {
     self.frame = frame
     self.workArea = workArea
   }
+}
+
+/// The mouse's left button, or a finger on a touchscreen, as far as moving windows goes.
+public enum PointerEvent: Equatable, Sendable {
+  /// The button went down at a point, or a finger landed on a touchscreen (nil: macOS tells no
+  /// app where). A window the window server then moves under it, by its title bar, is dragged.
+  case pressed(at: CGPoint?)
+  /// The button went down with the drag key held over a window, which then follows the pointer
+  case grabbed(WindowID, at: CGPoint)
+  /// The pointer, during a grab
+  case moved(CGPoint)
+  /// The button or the finger let go
+  case released
 }
 
 /// A trackpad swipe, in touchpad travel as niri counts it; the Layout scales and snaps.
