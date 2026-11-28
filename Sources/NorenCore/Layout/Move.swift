@@ -1,0 +1,282 @@
+// Dragging a window to a new place: by its title bar, with the drag modifier, or by a finger on a
+// touchscreen, after niri's interactive move (niri 0e0d706c src/layout/mod.rs:3966-4507,
+// scrolling.rs:836-901 and 2527-2635). The caller turns whatever moves the window into a pointer
+// point: the mouse, or, when the window server moves a window held by a finger or its title bar,
+// the press point plus how far the window has gone.
+//
+// A drag starts in place: the window follows the pointer but keeps its place in the layout, so a
+// press that barely moves changes nothing. Past `startDistance` it leaves the layout, its
+// neighbours close up, and an insert hint shows where it would land: a new column in a gap, a
+// place in a column, or nothing when it is set to float. Letting go puts it there and it glides
+// into place.
+//
+// niri starts the drag with a rubber band (the window lags the pointer) up to 256 points. Here the
+// window follows 1:1 from the first point, because macOS itself moves a window dragged by its
+// title bar 1:1, and a band would fight it. The distance is shorter for the same reason.
+
+import CoreGraphics
+
+/// Where a dragged window would land if let go now (niri `InsertPosition`, monitor.rs:131-135).
+public enum InsertPosition: Equatable, Sendable {
+  /// As a new column at this index.
+  case newColumn(Int)
+  /// In this column, at this tile index.
+  case inColumn(column: Int, tile: Int)
+  /// Floating over the columns, where it is.
+  case floating
+}
+
+/// Where a dragged window would land, to draw for the person.
+public struct InsertHint: Equatable, Sendable {
+  public let display: DisplayID
+  public let workspace: WorkspaceID
+  public let position: InsertPosition
+  /// In global window-server coordinates; nil when floating, as the window itself shows where.
+  public let frame: CGRect?
+}
+
+/// A drag of a window in progress.
+struct InteractiveMove: Equatable, Sendable {
+  /// How far the pointer goes before the window leaves its place.
+  static let startDistance = 48.0
+
+  let window: WindowID
+  let start: CGPoint
+  var pointer: CGPoint
+  /// Where in the window the pointer holds it, as a fraction of its size, so it stays under the
+  /// pointer (niri `pointer_ratio_within_window`).
+  let grip: CGPoint
+  /// Whether it lands floating.
+  var floats: Bool
+  /// Out of the layout, once past `startDistance`.
+  var lifted: Lifted?
+
+  struct Lifted: Equatable, Sendable {
+    var size: CGSize
+    /// The column width it had, for a new column.
+    var width: ColumnWidth
+    var tile: Tile?
+    var float: FloatingWindow?
+  }
+
+  /// The window's frame for the pointer where it is now.
+  func frame(size: CGSize) -> CGRect {
+    CGRect(
+      x: pointer.x - grip.x * size.width, y: pointer.y - grip.y * size.height,
+      width: size.width, height: size.height)
+  }
+
+  var distance: Double { hypot(pointer.x - start.x, pointer.y - start.y) }
+}
+
+extension Workspace {
+  /// The place nearest `point` (in the display's view) for a window let go there: the nearer of
+  /// the closest gap between columns and the closest gap between tiles of the column under it
+  /// (niri `insert_position`, scrolling.rs:836-901).
+  func insertPosition(at point: CGPoint, _ context: LayoutContext) -> InsertPosition {
+    guard !columns.isEmpty else { return .newColumn(0) }
+    let area = context.area
+    let xs = columnXs(area)
+    let x = point.x + xs[activeColumn] + view.current(at: context.now) + area.gaps / 2
+    let y = point.y + area.gaps / 2
+    if x < 0 { return .newColumn(0) }
+    let closestGap = xs.indices.min { abs(xs[$0] - x) < abs(xs[$1] - x) }!
+    let column = xs.indices.last { xs[$0] <= x } ?? 0
+    if column == columns.count { return .newColumn(closestGap) }
+    let frames = columns[column].tileFrames(area)
+    let tops: [(index: Int, y: Double)]
+    if columns[column].isTabbed {
+      let active = columns[column].activeTile
+      tops = [(active, frames[active].minY), (active + 1, frames[active].maxY)]
+    } else {
+      tops =
+        frames.enumerated().map { ($0.offset, $0.element.minY) }
+        + [(frames.count, (frames.last?.maxY ?? 0) + area.gaps)]
+    }
+    let closestTile = tops.min { abs($0.y - y) < abs($1.y - y) }!
+    return abs(xs[closestGap] - x) <= abs(closestTile.y - y)
+      ? .newColumn(closestGap) : .inColumn(column: column, tile: closestTile.index)
+  }
+
+  /// The hint for `position`, in the display's view (niri `insert_hint_area`,
+  /// scrolling.rs:2527-2635).
+  func insertHintFrame(_ position: InsertPosition, _ context: LayoutContext) -> CGRect? {
+    let area = context.area
+    let gaps = area.gaps
+    let xs = columnXs(area)
+    let top = area.work.minY + gaps
+    let height = area.work.height - 2 * gaps
+    var frame: CGRect
+    switch position {
+    case .floating: return nil
+    case .newColumn(let index):
+      guard index <= columns.count else { return nil }
+      if index == 0 || index == columns.count {
+        frame = CGRect(x: xs[index], y: top, width: 300, height: height)
+        if index == 0 && !columns.isEmpty { frame.origin.x -= 300 + gaps }
+      } else {
+        frame = CGRect(x: xs[index] - 150 - gaps / 2, y: top, width: 300, height: height)
+      }
+    case .inColumn(let c, let t):
+      guard columns.indices.contains(c), t <= columns[c].tiles.count else { return nil }
+      let column = columns[c]
+      let frames = column.tileFrames(area)
+      let y: Double
+      let tall: Double
+      if column.isTabbed {
+        let active = frames[column.activeTile]
+        (y, tall) = t <= column.activeTile ? (active.minY, 150) : (active.maxY - 150, 150)
+      } else if t == 0 {
+        (y, tall) = (frames[0].minY, 150)
+      } else if t == frames.count {
+        (y, tall) = (frames[t - 1].maxY - 150, 150)
+      } else {
+        (y, tall) = (frames[t].minY - gaps / 2 - 150, 300)
+      }
+      frame = CGRect(x: xs[c], y: y, width: column.resolvedWidth(area), height: tall)
+    }
+    if columns.isEmpty {
+      // The first column of an empty workspace takes the view offset that fits it.
+      let offset =
+        Self.newViewOffset(
+          viewX: area.work.minX, viewWidth: area.work.width, columnX: 0,
+          columnWidth: frame.width, gaps: gaps) - area.work.minX
+      frame.origin.x -= offset
+    } else {
+      frame.origin.x -= xs[activeColumn] + view.current(at: context.now)
+    }
+    return frame
+  }
+
+  /// Puts a dragged tile in at `position`, focused.
+  mutating func drop(
+    _ tile: Tile, width: ColumnWidth, at position: InsertPosition, _ context: LayoutContext
+  ) {
+    focusesFloating = false
+    switch position {
+    case .newColumn(let index):
+      let column = Column(tile: tile, width: width, presets: context.options.presetWidths)
+      addColumn(column, at: min(index, columns.count), activate: true, context)
+    case .inColumn(let c, let t):
+      columns[c].insert(tile, at: min(t, columns[c].tiles.count))
+      columns[c].activeTile = columns[c].index(of: tile.window)!
+      activateColumn(c, context)
+    case .floating: break
+    }
+  }
+}
+
+extension Layout {
+  /// The window being dragged, while one is.
+  public var movingWindow: WindowID? { interactiveMove?.window }
+
+  /// The display under `point`, or the focused one when none is.
+  func display(at point: CGPoint) -> Int {
+    displays.firstIndex { $0.spec.frame.contains(point) } ?? focusedDisplay
+  }
+
+  /// Where the dragged window would land if let go now, once it has left its place.
+  public func insertHint(at time: Double) -> InsertHint? {
+    guard let move = interactiveMove, move.lifted != nil else { return nil }
+    let d = display(at: move.pointer)
+    let display = displays[d]
+    let workspace = display.workspaces[display.activeWorkspace]
+    let context = context(d, time)
+    let origin = display.spec.frame.origin
+    let point = CGPoint(x: move.pointer.x - origin.x, y: move.pointer.y - origin.y)
+    let position = move.floats ? .floating : workspace.insertPosition(at: point, context)
+    let frame = workspace.insertHintFrame(position, context)?.offsetBy(dx: origin.x, dy: origin.y)
+    return InsertHint(
+      display: display.id, workspace: workspace.id, position: position, frame: frame)
+  }
+
+  mutating func beginMove(_ window: WindowID, at point: CGPoint, now: Double) {
+    guard interactiveMove == nil,
+      let shown = placements(at: now).first(where: { $0.window == window }),
+      shown.isVisible
+    else { return }
+    let frame = shown.frame
+    let grip = CGPoint(
+      x: min(max((point.x - frame.minX) / max(frame.width, 1), 0), 1),
+      y: min(max((point.y - frame.minY) / max(frame.height, 1), 0), 1))
+    interactiveMove = InteractiveMove(
+      window: window, start: point, pointer: point, grip: grip, floats: shown.isFloating)
+  }
+
+  /// Follows the pointer during a drag begun with `.beginMove`. The window follows 1:1; once
+  /// past the start distance it leaves its place and its neighbours glide to close up.
+  public mutating func trackMove(to point: CGPoint, at time: Double) {
+    guard var move = interactiveMove else { return }
+    move.pointer = point
+    interactiveMove = move
+    guard move.lifted == nil, move.distance >= InteractiveMove.startDistance else { return }
+    changing(at: time) { layout in layout.lift(now: time) }
+  }
+
+  /// Takes the dragged window out of its workspace.
+  private mutating func lift(now: Double) {
+    guard var move = interactiveMove, let (d, w) = locate(move.window),
+      let shown = placements(at: now).first(where: { $0.window == move.window }),
+      let removed = displays[d].workspaces[w].remove(move.window, context(d, now))
+    else { return }
+    switch removed {
+    case .tile(let tile, let width):
+      move.lifted = .init(size: shown.frame.size, width: width, tile: tile)
+    case .floating(let float):
+      let width = displays[d].spec.newColumnWidth
+      move.lifted = .init(size: shown.frame.size, width: width, float: float)
+    }
+    interactiveMove = move
+  }
+
+  /// Lets go of the dragged window: back to its place if it never left it, else where the
+  /// insert hint is, on the display under the pointer, which takes focus.
+  mutating func endMove(now: Double) {
+    guard let move = interactiveMove else { return }
+    interactiveMove = nil
+    guard let lifted = move.lifted else { return }
+    let d = display(at: move.pointer)
+    focusedDisplay = d
+    let w = displays[d].activeWorkspace
+    let origin = displays[d].spec.frame.origin
+    let context = context(d, now)
+    let frame = move.frame(size: lifted.size).offsetBy(dx: -origin.x, dy: -origin.y)
+    if move.floats {
+      var float = lifted.float ?? FloatingWindow(window: move.window, frame: frame)
+      float.frame = frame
+      displays[d].workspaces[w].insertFloating(float, context.area)
+      return
+    }
+    let tile = lifted.tile ?? Tile(window: move.window)
+    let point = CGPoint(x: move.pointer.x - origin.x, y: move.pointer.y - origin.y)
+    let position = displays[d].workspaces[w].insertPosition(at: point, context)
+    displays[d].workspaces[w].drop(tile, width: lifted.width, at: position, context)
+  }
+
+  /// Switches the dragged window between landing floating and tiled, or, with no drag, moves the
+  /// focused window between the columns and floating (niri `toggle_window_floating`).
+  mutating func toggleFloating(now: Double) {
+    if interactiveMove != nil {
+      interactiveMove?.floats.toggle()
+      return
+    }
+    guard !displays.isEmpty else { return }
+    let d = focusedDisplay
+    let w = displays[d].activeWorkspace
+    let context = context(d, now)
+    guard let window = displays[d].workspaces[w].activeWindow,
+      let shown = placements(at: now).first(where: { $0.window == window }),
+      let removed = displays[d].workspaces[w].remove(window, context)
+    else { return }
+    switch removed {
+    case .tile(let tile, _):
+      let origin = displays[d].spec.frame.origin
+      let frame = shown.target.offsetBy(dx: -origin.x, dy: -origin.y)
+      displays[d].workspaces[w].insertFloating(
+        FloatingWindow(window: tile.window, frame: frame), context.area)
+    case .floating(let float):
+      let width = displays[d].spec.newColumnWidth
+      displays[d].workspaces[w].insert(.tile(Tile(window: float.window), width), context)
+    }
+  }
+}

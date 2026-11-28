@@ -31,7 +31,11 @@ struct SeededGenerator: RandomNumberGenerator {
         width: Double.random(in: 100...1200, using: &random),
         height: Double.random(in: 100...900, using: &random))
     }
-    switch Int.random(in: 0..<22, using: &random) {
+    switch Int.random(in: 0..<24, using: &random) {
+    case 22: return .toggleFloating
+    case 23:
+      let siblings = Array(open.shuffled(using: &random).prefix(3))
+      return .open(next, on: layout.usualWorkspace(of: siblings))
     case 20: return .open(next, float: size())
     case 21:
       // The window server only reports windows on screen, where they are.
@@ -80,11 +84,16 @@ struct SeededGenerator: RandomNumberGenerator {
         drag(window, &layout, &random, &now)
         continue
       }
+      if Int.random(in: 0..<10, using: &random) == 0 {
+        moveWindow(&layout, &random, &now)
+        checkWhole(layout, open: open)
+        continue
+      }
       let command = randomCommand(&random, layout, open: open, next: next)
       let before = layout.placements(at: now)
       layout.apply(command, at: now)
       switch command {
-      case .open(let window, _):
+      case .open(let window, _, _):
         open.append(window)
         next += 1
       case .close(let window): open.removeAll { $0 == window }
@@ -133,6 +142,29 @@ struct SeededGenerator: RandomNumberGenerator {
       layout.trackResize(by: delta, at: now)
     }
     layout.apply(.endResize, at: now)
+  }
+
+  /// A drag of a shown window to random points on either display, sometimes toggled to float.
+  /// Only the held window moves with the pointer; nothing else jumps.
+  func moveWindow(_ layout: inout Layout, _ random: inout SeededGenerator, _ now: inout Double) {
+    guard let held = layout.placements(at: now).filter(\.isVisible).randomElement(using: &random)
+    else { return }
+    let start = CGPoint(x: held.frame.midX, y: held.frame.midY)
+    layout.apply(.beginMove(held.window, at: start), at: now)
+    for _ in 0..<Int.random(in: 1...6, using: &random) {
+      now += Double.random(in: 0.005...0.05, using: &random)
+      let point = CGPoint(
+        x: Double.random(in: -100...1100, using: &random),
+        y: Double.random(in: -100...1700, using: &random))
+      let before = layout.placements(at: now).filter { $0.window != held.window }
+      layout.trackMove(to: point, at: now)
+      checkNoJump(layout, before: before, at: now, after: .beginMove(held.window, at: point))
+      if Int.random(in: 0..<5, using: &random) == 0 { layout.apply(.toggleFloating, at: now) }
+    }
+    let before = layout.placements(at: now)
+    layout.apply(.endMove, at: now)
+    checkNoJump(layout, before: before, at: now, after: .endMove)
+    #expect(layout.movingWindow == nil)
   }
 
   /// A layout at rest reads back as itself.
