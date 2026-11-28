@@ -92,15 +92,19 @@ import Testing
           action: .run(["/bin/sh", "-c", "open -a Terminal"])),
         KeyBinding(
           chord: KeyChord("ctrl-backslash")!, action: .run(["/usr/local/bin/noren", "lock"])),
-        KeyBinding(chord: KeyChord("ctrl-l")!, action: .command(["focus-column-right"])),
+        KeyBinding(
+          chord: KeyChord("ctrl-backtick")!,
+          action: .run(["/bin/sh", "-c", "/usr/local/bin/noren special"])),
+        KeyBinding(chord: KeyChord("ctrl-pageDown")!, action: .command(["focus-workspace-down"])),
       ]
     ])
 
     #expect(
       keys.sheet.text == """
         main
-          ⌃L  focus-column-right
+          ⌃⇟  focus-workspace-down
           ⌃\\  noren lock
+          ⌃`  noren special
           ⌃↩  open -a Terminal
         """)
   }

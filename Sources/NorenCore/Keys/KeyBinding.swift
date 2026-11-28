@@ -56,13 +56,13 @@ public struct KeysConfig: Equatable, Sendable {
       })
   }
 
-  /// A program as the sheet shows it: a shell's script on its own, otherwise the program's name
-  /// and its arguments
+  /// A program as the sheet shows it: a shell's script on its own, otherwise the program and its
+  /// arguments, the program by its name
   private static func describe(_ arguments: [String]) -> String {
     let program = arguments.first?.split(separator: "/").last.map(String.init) ?? ""
-    if ["sh", "bash", "zsh"].contains(program), arguments.count == 3, arguments[1] == "-c" {
-      return KeySheet.describe(arguments[2])
-    }
-    return KeySheet.describe(([program] + arguments.dropFirst()).joined(separator: " "))
+    let command =
+      ["sh", "bash", "zsh"].contains(program) && arguments.count == 3 && arguments[1] == "-c"
+      ? arguments[2] : arguments.joined(separator: " ")
+    return KeySheet.describe("exec-and-forget " + command)
   }
 }
