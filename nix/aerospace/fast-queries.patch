@@ -1,19 +1,19 @@
 diff --git a/Sources/AppBundle/server.swift b/Sources/AppBundle/server.swift
-index fc7bed7..61ca2f6 100644
+index fc7bed7..31b875c 100644
 --- a/Sources/AppBundle/server.swift
 +++ b/Sources/AppBundle/server.swift
 @@ -85,20 +85,16 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit
                  await answerToClient(exitCode: err.exitCode, stderr: err.msg)
                  continue
              case .cmd(let command):
-+                // A query brings the model up to date with macOS's focus, as a session does, but
-+                // lays nothing out and schedules no complete refresh: clients that ask often would
-+                // hold up the commands bound to keys behind theirs
-+                // (https://github.com/nikitabobko/AeroSpace/issues/104)
++                // A query answers from the model as it is: every other command runs a refresh
++                // session (Accessibility reads, a layout of every visible workspace, a complete
++                // refresh scheduled), and clients that ask often would hold up the commands bound
++                // to keys behind theirs (https://github.com/nikitabobko/AeroSpace/issues/104)
                  var answer: ServerAnswer =
 -                    await Result {
 +                    isQuery(command)
-+                    ? await answerQuery(command, request)
++                    ? await runCommand(command, request)
 +                    : await Result {
                          try await runLightSession(.socketServer(command.args), token) { () throws in
 -                            let env = CmdEnv.init(
@@ -31,7 +31,7 @@ index fc7bed7..61ca2f6 100644
                          }
                      }
                      .get { err in
-@@ -116,3 +112,33 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit
+@@ -116,3 +112,25 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit
          }
      }
  }
@@ -49,14 +49,6 @@ index fc7bed7..61ca2f6 100644
 +        stderr: cmdResult.stderr.joined(separator: "\n"),
 +        serverVersionAndHash: serverVersionAndHash,
 +    )
-+}
-+
-+@MainActor
-+private func answerQuery(_ command: any Command, _ request: ClientRequest) async -> ServerAnswer {
-+    let nativeFocused = try? await getNativeFocusedWindow(.cancellable)
-+    updateFocusCache(nativeFocused ?? nil)
-+    await refreshModel_nonCancellable()
-+    return await runCommand(command, request)
 +}
 +
 +/// Commands that only read AeroSpace's model

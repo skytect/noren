@@ -46,9 +46,8 @@ let
   # And window-glide (noren's own): the frames a layout gives windows are told to noren's Dock
   # payload before they are set, so it can glide the windows there (Dock/glide.m).
   # And fast-queries (noren's own; https://github.com/nikitabobko/AeroSpace/issues/104): list-* and
-  # config bring the model up to date with macOS's focus, as a session does, but lay nothing out and
-  # schedule no complete refresh, so noren's queries after each event no longer hold up the next
-  # key's command.
+  # config answer from the model as it is, without the refresh session every other command runs, so
+  # noren's queries after each event no longer hold up the next key's command.
   # And lazy-unbind-stack (noren's own): each unbind named its whole call stack, for one crash
   # message; every refresh rebinds each workspace with a monitor assigned, so a quick second key
   # waited on those names. The return addresses are kept, and named only for the message.
