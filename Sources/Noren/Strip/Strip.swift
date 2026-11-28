@@ -4,6 +4,11 @@
 // other workspace change, such as a key or a click in the bar, flashes the same strip, but not
 // focus merely moving to another screen.
 //
+// Swipes may follow one another quickly. A swipe needs the strip before it can take its direction,
+// and asking AeroSpace for it waits for the switch the last swipe asked for, which takes as long as
+// the slowest app on either workspace; so after a swipe the next strip is the same one with the
+// workspace swiped to focused, until AeroSpace's own answer comes.
+//
 // macOS's own three-finger swipe between Spaces and full-screen apps should be off, or both
 // follow the same swipe.
 import AppKit
@@ -20,6 +25,8 @@ final class Strip: Part {
   private let panel = StripPanel()
   private var gesture = SwipeGesture()
   private var prefetch = SwipeGesture.Prefetch.unavailable
+  /// The strip after the last swipe's switch, until AeroSpace answers with its own
+  private var afterSwipe: StripWorkspaces?
   /// Counts the touches the strip was asked for, so an answer for an older one is dropped
   private var prefetchGeneration = 0
   private var trackpads: Trackpads?
@@ -68,11 +75,12 @@ final class Strip: Part {
       case .armed:
         prefetchGeneration += 1
         let generation = prefetchGeneration
-        prefetch = .pending
+        prefetch = afterSwipe.map { .ready($0) } ?? .pending
         following = Task { [previous = following] in
           await previous?.value
           let strip = await workspaces(withSpare: true)
-          guard generation == prefetchGeneration else { return }
+          afterSwipe = nil
+          guard generation == prefetchGeneration, !gesture.isTracking else { return }
           prefetch = strip.map { .ready($0) } ?? .unavailable
         }
       case .began(let strip):
@@ -85,6 +93,10 @@ final class Strip: Part {
       case .ended(let target, let workspace):
         panel.place(Double(target), animated: true)
         panel.hide(after: Self.holdAfterSwipe)
+        if workspace != nil, case .ready(let strip) = prefetch {
+          afterSwipe = StripWorkspaces(
+            names: strip.names, focused: target, monitorId: strip.monitorId)
+        }
         if let workspace {
           following = Task { [previous = following] in
             await previous?.value
