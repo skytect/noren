@@ -13,6 +13,11 @@
 // src/osax/payload.m). noren is told (NORMessageHeld, DockProtocol.h), and once AeroSpace has
 // placed the window noren asks for it back: at once, or faded in over NOR_FADE.
 //
+// The window server says as well when a window is gone, notification 1326 with the same data
+// (JankyBorders' EVENT_WINDOW_DESTROY, src/events.h); a window AeroSpace placed then fades out
+// (glide.m). It is not asked for notification 804, which yabai takes as a window destroyed
+// (src/yabai.c): that needs SLSRequestNotificationsForWindows, whose list may be the Dock's own.
+//
 // A window never stays hidden: one held for NOR_HOLD_LIMIT is shown regardless, one noren cannot be
 // told about is shown at once, and while noren's port is missing (noren not running) no window is
 // hidden at all.
@@ -36,8 +41,9 @@
 #import "glide.h"
 #import "shade.h"
 
-// The window server's notification of a new window
+// The window server's notifications of a new window and of one gone
 static const uint32_t kWindowCreated = 1325;
+static const uint32_t kWindowDestroyed = 1326;
 // Window server tags, as JankyBorders names them (src/misc/window.h), and "no shadow"
 static const uint64_t kDocumentTag = 1ULL << 0;
 static const uint64_t kNoShadowTag = 1ULL << 3;
@@ -163,6 +169,7 @@ static void Show(uint32_t window, BOOL fade) {
   TurnOffShadow(window);
   if (!fade) {
     SetSystemAlpha(window, 1);
+    NORGlideKeep(window);
     return;
   }
   int steps = MAX(1, (int)round(NOR_FADE / kFadeFrame));
@@ -178,6 +185,7 @@ static void Show(uint32_t window, BOOL fade) {
     // Cancelling lets go of this handler, and with it the timer
     dispatch_source_cancel(timer);
     [gFades removeObjectForKey:key];
+    NORGlideKeep(window);
   });
   gFades[key] = timer;
   dispatch_resume(timer);
@@ -206,13 +214,21 @@ static void Hold(uint32_t window) {
                  });
 }
 
+// The window a notification 1325 or 1326 is about, 0 for none: its data is the window's space,
+// then the window
+static uint32_t NotifiedWindow(const void *data, size_t length) {
+  uint32_t window = 0;
+  if (data && length >= sizeof(uint64_t) + sizeof window) {
+    memcpy(&window, (const uint8_t *)data + sizeof(uint64_t), sizeof window);
+  }
+  return window;
+}
+
 // Notification 1325. The window server's notifications come on the Dock's main thread; the
 // window is hidden there and then, and the rest is left to gQueue.
 static void WindowCreated(uint32_t event, void *data, size_t length, void *context) {
-  if (event != kWindowCreated || !data || length < sizeof(uint64_t) + sizeof(uint32_t)) return;
-  uint32_t window;
-  memcpy(&window, (const uint8_t *)data + sizeof(uint64_t), sizeof window);
-  if (!window) return;
+  uint32_t window = NotifiedWindow(data, length);
+  if (event != kWindowCreated || !window) return;
   @autoreleasepool {
     WindowKind kind = Kind(window);
     if (kind == kNotAppWindow) return;
@@ -230,6 +246,15 @@ static void WindowCreated(uint32_t event, void *data, size_t length, void *conte
                      });
     });
   }
+}
+
+// Notification 1326: the window is already gone, its frame and image with it.
+static void WindowDestroyed(uint32_t event, void *data, size_t length, void *context) {
+  uint32_t window = NotifiedWindow(data, length);
+  if (event != kWindowDestroyed || !window) return;
+  dispatch_async(gQueue, ^{
+    NORGlideClose(window);
+  });
 }
 
 // Moves `move.window` to `move`'s point, and onto the space of the screen it is now on, as
@@ -391,6 +416,11 @@ __attribute__((constructor)) static void NORDockPayloadStart(void) {
     if (error != kCGErrorSuccess) {
       NSLog(@"noren: no window server notifications (error %d); new windows keep shadows", error);
       return;
+    }
+    error = registerNotifyProc(WindowDestroyed, kWindowDestroyed, NULL);
+    if (error != kCGErrorSuccess) {
+      NSLog(@"noren: no window server notifications of closing (error %d); windows close at once",
+            error);
     }
     NSLog(@"noren: window shadows off%@", gHides ? @", new windows hidden until placed" : @"");
   });

@@ -7,7 +7,8 @@ noren runs inside the Dock:
   noren says AeroSpace has put it in place. A window is never held for more than a second, and
   nothing is hidden while noren is not running. It also puts tiled windows under the other
   windows, so floating windows stay above them, and moves windows for `[drag]`.
-- `Dock/glide.m` moves windows with motion for `[motion]`, under covers the Dock draws.
+- `Dock/glide.m` moves windows with motion for `[motion]`, under covers the Dock draws, and fades
+  out the last image of a window that closes.
 - `Dock/shade.m` dims the windows under the focused one for `[dim]`, with a window the Dock draws
   just under it: an app cannot put its own windows under another app's.
 - `Dock/inject.m` (`noren-dock` in the app bundle) puts the payload into the Dock, and again each

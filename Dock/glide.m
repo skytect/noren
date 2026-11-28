@@ -22,8 +22,16 @@
 // started, is panned in itself, live: hidden until its app has it where AeroSpace put it, then shown
 // there through a transform that carries it in from the side. Not sooner: the window server shifts a
 // window's transform along with the window when its app moves it, so a move during the pan would
-// jump it. Every window moves at once while motion is off: noren's
-// setting (NOR_MOTION_KEY), or Reduce Motion.
+// jump it.
+//
+// A window closing leaves its last image behind, which shrinks a little and fades out, quicker than
+// a window grows in. The window server says a window is gone (notification 1326) only once it is:
+// nothing is left to capture or ask where it was. So the latest capture is kept with the frame it
+// was taken at, taken again as each glide ends and as each new window has shown, and a window
+// closes this way only while that capture is of where AeroSpace last put it. Every window moves at
+// once while motion is off: noren's setting (NOR_MOTION_KEY), or Reduce Motion.
+//
+// No cover outlives kCoverLimit: it goes then, whatever else happened, and its window shows.
 #import "glide.h"
 
 #import <AppKit/AppKit.h>
@@ -49,8 +57,12 @@ static const NSTimeInterval kFrame = 1.0 / 120;
 // How long a cover stays after its window shows again: the window server may take a frame or two to
 // draw a window back in, and the cover keeps the place meanwhile
 static const NSTimeInterval kCoverLinger = 1.0 / 30;
-// The scale a window grows in from
+// The scale a window grows in from, and the one a closing window's image shrinks to
 static const double kGrowFrom = 0.96;
+// How long a closing window's image takes to fade out, in seconds: quicker than a window grows in
+static const double kCloseFade = 0.8 * NOR_FADE;
+// How long a cover stays at most, in seconds, from when it goes up
+static const double kCoverLimit = 2.0;
 
 // The cover's tags at creation, as yabai's proxies (window_manager_create_window_proxy), and "no
 // shadow", as the payload gives every app window
@@ -121,6 +133,7 @@ static SLSGetWindowTransformFunction gGetTransform;
   BOOL live;          // panning in itself, through its transform, with no cover (cover is 0)
   BOOL arrived;       // a live one: its app has it where it goes, and the pan is under way
   CGRect start;       // a live one: where its pan starts
+  BOOL closing;       // its window is gone, and the cover fades out where it was
   uint64_t aimedAt;   // mach time
 }
 @end
@@ -128,6 +141,22 @@ static SLSGetWindowTransformFunction gGetTransform;
 @implementation NORGlide
 - (void)dealloc {
   if (context) CGContextRelease(context);
+}
+@end
+
+// A window's latest capture
+@interface NORShot : NSObject {
+ @public
+  CGImageRef image;
+  CGRect frame;  // the window's frame when taken
+  CGRect given;  // the frame AeroSpace had given it then
+  BOOL current;  // of the window where it still is: AeroSpace has given it no other frame since
+}
+@end
+
+@implementation NORShot
+- (void)dealloc {
+  CGImageRelease(image);
 }
 @end
 
@@ -140,7 +169,7 @@ static NSMutableDictionary<NSNumber *, NORGlide *> *gGlides;
 // The frame each window on screen was last given, by window id
 static NSDictionary<NSNumber *, NSValue *> *gTargets;
 // The latest capture of each window, by window id, and the ids from least to most recent
-static NSMutableDictionary<NSNumber *, id> *gShots;
+static NSMutableDictionary<NSNumber *, NORShot *> *gShots;
 static NSMutableArray<NSNumber *> *gShotOrder;
 static dispatch_source_t gTicker;
 static uint64_t gLastTick;
@@ -154,11 +183,18 @@ static BOOL Close(CGRect a, CGRect b) {
          fabs(a.size.width - b.size.width) <= 1 && fabs(a.size.height - b.size.height) <= 1;
 }
 
-static void KeepShot(uint32_t window, CGImageRef image) {
+// Keeps `image` of `window`, taken at `frame`; `current` when the window stays there
+static void KeepShot(uint32_t window, CGImageRef image, CGRect frame, BOOL current) {
   NSNumber *key = @(window);
   [gShotOrder removeObject:key];
   [gShotOrder addObject:key];
-  gShots[key] = (__bridge id)image;
+  NORShot *shot = [NORShot new];
+  shot->image = CGImageRetain(image);
+  shot->frame = frame;
+  NSValue *given = gTargets[key];
+  shot->given = given ? given.rectValue : CGRectNull;
+  shot->current = current && given;
+  gShots[key] = shot;
   while (gShotOrder.count > kShotsKept) {
     [gShots removeObjectForKey:gShotOrder[0]];
     [gShotOrder removeObjectAtIndex:0];
@@ -192,6 +228,11 @@ static BOOL OnScreen(CGRect frame) {
 
 static BOOL Moves(void) {
   return gMotion && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
+static void ForgetShot(NSNumber *key) {
+  [gShots removeObjectForKey:key];
+  [gShotOrder removeObject:key];
 }
 
 static void ReadMotion(void) {
@@ -296,6 +337,71 @@ void NORDrawnWindowRelease(uint32_t drawn, CGContextRef context) {
   gReleaseWindow(gConnection, drawn);
 }
 
+// Takes `glide`'s cover away, if it is still up
+static void ReleaseCover(NORGlide *glide) {
+  if (!glide->cover) return;
+  // Out of its window's group first, then out and let go
+  CFTypeRef out = gTransactionCreate(gConnection);
+  if (out) {
+    gOrderGroup(out, glide->cover, 0, glide->window);
+    gCommit(out, 0);
+    CFRelease(out);
+  }
+  NORDrawnWindowRelease(glide->cover, glide->context);
+  glide->cover = 0;
+  glide->context = NULL;
+}
+
+// Shows `glide`'s window again, and takes its cover away a moment later (at once for a window that
+// left, as it is in its corner, or closed). A live one is shown where it is, its transform its own
+// again. One that stays where it glided to is captured there anew.
+static void Finish(NORGlide *glide) {
+  [gGlides removeObjectForKey:@(glide->window)];
+  if (glide->live) {
+    CFTypeRef transaction = gTransactionCreate(gConnection);
+    if (!transaction) return;
+    CGRect real;
+    if (gGetBounds(gConnection, glide->window, &real) == kCGErrorSuccess) {
+      gSetTransform(transaction, glide->window, 0, 0, Showing(real, real));
+    }
+    gSetSystemAlpha(transaction, glide->window, 1);
+    gCommit(transaction, 0);
+    CFRelease(transaction);
+    NORGlideKeep(glide->window);
+    return;
+  }
+  if (glide->closing) {
+    ReleaseCover(glide);
+    return;
+  }
+  CFTypeRef transaction = gTransactionCreate(gConnection);
+  if (transaction) {
+    gSetSystemAlpha(transaction, glide->window, 1);
+    gCommit(transaction, 0);
+    CFRelease(transaction);
+  }
+  if (glide->kind == NORFrameLeave) {
+    ReleaseCover(glide);
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCoverLinger * NSEC_PER_SEC)), gQueue,
+                 ^{
+                   ReleaseCover(glide);
+                   NORGlideKeep(glide->window);
+                 });
+}
+
+// A still capture of `window`, NULL when the window server gives none; it may take tens of
+// milliseconds for a large window
+static CGImageRef Capture(uint32_t window) {
+  CFArrayRef list = gCapture(gConnection, &window, 1, (1 << 11) | (1 << 8));
+  if (!list) return NULL;
+  CGImageRef image = NULL;
+  if (CFArrayGetCount(list) > 0) image = (CGImageRef)CFRetain(CFArrayGetValueAtIndex(list, 0));
+  CFRelease(list);
+  return image;
+}
+
 // A cover for `window`, at `frame`, showing `image`, at the window's level; nil when the window
 // server makes none
 static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image) {
@@ -320,43 +426,21 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image) {
   glide->now[1] = frame.origin.y;
   glide->now[2] = frame.size.width;
   glide->now[3] = frame.size.height;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCoverLimit * NSEC_PER_SEC)), gQueue, ^{
+    if (gGlides[@(window)] == glide) Finish(glide);
+    ReleaseCover(glide);
+  });
   return glide;
 }
 
-// Shows `glide`'s window again, and takes its cover away a moment later (at once for a window that
-// left: it is in its corner). A live one is shown where it is, its transform its own again.
-static void Finish(NORGlide *glide) {
-  [gGlides removeObjectForKey:@(glide->window)];
-  if (glide->live) {
-    CFTypeRef transaction = gTransactionCreate(gConnection);
-    if (!transaction) return;
-    CGRect real;
-    if (gGetBounds(gConnection, glide->window, &real) == kCGErrorSuccess) {
-      gSetTransform(transaction, glide->window, 0, 0, Showing(real, real));
-    }
-    gSetSystemAlpha(transaction, glide->window, 1);
-    gCommit(transaction, 0);
-    CFRelease(transaction);
-    return;
-  }
-  NSTimeInterval linger = glide->kind == NORFrameLeave ? 0 : kCoverLinger;
-  CFTypeRef transaction = gTransactionCreate(gConnection);
-  if (transaction) {
-    gSetSystemAlpha(transaction, glide->window, 1);
-    gCommit(transaction, 0);
-    CFRelease(transaction);
-  }
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(linger * NSEC_PER_SEC)), gQueue, ^{
-    // Out of its window's group first, then out and let go
-    CFTypeRef out = gTransactionCreate(gConnection);
-    if (out) {
-      gOrderGroup(out, glide->cover, 0, glide->window);
-      gCommit(out, 0);
-      CFRelease(out);
-    }
-    NORDrawnWindowRelease(glide->cover, glide->context);
-    glide->context = NULL;
-  });
+// `glide`'s window is gone: its cover shrinks about its middle from where it is, and fades out
+static void FadeOut(NORGlide *glide) {
+  glide->closing = YES;
+  CGRect from = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
+  Aim(glide,
+      CGRectInset(from, from.size.width * (1 - kGrowFrom) / 2,
+                  from.size.height * (1 - kGrowFrom) / 2),
+      YES);
 }
 
 static void Tick(void) {
@@ -367,13 +451,27 @@ static void Tick(void) {
   CFTypeRef transaction = gTransactionCreate(gConnection);
   if (!transaction) return;
   for (NORGlide *glide in gGlides.allValues) {
-    CGRect real;
-    if (gGetBounds(gConnection, glide->window, &real) != kCGErrorSuccess) {
-      // Closed meanwhile
-      [finished addObject:glide];
+    double elapsed = Seconds(glide->aimedAt, now);
+    if (glide->closing) {
+      for (int i = 0; i < 4; i++) Step(&glide->now[i], &glide->speed[i], glide->target[i], dt);
+      CGRect shown = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
+      gSetTransform(transaction, glide->cover, 0, 0, Showing(glide->home, shown));
+      // Eased out: most of it gone at once
+      double left = MAX(1 - elapsed / kCloseFade, 0);
+      gSetSystemAlpha(transaction, glide->cover, (float)(left * left));
+      if (left == 0) [finished addObject:glide];
       continue;
     }
-    double elapsed = Seconds(glide->aimedAt, now);
+    CGRect real;
+    if (gGetBounds(gConnection, glide->window, &real) != kCGErrorSuccess) {
+      // Closed meanwhile; the window server may not have said so yet (NORGlideClose)
+      if (glide->live) {
+        [finished addObject:glide];
+      } else {
+        FadeOut(glide);
+      }
+      continue;
+    }
     CGRect aimed = CGRectMake(glide->target[0], glide->target[1], glide->target[2],
                               glide->target[3]);
     if (glide->live && !glide->arrived) {
@@ -454,8 +552,7 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
   NSNumber *key = @(frame->window);
   CGRect bounds;
   if (gGetBounds(gConnection, frame->window, &bounds) != kCGErrorSuccess) {
-    [gShots removeObjectForKey:key];
-    [gShotOrder removeObject:key];
+    ForgetShot(key);
     return NO;
   }
   CGRect to = CGRectMake(frame->x, frame->y, frame->width, frame->height);
@@ -519,23 +616,20 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     planned[captures++] = move;
   }
   gTargets = targets;
+  [targets enumerateKeysAndObjectsUsingBlock:^(NSNumber *key, NSValue *to, BOOL *stop) {
+    NORShot *shot = gShots[key];
+    if (shot && !Close(shot->given, to.rectValue)) shot->current = NO;
+  }];
 
   // A capture takes tens of milliseconds for a large window: all at once
   CGImageRef *images = calloc(MAX(captures, 1), sizeof(CGImageRef));
   for (size_t i = 0; i < captures; i++) {
     if (planned[i].kind == NORFrameEnter && !planned[i].live) {
-      images[i] = CGImageRetain((__bridge CGImageRef)gShots[@(planned[i].window)]);
+      images[i] = CGImageRetain(gShots[@(planned[i].window)]->image);
     }
   }
   dispatch_apply(captures, DISPATCH_APPLY_AUTO, ^(size_t i) {
-    if (images[i] || planned[i].live) return;
-    uint32_t window = planned[i].window;
-    CFArrayRef list = gCapture(gConnection, &window, 1, (1 << 11) | (1 << 8));
-    if (!list) return;
-    if (CFArrayGetCount(list) > 0) {
-      images[i] = (CGImageRef)CFRetain(CFArrayGetValueAtIndex(list, 0));
-    }
-    CFRelease(list);
+    if (!images[i] && !planned[i].live) images[i] = Capture(planned[i].window);
   });
   NSMutableArray<NORGlide *> *started = [NSMutableArray arrayWithCapacity:captures];
   for (size_t i = 0; i < captures; i++) {
@@ -547,7 +641,10 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
       glide->start = planned[i].from;
     } else {
       if (!images[i]) continue;
-      if (planned[i].kind != NORFrameEnter) KeepShot(planned[i].window, images[i]);
+      if (planned[i].kind != NORFrameEnter) {
+        // Of where the window was: it is moving
+        KeepShot(planned[i].window, images[i], planned[i].from, NO);
+      }
       glide = Cover(planned[i].window, planned[i].from, images[i]);
       CGImageRelease(images[i]);
       if (!glide) continue;
@@ -577,6 +674,53 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
 BOOL NORWindowShown(uint32_t window) {
   CGRect frame;
   return gGlides && gGetBounds(gConnection, window, &frame) == kCGErrorSuccess && OnScreen(frame);
+}
+
+void NORGlideKeep(uint32_t window) {
+  if (!gGlides || !Moves()) return;
+  CGRect frame;
+  if (gGetBounds(gConnection, window, &frame) != kCGErrorSuccess || !OnScreen(frame)) return;
+  // Off the payload's queue, which answers AeroSpace
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    CGImageRef image = Capture(window);
+    if (!image) return;
+    dispatch_async(gQueue, ^{
+      CGRect now;
+      // Only of the window as it is, shown: not if it moved meanwhile, or is under a cover
+      if (!gGlides[@(window)] && gGetBounds(gConnection, window, &now) == kCGErrorSuccess &&
+          CGRectEqualToRect(now, frame)) {
+        KeepShot(window, image, frame, YES);
+      }
+      CGImageRelease(image);
+    });
+  });
+}
+
+void NORGlideClose(uint32_t window) {
+  if (!gGlides) return;
+  NSNumber *key = @(window);
+  NORShot *shot = gShots[key];
+  ForgetShot(key);
+  NORGlide *glide = gGlides[key];
+  if (glide && glide->live) {
+    // Nothing of it is left to show
+    Finish(glide);
+    glide = nil;
+  }
+  if (glide) {
+    // Its cover goes on from where it is
+    if (!glide->closing) FadeOut(glide);
+    return;
+  }
+  // Its capture, if that is of it where it was, on screen
+  if (!Moves() || !shot || !shot->current || !OnScreen(shot->frame)) return;
+  glide = Cover(window, shot->frame, shot->image);
+  if (!glide) return;
+  gGlides[key] = glide;
+  // In front of its level: the window it stood for, mostly the focused one, is gone
+  gOrderWindow(gConnection, glide->cover, 1, 0);
+  FadeOut(glide);
+  StartTicking();
 }
 
 void NORGlideRepair(void) {
