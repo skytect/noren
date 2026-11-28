@@ -72,10 +72,17 @@ public struct Committer: Equatable, Sendable {
     applied = [:]
   }
 
-  /// Forgets what was applied to `window`, so the next frame sends it again: its app changed what
-  /// the Dock set (its ignore-events tag), and the hiding is asserted afresh.
-  public mutating func forget(_ window: WindowID) {
-    applied[window] = nil
+  /// Follows a window-server fact about what the Dock set. A window someone else moved (its app,
+  /// a title-bar drag) is moved again by the next frame to where it is shown; one whose app
+  /// changed its ignore-events tag has its hiding asserted afresh. A move the Dock made itself
+  /// reports the origin it was sent, and changes nothing.
+  public mutating func observe(_ fact: WindowFact) {
+    switch fact.kind {
+    case .moved where applied[fact.window]?.origin != fact.frame.origin:
+      applied[fact.window]?.origin = nil
+    case .tagsChanged: applied[fact.window] = nil
+    default: break
+    }
   }
 
   /// The ops that bring the Dock from what it applied to `shown`, given each window's `actual`

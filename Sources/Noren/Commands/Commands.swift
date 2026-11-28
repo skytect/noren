@@ -1,5 +1,5 @@
-// The one-shot commands, run as `noren COMMAND [ARGS]` instead of the app. None needs a privacy
-// permission, so any copy of noren runs them.
+// The one-shot commands, run as `noren COMMAND [ARGS]` instead of the app. None but `windows`
+// needs a privacy permission, so any copy of noren runs them.
 //
 //   noren sidecar               disconnects if an iPad is connected, otherwise connects the first
 //                               one nearby as a second screen (Sidecar)
@@ -21,6 +21,8 @@
 //   noren workspace next|prev [move]  the next or previous workspace with windows on the focused
 //                               screen; with move, the focused window goes along
 //   noren keys                  the key bindings, as a cheat sheet: noren.toml's [keys]
+//   noren windows               the displays and the windows noren places, with whether each
+//                               tiles or floats; needs the Accessibility permission
 //   noren mode NAME             changes the key bindings to those of mode NAME in [keys]
 //   noren ACTION [ARGS]         one of niri's actions, by its name, as [keys] binds them:
 //                               focus-column-left, move-column-to-workspace 2, ...
@@ -44,6 +46,7 @@ enum Commands {
            noren overview
            noren workspace next|prev [move]
            noren keys
+           noren windows
            noren mode NAME
            noren ACTION [ARGS]
            noren close
@@ -53,7 +56,7 @@ enum Commands {
   /// The commands run in their own process, by name
   private static let commands: [String: @MainActor ([String]) -> Int32] = [
     "sidecar": Sidecar.run, "lock": Lock.run, "displays-off": DisplaysOff.run,
-    "display-mode": DisplayModeCommand.run, "keys": Keys.run,
+    "display-mode": DisplayModeCommand.run, "keys": Keys.run, "windows": WindowsCommand.run,
     "wallpaper": WallpaperCommand.run,
   ]
 
@@ -70,7 +73,7 @@ enum Commands {
 
   /// Hands the command or request `words` make to the running app
   private static func post(_ words: [String]) -> Int32 {
-    guard Command(action: words) != nil || Request(arguments: words) != nil else {
+    guard words.first.map(Command.isAction) == true || Request(arguments: words) != nil else {
       return fail(usage, status: 2)
     }
     DistributedNotificationCenter.default().postNotificationName(

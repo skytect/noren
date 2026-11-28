@@ -27,12 +27,12 @@ func makeParts(config: Config, world: World) -> [any Part] {
   if config.strip.enable {
     parts.append(Gestures(world: world))
   }
+  if config.drag.enable {
+    parts.append(Drag(config: config.drag, world: world))
+    parts.append(Touchscreen(world: world))
+  }
   if config.pointer.enable {
     parts.append(Pointer(world: world))
-  }
-  if config.drag.enable {
-    parts.append(Drag(config: config.drag, world: world, moved: { border?.dragged() }))
-    parts.append(Touchscreen(world: world))
   }
   if let focus {
     parts.append(focus)

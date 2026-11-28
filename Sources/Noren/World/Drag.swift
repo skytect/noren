@@ -1,44 +1,45 @@
-// The mouse's left button, told to the World for moving windows (niri's interactive move).
+// Dragging windows with the pointer, as niri does (the engine's Move.swift): the drag modifier
+// held with the left button moves a window to a new place in the columns, or floating; with the
+// right button it drags the window's nearest edges. Every other left press is told to the World
+// too: a window the window server moves under it is dragged by its title bar, and the World
+// follows it the same way (Reduce.swift), so it lands in the columns too; the Touchscreen part
+// tells it of a finger likewise. An insert hint shows where a moved window would land.
 //
-// A press with the drag key (DragConfig's modifier, Alt unless set, and no other of Ctrl, Alt
-// and Cmd) over a window the World places grabs it: the press and the drag after it are taken
-// from the app, so it works the same in every app, AppKit or not (Chromium and Electron windows
-// ignore macOS's own Ctrl+Cmd+drag, NSWindowShouldDragOnGesture), and the window follows the
-// pointer until let go. The cost: a click with the key over a window no longer reaches the app
-// (with Ctrl: no right-click).
-//
-// Every other press goes on to the app, and is told to the World too: a window the window server
-// moves under it is being dragged by its title bar, which the World then follows (Reduce.swift).
+// A press with the modifier never reaches the app under it (with Ctrl: no right-click). The window
+// is never moved here: the World places it under the pointer and the Dock moves it, as every
+// window.
 //
 // Needs Accessibility, to change events. An active tap whose process loses that grant can hold
 // every click on the screen, so the tap runs only while the grant is there: it is looked at every
-// grantCheckInterval, and the tap removed when it is gone and made again when it is back.
-//
-// The com.apple.accessibility.api distributed notification, posted when the Accessibility list
-// changes, does not replace the timer: it is not posted when an app's row is removed, the case
-// where a tap left running would hold the clicks, and on a first grant it can arrive before the
-// grant is committed, so a check made on it reads the old answer.
+// grantCheckInterval, and the tap removed when it is gone and made again when it is back. The
+// com.apple.accessibility.api notification does not replace the timer: it is not posted when an
+// app's row is removed, and on a first grant it can arrive before the grant is committed.
 import AppKit
 import NorenCore
+import QuartzCore
 import os
 
 final class Drag: Part {
   private static let grantCheckInterval: TimeInterval = 2
 
+  private enum Held {
+    /// A press that passed on to the app
+    case pressed
+    case moving
+    case resizing(at: CGPoint)
+  }
+
   private let log = Logger(subsystem: "local.noren", category: "drag")
   private let world: World
-  /// The key held for a grab
+  /// The key held for a drag
   private let modifier: CGEventFlags
-  /// Called for each move of a grabbed window: the border follows
-  private let moved: () -> Void
   /// nil while there is no tap
   private var tap: (port: CFMachPort, source: CFRunLoopSource)?
-  /// A window is grabbed: its press and drag are the World's, not the app's
-  private var grabbing = false
+  private var held: Held?
+  private let hint = InsertHintPanel()
 
-  init(config: DragConfig, world: World, moved: @escaping () -> Void) {
+  init(config: DragConfig, world: World) {
     self.world = world
-    self.moved = moved
     modifier =
       switch config.modifier {
       case .alt: .maskAlternate
@@ -61,6 +62,9 @@ final class Drag: Part {
       MainActor.assumeIsolated { grantMayHaveChanged() }
     }
     RunLoop.main.add(timer, forMode: .common)
+    world.onRevision { [unowned self] model in
+      hint.show(model.layout.insertHint(at: CACurrentMediaTime())?.frame)
+    }
   }
 
   private func grantMayHaveChanged() {
@@ -70,9 +74,11 @@ final class Drag: Part {
   }
 
   private func startTap() {
-    let mask: CGEventMask =
-      1 << CGEventType.leftMouseDown.rawValue | 1 << CGEventType.leftMouseDragged.rawValue
-      | 1 << CGEventType.leftMouseUp.rawValue
+    let types: [CGEventType] = [
+      .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged,
+      .rightMouseUp,
+    ]
+    let mask = types.reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
     guard
       let port = CGEvent.tapCreate(
         tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
@@ -101,63 +107,133 @@ final class Drag: Part {
     CFRunLoopRemoveSource(CFRunLoopGetMain(), tap.source, .commonModes)
     CFMachPortInvalidate(tap.port)
     self.tap = nil
-    release()
+    end()
     log.info("Accessibility permission gone: dragging windows off until it is back")
   }
 
   /// Follows `event`; false to take it from the app under the pointer.
   private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    let point = event.location
+    let now = CACurrentMediaTime()
     switch type {
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
       if let tap { CGEvent.tapEnable(tap: tap.port, enable: true) }
       return true
-    case .leftMouseDown:
-      release()
-      let point = event.location
-      let held = event.flags.intersection([.maskControl, .maskAlternate, .maskCommand])
-      guard held == modifier, let window = Self.window(at: point), world.model.isPlaced(window)
-      else {
-        world.handle(.pointer(.pressed(at: point)))
+    case .leftMouseDown, .rightMouseDown:
+      end()
+      let keys = event.flags.intersection([.maskControl, .maskAlternate, .maskCommand])
+      guard keys == modifier, let window = window(at: point) else {
+        if type == .leftMouseDown {
+          held = .pressed
+          world.handle(.gesture(.pressed(at: point)))
+        }
         return true
       }
-      grabbing = true
-      world.handle(.pointer(.grabbed(window, at: point)))
+      if type == .leftMouseDown {
+        held = .moving
+        world.handle(.gesture(.moveBegan(window, at: point)))
+      } else {
+        held = .resizing(at: point)
+        world.handle(.gesture(.resizeBegan(window, edges: edges(of: window, at: point))))
+      }
       return false
-    case .leftMouseDragged:
-      guard grabbing else { return true }
-      world.handle(.pointer(.moved(event.location)))
-      moved()
-      return false
-    case .leftMouseUp:
-      let grabbed = grabbing
-      release()
-      return !grabbed
+    case .leftMouseDragged, .rightMouseDragged:
+      switch held {
+      case .moving:
+        world.handle(.gesture(.moveTracked(to: point, time: now)))
+        return false
+      case .resizing(let start):
+        let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
+        world.handle(.gesture(.resizeTracked(by: delta, time: now)))
+        return false
+      case .pressed, nil:
+        return true
+      }
+    case .leftMouseUp, .rightMouseUp:
+      let passed: Bool
+      switch held {
+      case .pressed, nil: passed = true
+      case .moving, .resizing: passed = false
+      }
+      end()
+      return passed
     default:
       return true
     }
   }
 
-  /// Lets go of the press going on
-  private func release() {
-    grabbing = false
-    if world.model.press != nil { world.handle(.pointer(.released)) }
+  /// Ends the drag going on, if one is
+  private func end() {
+    switch held {
+    case .pressed: world.handle(.gesture(.released))
+    case .moving: world.handle(.gesture(.moveEnded))
+    case .resizing: world.handle(.gesture(.resizeEnded))
+    case nil: break
+    }
+    held = nil
   }
 
-  /// The app window a click at `point` (the window server's global coordinates) goes to, if it is
-  /// another app's at the normal window level: not the menu bar, the Dock or an overlay. Asked of
-  /// the window server's own hit test, which passes windows that let clicks through (noren's
-  /// border, MenuBarAgent's screen-wide one) as a click does.
-  private static func window(at point: CGPoint) -> WindowID? {
+  /// The placed window a click at `point` (global) goes to. Asked of the window server's own hit
+  /// test, which passes hidden windows and those that let clicks through (noren's border).
+  private func window(at point: CGPoint) -> WindowID? {
     let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
-    guard number > 0,
-      let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number))
-        as? [[String: Any]],
-      let window = info.first, window[kCGWindowLayer as String] as? Int == 0,
-      let pid = window[kCGWindowOwnerPID as String] as? pid_t,
-      pid != ProcessInfo.processInfo.processIdentifier,
-      let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-      let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point)
-    else { return nil }
-    return WindowID(number)
+    guard number > 0 else { return nil }
+    let window = WindowID(number)
+    return world.model.isPlaced(window) ? window : nil
+  }
+
+  /// The edges nearest `point`, by thirds of the window as niri picks them; from its middle third,
+  /// the bottom right
+  private func edges(of window: WindowID, at point: CGPoint) -> ResizeEdges {
+    guard
+      let frame = world.model.layout.placements(at: CACurrentMediaTime())
+        .first(where: { $0.window == window })?.frame
+    else { return [.right, .bottom] }
+    var edges: ResizeEdges = []
+    let x = (point.x - frame.minX) / max(frame.width, 1)
+    let y = (point.y - frame.minY) / max(frame.height, 1)
+    if x < 1 / 3 { edges.insert(.left) } else if x > 2 / 3 { edges.insert(.right) }
+    if y < 1 / 3 { edges.insert(.top) } else if y > 2 / 3 { edges.insert(.bottom) }
+    return edges.isEmpty ? [.right, .bottom] : edges
+  }
+}
+
+/// Where a dragged window would land: a tinted, rounded panel that lets clicks through.
+private final class InsertHintPanel {
+  private var panel: NSPanel?
+
+  /// Shows the hint at `frame` (global, top-left), or hides it for nil.
+  func show(_ frame: CGRect?) {
+    guard let frame, let main = NSScreen.screens.first else {
+      panel?.orderOut(nil)
+      return
+    }
+    let panel = self.panel ?? make()
+    panel.setFrame(
+      NSRect(
+        x: frame.minX, y: main.frame.maxY - frame.maxY, width: frame.width, height: frame.height),
+      display: true)
+    panel.orderFrontRegardless()
+  }
+
+  private func make() -> NSPanel {
+    let panel = NSPanel(
+      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+      defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.ignoresMouseEvents = true
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+    let view = NSView()
+    view.wantsLayer = true
+    view.layer?.cornerRadius = 10
+    view.layer?.borderWidth = 2
+    view.layer?.borderColor = NSColor.controlAccentColor.cgColor
+    view.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.2).cgColor
+    panel.contentView = view
+    self.panel = panel
+    return panel
   }
 }

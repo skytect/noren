@@ -22,15 +22,11 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[bat
 | `[bar]` | The bar over the menu bar: workspaces, the focused app, status items, the clock |
 | `[status]` | The bar's status items: microphone, camera, network, volume, battery. A click opens the macOS menu bar's own popup for the item, as its item there would, or Control Center when the menu bar hides the item (with Accessibility); else its settings |
 | `[strip]` | Three-finger swipes between workspaces, and the strip shown on a switch |
-| `[stay]` | Staying on a workspace whose last window closed |
 | `[pointer]` | The pointer following keyboard focus |
 | `[border]` | The focused window's border |
-| `[drag]` | Moving a window by dragging its title bar, or anywhere in it with a key held |
-| `[dwindle]` | New windows nesting as in a dwindle layout |
-| `[overflow]` | A tiled container whose windows cannot all fit, their apps keeping them wider or taller than their tiles, becoming an accordion, and tiles again once they fit. An accordion you make, or a container you set back to tiles, is left as you made it |
-| `[placement]` | A window an app opens by itself, with no key pressed or click just before, going quietly to the workspace holding most of the app's other windows (with `[dwindle]`). Off unless `enable = true` |
-| `[swallow]` | A window started from a terminal taking the terminal window's tile, the terminal window coming back when it closes (with `[dwindle]`). Off until `terminals` names one |
-| `[appear]` | New windows shown only once in place (needs the [Dock payload](dock.md)) |
+| `[drag]` | Moving a window by dragging its title bar, or anywhere in it with a key held, and resizing it with the right button and the key |
+| `[placement]` | A window an app opens by itself, with no key pressed or click just before, going quietly to the workspace holding most of the app's other windows. Off unless `enable = true` |
+| `[swallow]` | A window started from a terminal taking the terminal window's tile, the terminal window coming back when it closes. Off until `terminals` names one |
 | `[displays]` | Where the screens sit, and the wallpaper |
 | `[restore]` | Apps and their windows brought back after a restart |
 | `[layers]` | Floating windows kept above tiled ones; a fullscreen window covers them (needs the [Dock payload](dock.md)) |
@@ -55,12 +51,6 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[bat
 | `warn` | the system yellow | Status items that need a look |
 | `base` | `000000` | Behind the bar on workspaces with windows |
 | `notification-center-key` | worked out | The key code the clock presses to open Notification Center; by default the shortcut set for it in Keyboard settings. A configured key, from 0 to 127, is pressed with fn, as an F key is |
-
-## `[stay]`
-
-| Key | Default | |
-| --- | --- | --- |
-| `close-bindings` | worked out | AeroSpace bindings that close a window, such as `["alt-q"]`; by default those AeroSpace's config binds to `close` or to `exec-and-forget noren close` |
 
 ## `[close]`
 
@@ -113,18 +103,15 @@ focused window, as AeroSpace's `close` does.
 | --- | --- | --- |
 | `modifier` | `"alt"` | The key held: `"alt"`, `"ctrl"` or `"cmd"` |
 
-A drag with the key held moves the window under the pointer, in any app; so does a drag of a window's
-title bar, with the mouse or a finger on a touchscreen. Dragged far enough, the window leaves its
-place, and where it is let go it becomes a new column or joins one, on whichever display it is over.
-Held near the left or right edge of a display, the view scrolls. It needs noren allowed
-Accessibility, which it asks for when it starts, and Input Monitoring for a touchscreen. A click
-with the key held over a window no longer reaches the app (with Ctrl: no right-click).
+A drag with the key held moves the window under the pointer, in any app; so does a drag of a
+window's title bar, with the mouse or a finger on a touchscreen. Dragged far enough, the window
+leaves its place, and where it is let go it becomes a new column or joins one, on whichever display
+it is over; a hint shows where. Held near the left or right edge of a display, the view scrolls. A
+right-button drag with the key held resizes the window from its nearest edges.
 
-## `[appear]`
-
-| Key | Default | |
-| --- | --- | --- |
-| `floating-apps` | worked out | Bundle ids of apps whose windows float, which are never hidden; by default those AeroSpace's config floats by app id alone |
+It needs noren allowed Accessibility, which it asks for when it starts, and Input Monitoring for a
+touchscreen. A click with the key held over a window no longer reaches the app (with Ctrl: no
+right-click).
 
 ## `[displays]`
 
@@ -248,6 +235,26 @@ screen button, by the rules AeroSpace uses.
 - `float-apps`: bundle ids of apps whose windows always float.
 
 Popups, menus and tooltips are never tiled or floated, whatever these say.
+
+## `[layout]`
+
+The scrolling layout: windows sit in columns on a strip wider than the display.
+
+- `gaps`: points between columns, between windows, and around the edges (16).
+- `preset-widths`: the widths `switch-preset-column-width` steps through (`["1/3", "1/2", "2/3",
+  "1"]`).
+- `new-column-width`: the width a new column opens at (`"1/2"`).
+- `workspaces`: workspaces by name, top first, which every display keeps even when empty.
+
+A width is a share of the display, as a fraction or a percentage (`"2/3"`, `"50%"`), or points as
+a number (`1200`). A display can open new columns at a width of its own; its name is the one
+macOS gives it followed by its serial number, as `noren windows` lists them:
+
+```toml
+[[layout.display]]
+name = "DELL U2723QE 12345"
+new-column-width = "1/2"
+```
 
 ## Trackpads
 

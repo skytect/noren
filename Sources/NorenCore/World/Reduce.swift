@@ -26,6 +26,17 @@ public struct WorldConfig: Equatable, Sendable {
     self.namedWorkspaces = namedWorkspaces
     self.quitApps = quitApps
   }
+
+  /// The World's settings from noren.toml's `[layout]` and `[close]`.
+  public init(_ config: Config) {
+    var layout = LayoutOptions()
+    layout.gaps = config.layout.gaps
+    layout.presetWidths = config.layout.presetWidths
+    self.init(
+      layout: layout, newColumnWidths: config.layout.displays,
+      newColumnWidth: config.layout.newColumnWidth, namedWorkspaces: config.layout.workspaces,
+      quitApps: config.close.quitApps)
+  }
 }
 
 extension Model {
@@ -60,7 +71,6 @@ extension Model {
           }), at: now)
     case .command(let command): effects += perform(command, now: now, quitApps: config.quitApps)
     case .gesture(let gesture): track(gesture, now: now)
-    case .pointer(let pointer): drag(pointer, now: now)
     }
     // A special window keeps focus while the special workspace is shown; otherwise the Layout's
     let keepsSpecial =
@@ -205,27 +215,21 @@ extension Model {
     case .workspaceMoved(let delta, let time): layout.trackWorkspaces(delta: delta, at: time)
     case .workspaceEnded: layout.apply(.endWorkspaceGesture, at: now)
     case .overview: overviewShown.toggle()
+    case .moveBegan(let window, let point): layout.apply(.beginMove(window, at: point), at: now)
+    case .moveTracked(let point, let time): layout.trackMove(to: point, at: time)
+    case .moveEnded: layout.apply(.endMove, at: now)
+    case .resizeBegan(let window, let edges):
+      layout.apply(.beginResize(window, edges: edges), at: now)
+    case .resizeTracked(let delta, let time): layout.trackResize(by: delta, at: time)
+    case .resizeEnded: layout.apply(.endResize, at: now)
+    case .pressed(let point): press = Press(point: point)
+    case .released:
+      if press?.follows != nil { layout.apply(.endMove, at: now) }
+      press = nil
     }
   }
 
   // MARK: Dragging
-
-  private mutating func drag(_ pointer: PointerEvent, now: Double) {
-    switch pointer {
-    case .pressed(let point):
-      press = Press(point: point)
-    case .grabbed(let window, let point):
-      press = Press(point: point)
-      guard isPlaced(window) else { return }
-      layout.apply(.activate(window), at: now)
-      layout.apply(.beginMove(window, at: point), at: now)
-    case .moved(let point):
-      if press?.follows == nil { layout.trackMove(to: point, at: now) }
-    case .released:
-      press = nil
-      if layout.movingWindow != nil { layout.apply(.endMove, at: now) }
-    }
-  }
 
   /// Follows a move the window server made of a window held by a press: its title bar is
   /// dragged, so the Layout moves it as niri's interactive move does, the pointer where the press
@@ -321,7 +325,7 @@ extension Event {
   /// Focus noren changes itself, as against focus an app reports, which needs no asking
   fileprivate var isCommandOrGesture: Bool {
     switch self {
-    case .command, .gesture, .pointer: true
+    case .command, .gesture: true
     default: false
     }
   }

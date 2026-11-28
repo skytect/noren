@@ -29,9 +29,6 @@ public enum Event: Equatable, Sendable {
   // From keys, gestures, the bar, the CLI
   case command(Command)
   case gesture(Gesture)
-
-  // From the drag and touchscreen parts
-  case pointer(PointerEvent)
 }
 
 public struct WindowFacts: Equatable, Sendable {
@@ -99,20 +96,8 @@ public struct DisplayFacts: Equatable, Sendable {
   }
 }
 
-/// The mouse's left button, or a finger on a touchscreen, as far as moving windows goes.
-public enum PointerEvent: Equatable, Sendable {
-  /// The button went down at a point, or a finger landed on a touchscreen (nil: macOS tells no
-  /// app where). A window the window server then moves under it, by its title bar, is dragged.
-  case pressed(at: CGPoint?)
-  /// The button went down with the drag key held over a window, which then follows the pointer
-  case grabbed(WindowID, at: CGPoint)
-  /// The pointer, during a grab
-  case moved(CGPoint)
-  /// The button or the finger let go
-  case released
-}
-
-/// A trackpad swipe, in touchpad travel as niri counts it; the Layout scales and snaps.
+/// A held input the Layout follows as it goes: a trackpad swipe, in touchpad travel as niri counts
+/// it (the Layout scales and snaps), or a window dragged with the pointer.
 public enum Gesture: Equatable, Sendable {
   /// Three fingers sideways: the view follows, `delta` positive moving the view right
   case viewBegan
@@ -124,4 +109,17 @@ public enum Gesture: Equatable, Sendable {
   case workspaceEnded
   /// Four fingers up: the overview
   case overview
+  /// A window held at `at` (global) and dragged: to a new place in the columns, or floating
+  case moveBegan(WindowID, at: CGPoint)
+  case moveTracked(to: CGPoint, time: Double)
+  case moveEnded
+  /// A window's edges dragged; `by` is the pointer's distance from where the drag began
+  case resizeBegan(WindowID, edges: ResizeEdges)
+  case resizeTracked(by: CGSize, time: Double)
+  case resizeEnded
+  /// The left button went down at a point, or a finger landed on a touchscreen (nil: macOS tells
+  /// no app where), and passed on to the app: a window the window server then moves under it is
+  /// dragged by its title bar, and moved as by `moveBegan`, until `released`
+  case pressed(at: CGPoint?)
+  case released
 }

@@ -28,25 +28,11 @@ import Testing
     .observed(WindowFact(window: window, kind: .moved, frame: frame))
   }
 
-  @Test func `a window grabbed with the drag key follows the pointer and lands where let go`() {
-    var model = twoWindows()
-    let grabbed = target(model, 2)
-    let start = CGPoint(x: grabbed.midX, y: grabbed.midY)
-
-    _ = model.reduce(.pointer(.grabbed(2, at: start)), at: 10, config: config)
-    _ = model.reduce(.pointer(.moved(CGPoint(x: 40, y: start.y))), at: 10.1, config: config)
-    _ = model.reduce(.pointer(.released), at: 10.2, config: config)
-
-    #expect(columns(model) == [2, 1])
-    #expect(model.focusedWindow == 2)
-    #expect(model.press == nil)
-  }
-
   @Test func `a window the window server moves under a press on its title bar is dragged`() {
     var model = twoWindows()
     let shown = target(model, 1)
     _ = model.reduce(
-      .pointer(.pressed(at: CGPoint(x: shown.midX, y: shown.minY + 5))), at: 10, config: config)
+      .gesture(.pressed(at: CGPoint(x: shown.midX, y: shown.minY + 5))), at: 10, config: config)
 
     _ = model.reduce(moved(1, to: shown.offsetBy(dx: 30, dy: 0)), at: 10.1, config: config)
 
@@ -59,13 +45,13 @@ import Testing
     var model = twoWindows()
     let shown = target(model, 1)
     _ = model.reduce(
-      .pointer(.pressed(at: CGPoint(x: shown.midX, y: shown.minY + 5))), at: 10, config: config)
+      .gesture(.pressed(at: CGPoint(x: shown.midX, y: shown.minY + 5))), at: 10, config: config)
     _ = model.reduce(moved(1, to: shown.offsetBy(dx: 30, dy: 0)), at: 10.1, config: config)
     // The pointer ends halfway down the right of window 2, at x 1150
     let end = shown.offsetBy(dx: 1150 - shown.midX, dy: shown.height / 2 - 5)
     _ = model.reduce(moved(1, to: end), at: 10.2, config: config)
 
-    _ = model.reduce(.pointer(.released), at: 10.3, config: config)
+    _ = model.reduce(.gesture(.released), at: 10.3, config: config)
 
     #expect(columns(model) == [2, 1])
     #expect(model.layout.movingWindow == nil)
@@ -74,7 +60,7 @@ import Testing
   @Test func `a finger dragging a title bar drags the window`() {
     var model = twoWindows()
     let shown = target(model, 2)
-    _ = model.reduce(.pointer(.pressed(at: nil)), at: 10, config: config)
+    _ = model.reduce(.gesture(.pressed(at: nil)), at: 10, config: config)
 
     _ = model.reduce(moved(2, to: shown.offsetBy(dx: -30, dy: 10)), at: 10.1, config: config)
 
@@ -94,7 +80,7 @@ import Testing
     var model = twoWindows()
     let shown = target(model, 2)
     _ = model.reduce(
-      .pointer(.pressed(at: CGPoint(x: shown.minX + 1, y: shown.midY))), at: 10, config: config)
+      .gesture(.pressed(at: CGPoint(x: shown.minX + 1, y: shown.midY))), at: 10, config: config)
 
     let wider = CGRect(
       x: shown.minX - 30, y: shown.minY, width: shown.width + 30, height: shown.height)
@@ -107,7 +93,7 @@ import Testing
     var model = twoWindows()
     let pressed = target(model, 2)
     _ = model.reduce(
-      .pointer(.pressed(at: CGPoint(x: pressed.midX, y: pressed.minY + 5))), at: 10,
+      .gesture(.pressed(at: CGPoint(x: pressed.midX, y: pressed.minY + 5))), at: 10,
       config: config)
 
     _ = model.reduce(

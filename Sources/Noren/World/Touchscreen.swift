@@ -90,7 +90,7 @@ final class Touchscreen: Part {
     switch change {
     case .landed:
       touch = (now, now, 0)
-      world.handle(.pointer(.pressed(at: nil)))
+      world.handle(.gesture(.pressed(at: nil)))
       let timer = Timer(timeInterval: TouchStream.lift / 2, repeats: true) { [unowned self] _ in
         MainActor.assumeIsolated {
           let now = ProcessInfo.processInfo.systemUptime
@@ -108,7 +108,7 @@ final class Touchscreen: Part {
         )
       }
       touch = nil
-      world.handle(.pointer(.released))
+      world.handle(.gesture(.released))
     case nil:
       break
     }

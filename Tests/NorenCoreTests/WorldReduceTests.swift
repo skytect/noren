@@ -104,6 +104,26 @@ import Testing
     #expect(model.isTiled(1))
   }
 
+  @Test func `a window dragged past its neighbour and let go lands after it, focused`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    _ = model.reduce(appear(2), at: 2, config: config)
+    func x(_ window: WindowID) -> CGFloat {
+      model.layout.placements(at: 9).first { $0.window == window }!.target.minX
+    }
+    let start = CGPoint(x: x(1) + 50, y: 400)
+
+    var effects = model.reduce(.gesture(.moveBegan(1, at: start)), at: 4, config: config)
+    effects += model.reduce(
+      .gesture(.moveTracked(to: CGPoint(x: 1190, y: 400), time: 5)), at: 5, config: config)
+    let lifted = model.layout.movingWindow == 1 && model.layout.insertHint(at: 5) != nil
+    effects += model.reduce(.gesture(.moveEnded), at: 6, config: config)
+
+    #expect(lifted)
+    #expect(x(1) > x(2))
+    #expect(effects.contains(.focus(1)))
+  }
+
   @Test func `an app quitting takes all its windows`() {
     var model = world()
     _ = model.reduce(appear(1, pid: 7), at: 1, config: config)
