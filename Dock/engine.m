@@ -209,6 +209,12 @@ void NOREngineTell(NORFact fact) {
   if (!gNoren) return;
   dispatch_async(gQueue, ^{
     if (!gNoren) return;
+    if (fact.kind == NORFactDestroyed) {
+      // Its cover would stay on screen with nothing under it
+      NORCoverRelease(gCovered[@(fact.window)]);
+      [gCovered removeObjectForKey:@(fact.window)];
+      [gChanged removeObject:@(fact.window)];
+    }
     BOOL due = gFacts.length == 0;
     [gFacts appendBytes:&fact length:sizeof fact];
     // After whatever else is already on its way here

@@ -31,7 +31,8 @@ void NOREngineHide(uint32_t window);
 // Shows `window` as it is, hidden or not: alpha 1, and it takes clicks. Runs on any thread.
 void NOREngineShow(uint32_t window);
 
-// Tells noren `fact`, with what else is heard meanwhile. Runs on any thread.
+// Tells noren `fact`, with what else is heard meanwhile; a window gone loses its cover. Runs on any
+// thread.
 void NOREngineTell(NORFact fact);
 
 #endif
