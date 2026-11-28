@@ -1,13 +1,14 @@
-// `noren displays-off`: SLSDisplayManagerRequestDisplaysIdle from the private SkyLight framework,
-// the call `pmset displaysleepnow` makes (pmset.m in apple-oss-distributions/PowerManagement):
-// every display goes to sleep, as after the display sleep timer. Any input wakes them, letting go
-// of the keys that ran the command included, so it first waits until nothing has been pressed or
-// moved for a moment, for a few seconds at most.
+// `noren displays-off`: every display goes to sleep, as after the display sleep timer, through
+// `pmset displaysleepnow`. The SkyLight call pmset makes (SLSDisplayManagerRequestDisplaysIdle)
+// is refused from any other process on macOS 27 with kCGErrorInvalidConnection, so noren runs
+// pmset itself. Any input wakes the displays, letting go of the keys that ran the command
+// included, so it first waits until nothing has been pressed or moved for a moment, for a few
+// seconds at most.
 import CoreGraphics
 import Foundation
 
 enum DisplaysOff {
-  private typealias RequestDisplaysIdle = @convention(c) () -> Int32
+  private static let pmset = URL(fileURLWithPath: "/usr/bin/pmset")
 
   /// How long with no input counts as hands off
   private static let stillFor = 0.3
@@ -18,23 +19,26 @@ enum DisplaysOff {
     guard arguments == [] || arguments == ["check"] else {
       return Commands.fail("usage: noren displays-off [check]", status: 2)
     }
-    guard
-      let skyLight = dlopen(
-        "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
-    else {
-      return Commands.fail("displays-off: cannot load SkyLight: \(String(cString: dlerror()))")
-    }
-    guard let symbol = dlsym(skyLight, "SLSDisplayManagerRequestDisplaysIdle") else {
-      return Commands.fail("displays-off: SLSDisplayManagerRequestDisplaysIdle not found")
+    guard FileManager.default.isExecutableFile(atPath: pmset.path) else {
+      return Commands.fail("displays-off: \(pmset.path) is missing")
     }
     if arguments == ["check"] {
-      print("displays-off: SLSDisplayManagerRequestDisplaysIdle found")
+      print("displays-off: \(pmset.path) found")
       return 0
     }
     waitForStillness()
-    let error = unsafeBitCast(symbol, to: RequestDisplaysIdle.self)()
-    guard error == CGError.success.rawValue else {
-      return Commands.fail("displays-off: the displays did not go to sleep (error \(error))")
+    let process = Process()
+    process.executableURL = pmset
+    process.arguments = ["displaysleepnow"]
+    do {
+      try process.run()
+    } catch {
+      return Commands.fail("displays-off: cannot run pmset: \(error)")
+    }
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+      return Commands.fail(
+        "displays-off: the displays did not go to sleep (pmset \(process.terminationStatus))")
     }
     return 0
   }

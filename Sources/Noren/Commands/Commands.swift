@@ -7,7 +7,7 @@
 //   noren lock                  locks the screen at once, as Lock Screen in the Apple menu does
 //   noren lock check            only looks the lock function up (exit 0 when it is there)
 //   noren displays-off          puts every display to sleep, once hands are off the keys
-//   noren displays-off check    only looks the display sleep function up
+//   noren displays-off check    only checks that pmset is there
 //   noren display-mode          lists the sizes the built-in screen offers ("Looks like" in
 //                               Displays settings), marking the current one
 //   noren display-mode W H      changes to that size, in points (the sharpest mode of that size,
