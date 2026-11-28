@@ -15,7 +15,7 @@ Colours are `"RRGGBB"` or `"#RRGGBB"`.
 
 ## Parts
 
-Each part has `enable` (default `true`, but `[dim]`'s).
+Each part has `enable` (default `true`, but `[dim]`'s and `[placement]`'s).
 
 | Table | Part |
 | --- | --- |
@@ -27,6 +27,8 @@ Each part has `enable` (default `true`, but `[dim]`'s).
 | `[border]` | The focused window's border |
 | `[drag]` | Moving a window by dragging anywhere in it with a key held, and resizing tiled windows by dragging the gap between them |
 | `[dwindle]` | New windows nesting as in a dwindle layout |
+| `[placement]` | A window an app opens by itself, with no key pressed or click just before, going quietly to the workspace holding most of the app's other windows (with `[dwindle]`). Off unless `enable = true` |
+| `[swallow]` | A window started from a terminal taking the terminal window's tile, the terminal window coming back when it closes (with `[dwindle]`). Off until `terminals` names one |
 | `[appear]` | New windows shown only once in place (needs the [Dock payload](dock.md)) |
 | `[displays]` | Where the screens sit, and the wallpaper |
 | `[restore]` | Apps and their windows brought back after a restart |
@@ -65,6 +67,12 @@ Each part has `enable` (default `true`, but `[dim]`'s).
 | `opacity` | `1` | From 0 to 1 |
 | `color` | the system accent colour | At the top-left corner |
 | `color-end` | `color` | At the bottom-right corner, blended from `color` |
+
+## `[swallow]`
+
+| Key | Default | |
+| --- | --- | --- |
+| `terminals` | `[]` | Bundle ids of the terminals, as `["com.mitchellh.ghostty"]` |
 
 ## `[dim]`
 

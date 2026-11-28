@@ -33,7 +33,9 @@ extension Config {
 
 extension Config: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
-    case bar, status, strip, stay, pointer, border, drag, dwindle, appear, displays, restore, layers
+    case bar, status, strip, stay, pointer, border, drag, dwindle, placement, swallow, appear
+    case displays
+    case restore, layers
     case cursors, motion, duplicates, dim, hints, special, sticky
     case focusRules = "focusRule"
   }
@@ -49,6 +51,8 @@ extension Config: Decodable {
     border = try container.value(.border, default: border)
     drag = try container.value(.drag, default: drag)
     dwindle = try container.value(.dwindle, default: dwindle)
+    placement = try container.value(.placement, default: placement)
+    swallow = try container.value(.swallow, default: swallow)
     appear = try container.value(.appear, default: appear)
     displays = try container.value(.displays, default: displays)
     restore = try container.value(.restore, default: restore)
@@ -167,6 +171,30 @@ extension BorderConfig: Decodable {
       throw DecodingError.dataCorruptedError(
         forKey: .opacity, in: container, debugDescription: "must be from 0 to 1")
     }
+  }
+}
+
+extension PlacementConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case enable
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    enable = try container.value(.enable, default: enable)
+  }
+}
+
+extension SwallowConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case terminals
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    terminals = try container.value(.terminals, default: terminals)
   }
 }
 

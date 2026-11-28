@@ -11,11 +11,7 @@ nonisolated enum WindowFrames {
   private static let settleLimit: TimeInterval = 0.2
 
   static func of(_ windows: [CGWindowID]) -> [CGWindowID: CGRect] {
-    guard !windows.isEmpty else { return [:] }
-    var ids = windows.map { UnsafeRawPointer(bitPattern: UInt($0)) }
-    guard let array = CFArrayCreate(nil, &ids, ids.count, nil),
-      let infos = CGWindowListCreateDescriptionFromArray(array) as? [[String: Any]]
-    else { return [:] }
+    let infos = descriptions(windows)
     var frames: [CGWindowID: CGRect] = [:]
     for info in infos {
       guard info[kCGWindowIsOnscreen as String] as? Bool == true,
@@ -26,6 +22,18 @@ nonisolated enum WindowFrames {
       frames[id] = frame
     }
     return frames
+  }
+
+  /// The ones of `windows` that still exist, on screen or not
+  static func existing(_ windows: [CGWindowID]) -> Set<CGWindowID> {
+    Set(descriptions(windows).compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+  }
+
+  private static func descriptions(_ windows: [CGWindowID]) -> [[String: Any]] {
+    guard !windows.isEmpty else { return [] }
+    var ids = windows.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+    guard let array = CFArrayCreate(nil, &ids, ids.count, nil) else { return [] }
+    return CGWindowListCreateDescriptionFromArray(array) as? [[String: Any]] ?? []
   }
 
   /// The frames of `windows` once two looks in a row agree, or as they are after settleLimit.

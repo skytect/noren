@@ -99,6 +99,17 @@ import Testing
     #expect(dim.enable && dim.opacity == 0.3)
   }
 
+  @Test func `swallowing and placement are off unless asked for`() throws {
+    let config = try Config(toml: "")
+    #expect(config.swallow.terminals.isEmpty)
+    #expect(config.placement.enable == false)
+  }
+
+  @Test func `swallowing takes the terminals it is given`() throws {
+    let config = try Config(toml: "[swallow]\nterminals = [\"com.mitchellh.ghostty\"]")
+    #expect(config.swallow.terminals == ["com.mitchellh.ghostty"])
+  }
+
   @Test func `a dim opacity below 0 is refused`() {
     #expect(throws: ConfigError("dim.opacity: must be from 0 to 1")) {
       try Config(toml: "[dim]\nopacity = -0.1")

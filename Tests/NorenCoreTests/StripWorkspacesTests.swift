@@ -32,6 +32,14 @@ import Testing
     #expect(strip == StripWorkspaces(names: ["1", "3"], focused: 0, monitorId: 1))
   }
 
+  @Test func `hidden workspaces stay out of the strip, used or not`() {
+    let strip = StripWorkspaces(
+      listed: listed(["1", "2", "special", "swallowed"], focused: "1"),
+      used: ["1", "special", "swallowed"], withSpare: false)
+
+    #expect(strip == StripWorkspaces(names: ["1"], focused: 0, monitorId: 1))
+  }
+
   @Test func `there is no strip when no workspace is focused`() {
     let strip = StripWorkspaces(
       listed: listed(["1", "2"], focused: "none"), used: ["1"], withSpare: true)

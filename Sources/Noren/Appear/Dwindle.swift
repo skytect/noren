@@ -2,6 +2,14 @@
 // new window hidden meanwhile (Appear); it is shown once nested or left, faded in, or at once when
 // it floats.
 //
+// With terminals to swallow (Swallowing), a window whose app the terminal window before it
+// started takes that window's tile instead of nesting, the terminal window waiting out of sight
+// until it closes (Swallow).
+//
+// With placement on (UsualWorkspace), a window its app opened by itself, no key pressed or button
+// clicked just before, goes first to the workspace holding most of the app's other windows,
+// unnested, and the focused workspace stays.
+//
 // One new window at a time: windows that open together (an app restoring several) each see the
 // layout the one before left.
 //
@@ -19,6 +27,7 @@
 // join-with; join-with answers only once AeroSpace has set the windows' new frames (runLightSession
 // in Sources/AppBundle/layout/refresh.swift).
 import CoreGraphics
+import Foundation
 import NorenCore
 import os
 
@@ -31,24 +40,62 @@ final class Dwindle: Part {
   private var following: Task<Void, Never>?
   /// The window server ids of the app windows there when AeroSpace last connected
   private var existing: Set<CGWindowID> = []
+  /// Whether a window an app opens by itself goes to the app's usual workspace
+  private let places: Bool
+  /// The terminals whose windows a window their process started swallows (bundle ids)
+  private let terminals: Set<String>
+  private let swallow: Swallow
 
-  init(aeroSpace: AeroSpaceClient, show: @escaping (CGWindowID, Bool) -> Void) {
+  init(
+    aeroSpace: AeroSpaceClient, places: Bool, terminals: Set<String>,
+    show: @escaping (CGWindowID, Bool) -> Void
+  ) {
     self.aeroSpace = aeroSpace
+    self.places = places
+    self.terminals = terminals
     self.show = show
+    swallow = Swallow(
+      aeroSpace: aeroSpace, log: Logger(subsystem: "local.noren", category: "swallow"))
   }
 
   func handle(_ event: AeroSpaceEvent) {
-    if case .connected = event { existing = Self.appWindows() }
+    switch event {
+    case .connected:
+      existing = Self.appWindows()
+      releaseSwallowed()
+    // A window closing moves focus
+    case .focusChanged: releaseSwallowed()
+    default: break
+    }
     guard case .windowDetected(let window, _, _, _) = event else { return }
+    // Asked now: the window opened a moment ago, and the windows before it may take a while
+    let appOpened = places && !Self.personActed()
     following = Task { [previous = following] in
       await previous?.value
-      await nest(window)
+      await nest(window, appOpened: appOpened)
+    }
+  }
+
+  private func releaseSwallowed() {
+    following = Task { [previous = following, swallow] in
+      await previous?.value
+      await swallow.release()
+    }
+  }
+
+  /// Whether a key was pressed or a button clicked within UsualWorkspace.userOpenedWithin
+  private static func personActed() -> Bool {
+    let kinds: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+    return kinds.contains {
+      CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+        < UsualWorkspace.userOpenedWithin
     }
   }
 
   /// Joins the new window `window` (an AeroSpace window id) with the one it opened next to, when
-  /// that nests it, then has the payload show it.
-  private func nest(_ window: UInt32) async {
+  /// that nests it, then has the payload show it. One `appOpened` goes to its app's usual
+  /// workspace instead, if it has another.
+  private func nest(_ window: UInt32, appOpened: Bool) async {
     let windows: [ListedWindow]
     do {
       windows = try await aeroSpace.run(
@@ -56,6 +103,27 @@ final class Dwindle: Part {
         as: [ListedWindow].self)
     } catch {
       log.error("could not list the windows: \(error, privacy: .public)")
+      return
+    }
+    if !terminals.isEmpty,
+      let terminal = Swallowing.swallowed(
+        by: window, among: windows, terminals: terminals, parent: Self.parent),
+      let nativeId = windows.first(where: { $0.id == window })?.nativeId
+    {
+      await swallow.swallow(terminal, by: nativeId)
+      show(nativeId, true)
+      return
+    }
+    if appOpened, let workspace = UsualWorkspace.of(window, among: windows),
+      let nativeId = windows.first(where: { $0.id == window })?.nativeId
+    {
+      do {
+        _ = try await aeroSpace.run(
+          ["move-node-to-workspace", "--window-id", String(window), workspace])
+      } catch {
+        log.error("could not move window \(window): \(error, privacy: .public)")
+      }
+      show(nativeId, false)
       return
     }
     switch DwindleNesting(of: window, among: windows, existing: existing) {
@@ -72,6 +140,15 @@ final class Dwindle: Part {
     case .gone:
       break
     }
+  }
+
+  /// The process that started `pid`, nil when it cannot be read
+  private static func parent(_ pid: Int32) -> Int32? {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+    return info.kp_eproc.e_ppid
   }
 
   /// The window server ids of every app window, on screen or not

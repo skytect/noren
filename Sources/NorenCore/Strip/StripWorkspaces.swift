@@ -24,7 +24,7 @@ public struct StripWorkspaces: Equatable, Sendable {
     var focused: Int?
     var monitorId = 0
     var spare: String?
-    for workspace in listed {
+    for workspace in listed where !HiddenWorkspaces.names.contains(workspace.name) {
       if workspace.isFocused || used.contains(workspace.name) {
         if workspace.isFocused {
           focused = names.count
