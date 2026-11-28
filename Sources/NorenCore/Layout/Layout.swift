@@ -21,8 +21,10 @@ public enum LayoutCommand: Equatable, Sendable {
   /// that left move to the first display, and go back when it returns.
   case setDisplays([DisplaySpec])
   /// A new window on the focused display, focused: a tile as a column right of focus, or, given
-  /// `float`, a floating window of that size centred over the columns.
-  case open(WindowID, float: CGSize? = nil)
+  /// `float`, a floating window of that size centred over the columns. Given `on`, a workspace
+  /// other than the focused one (the app's usual one, `usualWorkspace(of:)`), it opens there
+  /// quietly, and focus stays where it is.
+  case open(WindowID, float: CGSize? = nil, on: WorkspaceID? = nil)
   case close(WindowID)
   /// What the window server reports about a window after it moved or resized: a floating window
   /// is now there; a tile shown larger than laid out has an app that will not go smaller, and is
@@ -59,6 +61,13 @@ public enum LayoutCommand: Equatable, Sendable {
   /// Starts dragging `edges` of a tile with the mouse; `trackResize(by:)` follows it.
   case beginResize(WindowID, edges: ResizeEdges)
   case endResize
+  /// Starts dragging a window held at `point` (global); `trackMove(to:at:)` follows it.
+  case beginMove(WindowID, at: CGPoint)
+  /// Lets go of the dragged window where the insert hint is.
+  case endMove
+  /// Moves the focused window between the columns and floating; during a drag, switches whether
+  /// it lands floating.
+  case toggleFloating
 }
 
 /// Where one window is.
@@ -77,24 +86,35 @@ public struct Placement: Equatable, Sendable {
   /// Whether it floats over the columns; floating windows come after the tiles of their
   /// workspace, top last.
   public let isFloating: Bool
+  /// Whether it is being dragged out of its place; it comes last, over everything.
+  public let isMoving: Bool
 }
 
 /// The whole layout. It saves at rest (`Codable`): a layout read back shows every window where it
 /// was headed, with nothing moving, so a noren restart shows nothing. Read back, it is given the
 /// displays connected now (`setDisplays`) and told of windows that closed meanwhile.
 public struct Layout: Equatable, Sendable, Codable {
-  public private(set) var displays: [Display] = []
-  public private(set) var focusedDisplay = 0
+  public internal(set) var displays: [Display] = []
+  public internal(set) var focusedDisplay = 0
   public var options: LayoutOptions
   private var lastWorkspaceID: UInt64 = 0
+  /// The workspace each display that left was showing, to show again when it is back.
+  private var shownWhenGone: [DisplayID: WorkspaceID] = [:]
+  /// A window being dragged. Not saved.
+  var interactiveMove: InteractiveMove?
+
+  private enum CodingKeys: String, CodingKey {
+    case displays, focusedDisplay, options, lastWorkspaceID, shownWhenGone
+  }
 
   public init(displays specs: [DisplaySpec], options: LayoutOptions = LayoutOptions()) {
     self.options = options
     apply(.setDisplays(specs), at: 0)
   }
 
-  /// The focused window, if the focused workspace has any.
+  /// The focused window: the one being dragged, else the focused workspace's, if it has any.
   public var focusedWindow: WindowID? {
+    if let move = interactiveMove, move.lifted != nil { return move.window }
     guard !displays.isEmpty else { return nil }
     let display = focusedDisplayValue
     return display.workspaces[display.activeWorkspace].activeWindow
@@ -108,6 +128,17 @@ public struct Layout: Equatable, Sendable, Codable {
     return display.workspaces[display.activeWorkspace].id
   }
 
+  /// The workspace holding the most of `windows` (an app's other windows), where a window the
+  /// app opens by itself belongs; nil when none of them is placed or two workspaces tie (main's
+  /// UsualWorkspace rule).
+  public func usualWorkspace(of windows: [WindowID]) -> WorkspaceID? {
+    let counts = Dictionary(grouping: windows.compactMap { workspace(of: $0) }) { $0 }
+      .mapValues(\.count)
+    guard let most = counts.values.max() else { return nil }
+    let usual = counts.filter { $0.value == most }.map(\.key)
+    return usual.count == 1 ? usual[0] : nil
+  }
+
   /// The workspace `window` is on, tiled or floating.
   public func workspace(of window: WindowID) -> WorkspaceID? {
     locate(window).map { displays[$0.display].workspaces[$0.workspace].id }
@@ -116,12 +147,19 @@ public struct Layout: Equatable, Sendable, Codable {
   // MARK: Commands
 
   public mutating func apply(_ command: LayoutCommand, at now: Double) {
-    var before = shownFrames(at: now)
     // An observed frame is where the window really is, so it starts from there.
-    if case .observe(let window, let frame) = command, before[window] != nil {
-      before[window] = frame
-    }
-    perform(command, now: now)
+    var observed: (WindowID, CGRect)?
+    if case .observe(let window, let frame) = command { observed = (window, frame) }
+    changing(at: now, observed: observed) { $0.perform(command, now: now) }
+  }
+
+  /// Makes a change and keeps every window shown where it was: the one rule of motion.
+  mutating func changing(
+    at now: Double, observed: (WindowID, CGRect)? = nil, _ change: (inout Layout) -> Void
+  ) {
+    var before = shownFrames(at: now)
+    if let (window, frame) = observed, before[window] != nil { before[window] = frame }
+    change(&self)
     for index in displays.indices {
       if displays[index].needsTrailingEmpty {
         let id = makeWorkspaceID()
@@ -164,7 +202,7 @@ public struct Layout: Equatable, Sendable, Codable {
     return WorkspaceID(lastWorkspaceID)
   }
 
-  private func context(_ display: Int, _ now: Double) -> LayoutContext {
+  func context(_ display: Int, _ now: Double) -> LayoutContext {
     LayoutContext(area: displays[display].area(gaps: options.gaps), options: options, now: now)
   }
 
@@ -188,7 +226,7 @@ public struct Layout: Equatable, Sendable, Codable {
     }
   }
 
-  private func locate(_ window: WindowID) -> (display: Int, workspace: Int)? {
+  func locate(_ window: WindowID) -> (display: Int, workspace: Int)? {
     for (d, display) in displays.enumerated() {
       for (w, workspace) in display.workspaces.enumerated()
       where workspace.columnIndex(of: window) != nil || workspace.floatingIndex(of: window) != nil {
@@ -201,17 +239,27 @@ public struct Layout: Equatable, Sendable, Codable {
   private mutating func perform(_ command: LayoutCommand, now: Double) {
     switch command {
     case .setDisplays(let specs): setDisplays(specs)
-    case .open(let window, let size):
-      guard !displays.isEmpty, locate(window) == nil else { return }
-      let width = displays[focusedDisplay].spec.newColumnWidth
-      withFocusedWorkspace(now) { workspace, context in
-        if let size {
-          workspace.addFloating(window, size: size, context.area)
-        } else {
-          workspace.insert(.tile(Tile(window: window), width), context)
+    case .open(let window, let size, let on):
+      guard !displays.isEmpty, locate(window) == nil, interactiveMove?.window != window else {
+        return
+      }
+      var d = focusedDisplay
+      var w = displays[d].activeWorkspace
+      for (index, display) in displays.enumerated() {
+        guard let on, let found = display.workspaces.firstIndex(where: { $0.id == on }) else {
+          continue
         }
+        (d, w) = (index, found)
+      }
+      let context = context(d, now)
+      let width = displays[d].spec.newColumnWidth
+      if let size {
+        displays[d].workspaces[w].addFloating(window, size: size, context.area)
+      } else {
+        displays[d].workspaces[w].insert(.tile(Tile(window: window), width), context)
       }
     case .close(let window):
+      if interactiveMove?.window == window { interactiveMove = nil }
       guard let (d, w) = locate(window) else { return }
       _ = displays[d].workspaces[w].remove(window, context(d, now))
     case .observe(let window, let frame):
@@ -262,6 +310,9 @@ public struct Layout: Equatable, Sendable, Codable {
     case .beginResize(let window, let edges):
       guard let (d, w) = locate(window) else { return }
       displays[d].workspaces[w].beginResize(window, edges: edges, context(d, now))
+    case .beginMove(let window, let point): beginMove(window, at: point, now: now)
+    case .endMove: endMove(now: now)
+    case .toggleFloating: toggleFloating(now: now)
     case .endResize:
       for d in displays.indices {
         let context = context(d, now)
@@ -376,6 +427,9 @@ public struct Layout: Equatable, Sendable, Codable {
     var orphans = displays.filter { !wanted.contains($0.id) }.flatMap {
       $0.workspaces.filter { !$0.isEmpty || $0.name != nil }
     }
+    for display in displays where !wanted.contains(display.id) {
+      shownWhenGone[display.id] = display.workspaces[display.activeWorkspace].id
+    }
     var present = displays.filter { wanted.contains($0.id) }
     for spec in specs {
       if let index = present.firstIndex(where: { $0.id == spec.id }) {
@@ -392,7 +446,13 @@ public struct Layout: Equatable, Sendable, Codable {
       for name in spec.namedWorkspaces where !existing.contains(name) {
         named.append(Workspace(id: makeWorkspaceID(), name: name, display: spec.id))
       }
-      present.append(Display(spec: spec, workspaces: named + homecoming))
+      var display = Display(spec: spec, workspaces: named + homecoming)
+      if let shown = shownWhenGone.removeValue(forKey: spec.id),
+        let index = display.index(of: shown)
+      {
+        display.activeWorkspace = index
+      }
+      present.append(display)
     }
     displays = specs.compactMap { spec in present.first { $0.id == spec.id } }
     if !orphans.isEmpty { displays[0].adopt(orphans) }
@@ -409,6 +469,7 @@ public struct Layout: Equatable, Sendable, Codable {
     var motion: FrameMotion?
     var isBackgroundTab: Bool
     var isFloating: Bool
+    var isMoving = false
 
     func shown(at time: Double) -> CGRect {
       motion?.offset(at: time).applied(to: frame) ?? frame
@@ -434,16 +495,33 @@ public struct Layout: Equatable, Sendable, Codable {
             window: laidOut.tile.window, frame: laidOut.frame.offsetBy(dx: dx, dy: dy),
             motion: laidOut.tile.motion, isBackgroundTab: laidOut.isBackgroundTab,
             isFloating: false)
-          body(d, w, placed)
+          body(d, w, held(placed))
         }
         for float in workspace.floating {
           let placed = Placed(
             window: float.window, frame: float.frame.offsetBy(dx: dx, dy: dy),
             motion: float.motion, isBackgroundTab: false, isFloating: true)
-          body(d, w, placed)
+          body(d, w, held(placed))
         }
       }
     }
+    guard let move = interactiveMove, let lifted = move.lifted else { return }
+    let d = display(at: move.pointer)
+    let placed = Placed(
+      window: move.window, frame: move.frame(size: lifted.size), motion: nil,
+      isBackgroundTab: false, isFloating: move.floats, isMoving: true)
+    body(d, displays[d].activeWorkspace, placed)
+  }
+
+  /// `placed`, following the pointer if it is held but has not left its place yet.
+  private func held(_ placed: Placed) -> Placed {
+    guard let move = interactiveMove, move.window == placed.window, move.lifted == nil else {
+      return placed
+    }
+    var held = placed
+    held.frame = placed.frame.offsetBy(
+      dx: move.pointer.x - move.start.x, dy: move.pointer.y - move.start.y)
+    return held
   }
 
   private func shownFrames(at time: Double) -> [WindowID: CGRect] {
@@ -502,7 +580,7 @@ public struct Layout: Equatable, Sendable, Codable {
           window: placed.window, display: display.id, workspace: display.workspaces[w].id,
           frame: shown, target: target, isVisible: onScreen(shown),
           isTargetVisible: w == display.activeWorkspace && onScreen(target),
-          isFloating: placed.isFloating))
+          isFloating: placed.isFloating, isMoving: placed.isMoving))
     }
     return result
   }
