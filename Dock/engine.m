@@ -41,6 +41,9 @@ static dispatch_source_t gNorenExit;
 static NSMutableSet<NSNumber *> *gChanged;
 // Covers up, by window id
 static NSMutableDictionary<NSNumber *, NORCover *> *gCovered;
+// The system alpha the engine gave each window it did not leave at 1, by window id: the cover's
+// while the window is covered, the window's own otherwise
+static NSMutableDictionary<NSNumber *, NSNumber *> *gAlpha;
 
 // Facts heard and not yet sent, on gQueue
 static NSMutableData *gFacts;
@@ -70,13 +73,20 @@ void NOREngineHide(uint32_t window) {
   SetAlpha(window, 0);
   dispatch_async(gQueue, ^{
     [gChanged addObject:@(window)];
+    gAlpha[@(window)] = @0;
   });
 }
 
 void NOREngineShow(uint32_t window) {
   SetAlpha(window, 1);
   SetTagged(window, NO);
+  dispatch_async(gQueue, ^{
+    [gAlpha removeObjectForKey:@(window)];
+  });
 }
+
+// The alpha `window` is seen at, as the engine left it
+static float Alpha(NSNumber *window) { return gAlpha[window] ? gAlpha[window].floatValue : 1; }
 
 // Every window the engine changed shown as it is, and every cover down. Runs on gQueue.
 static void Restore(void) {
@@ -95,6 +105,7 @@ static void Restore(void) {
   for (NORCover *cover in gCovered.objectEnumerator) NORCoverRelease(cover);
   [gCovered removeAllObjects];
   [gChanged removeAllObjects];
+  [gAlpha removeAllObjects];
 }
 
 void NOREngineFollow(pid_t pid) {
@@ -115,8 +126,8 @@ void NOREngineFollow(pid_t pid) {
   NSLog(@"noren: noren's engine (%d) places windows", pid);
 }
 
-// Puts a cover over `window` as it is now, ordered just above it, large enough to be presented at
-// `reach` unstretched; nil when it cannot be captured
+// Puts a cover over `window` as it is now, ordered just above it and seen as the window was, large
+// enough to be presented at `reach` unstretched; nil when it cannot be captured
 static NORCover *Cover(uint32_t window, CGSize reach, CFTypeRef transaction) {
   CGRect frame;
   if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) return nil;
@@ -126,6 +137,7 @@ static NORCover *Cover(uint32_t window, CGSize reach, CFTypeRef transaction) {
   CGImageRelease(image);
   if (!cover) return nil;
   SLSTransactionOrderWindowGroup(transaction, cover.drawn, 1, window);
+  SLSTransactionSetWindowSystemAlpha(transaction, cover.drawn, Alpha(@(window)));
   SLSTransactionSetWindowSystemAlpha(transaction, window, 0);
   return cover;
 }
@@ -155,16 +167,19 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
     if (op.changes & NOROpOrder) {
       SLSTransactionOrderWindowGroup(transaction, op.window, op.order, op.relative);
     }
+    if (op.changes & NOROpAlpha) {
+      gAlpha[key] = op.alpha < 1 ? @(op.alpha) : nil;
+      [alphaSet addObject:key];
+    }
     if (op.changes & NOROpUncover && cover) {
+      // The window takes back the alpha its cover had
       [gCovered removeObjectForKey:key];
       [uncovered addObject:cover];
-      SLSTransactionSetWindowSystemAlpha(transaction, op.window,
-                                         op.changes & NOROpAlpha ? op.alpha : 1);
       cover = nil;
+      SLSTransactionSetWindowSystemAlpha(transaction, op.window, Alpha(key));
     } else if (op.changes & NOROpAlpha) {
       SLSTransactionSetWindowSystemAlpha(transaction, cover ? cover.drawn : op.window, op.alpha);
     }
-    if (op.changes & NOROpAlpha) [alphaSet addObject:key];
     if (op.changes & NOROpPresent && op.presented.size.width > 0 && op.presented.size.height > 0) {
       if (cover) {
         SLSTransactionSetWindowTransform(transaction, cover.drawn, 0, 0,
@@ -214,6 +229,7 @@ void NOREngineTell(NORFact fact) {
       NORCoverRelease(gCovered[@(fact.window)]);
       [gCovered removeObjectForKey:@(fact.window)];
       [gChanged removeObject:@(fact.window)];
+      [gAlpha removeObjectForKey:@(fact.window)];
     }
     BOOL due = gFacts.length == 0;
     [gFacts appendBytes:&fact length:sizeof fact];
@@ -232,5 +248,6 @@ void NOREngineStart(int connection, dispatch_queue_t queue, BOOL covers) {
   gCovers = covers;
   gChanged = [NSMutableSet set];
   gCovered = [NSMutableDictionary dictionary];
+  gAlpha = [NSMutableDictionary dictionary];
   gFacts = [NSMutableData data];
 }

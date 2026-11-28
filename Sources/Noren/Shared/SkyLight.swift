@@ -2,7 +2,8 @@
 // corner radii of a window (the border's corners); its sublevel, its place among the windows of its
 // level (Layers' Dock payload puts tiled windows at the backstop sublevel; noren may set its own
 // windows'); leave to set the cursor over other apps' windows (GapResize); the window server's
-// notifications about windows and the frontmost process (WindowEvents).
+// notifications about windows and the frontmost process (WindowEvents); where a window is
+// (DockLink).
 import AppKit
 
 /// The SkyLight calls that read windows.
@@ -32,6 +33,8 @@ struct SkyLight {
   private typealias GetConnectionIDForPSN =
     @convention(c) (Int32, UnsafePointer<ProcessSerialNumber>, UnsafeMutablePointer<Int32>) -> Int32
   private typealias ConnectionGetPID = @convention(c) (Int32, UnsafeMutablePointer<pid_t>) -> Int32
+  private typealias GetWindowBounds =
+    @convention(c) (Int32, UInt32, UnsafeMutablePointer<CGRect>) -> Int32
 
   private let mainConnection: MainConnectionID
   private let queryWindows: QueryWindows
@@ -46,6 +49,7 @@ struct SkyLight {
   private let getFrontProcess: GetFrontProcess
   private let connectionForProcess: GetConnectionIDForPSN
   private let connectionPID: ConnectionGetPID
+  private let getBounds: GetWindowBounds
 
   /// The calls, or nil when SkyLight or one of them is missing, which is reported.
   static let shared = load()
@@ -78,7 +82,8 @@ struct SkyLight {
       let getFrontProcess = symbol("_SLPSGetFrontProcess", as: GetFrontProcess.self),
       let connectionForProcess = symbol(
         "SLSGetConnectionIDForPSN", as: GetConnectionIDForPSN.self),
-      let connectionPID = symbol("SLSConnectionGetPID", as: ConnectionGetPID.self)
+      let connectionPID = symbol("SLSConnectionGetPID", as: ConnectionGetPID.self),
+      let getBounds = symbol("SLSGetWindowBounds", as: GetWindowBounds.self)
     else { return nil }
     return SkyLight(
       mainConnection: mainConnection, queryWindows: queryWindows, copyWindows: copyWindows,
@@ -86,7 +91,7 @@ struct SkyLight {
       setSubLevel: setSubLevel, setConnectionProperty: setConnectionProperty,
       registerNotifyProc: registerNotifyProc, requestNotifications: requestNotifications,
       getFrontProcess: getFrontProcess, connectionForProcess: connectionForProcess,
-      connectionPID: connectionPID)
+      connectionPID: connectionPID, getBounds: getBounds)
   }
 
   /// The window server's radius for `window` when it rounds all four corners alike, else 0.
@@ -133,6 +138,13 @@ struct SkyLight {
     _ = windows.withUnsafeBufferPointer {
       requestNotifications(mainConnection(), $0.baseAddress, Int32($0.count))
     }
+  }
+
+  /// Where the window server has `window`, in its global coordinates; nil for a window gone. Core
+  /// Graphics' window list may differ on a display at a scaled resolution.
+  func bounds(of window: CGWindowID) -> CGRect? {
+    var bounds = CGRect.zero
+    return getBounds(mainConnection(), window, &bounds) == 0 ? bounds : nil
   }
 
   /// The process the window server has frontmost, the one whose window has the keyboard; nil if

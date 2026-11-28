@@ -78,7 +78,7 @@ typedef CF_OPTIONS(uint16_t, NOROpChange) {
   NOROpPresent = 1 << 4,  // seen at `presented`: its cover there if it has one, else its transform
   NOROpCover = 1 << 5,    // a still capture of it as it is now covers it, and it goes to alpha 0;
                           // presented up to `reach` without stretching
-  NOROpUncover = 1 << 6,  // its cover comes down at once: show the window in an earlier commit
+  NOROpUncover = 1 << 6,  // its cover comes down, the window taking the cover's alpha
 };
 
 // A change to one window in a NORMessageCommit, in the same coordinates as NORMove's. Every op of
