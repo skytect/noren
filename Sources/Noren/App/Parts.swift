@@ -6,6 +6,8 @@ func makeParts(config: Config, world: World) -> [any Part] {
   var parts: [any Part] = []
   // First: the windows the World places
   parts.append(Windows(rules: config.windows, world: world))
+  // Always made: logs at debug level only, kept only while something streams it
+  parts.append(Trace(world: world))
   if !config.keys.modes.isEmpty {
     parts.append(HotKeys(keys: config.keys, world: world))
   }
