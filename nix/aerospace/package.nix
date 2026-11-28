@@ -60,6 +60,11 @@ let
   # And serve-after-startup (noren's own): the socket answered before AeroSpace had found the
   # windows at its start, so a client connecting then listed only some, and was told of the rest
   # as windows just opened; it now answers once every window is in the model.
+  # And tile-sizes (noren's own): list-windows tells each tiled window's place in its workspace's
+  # tree with the rects the last layout gave it and the containers above it, and the size its app
+  # took when last asked for one, read back as it is set; a layout-changed event goes out when a
+  # visible workspace's tiles change or an app keeps a window larger than asked. noren turns a
+  # container whose windows cannot all fit into an accordion, and back (Overflow.swift).
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
@@ -70,6 +75,7 @@ let
     ./lazy-unbind-stack.patch
     ./key-window.patch
     ./serve-after-startup.patch
+    ./tile-sizes.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),

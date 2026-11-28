@@ -43,6 +43,12 @@ import Testing
     )
   }
 
+  @Test func `a layout change carries its workspace`() throws {
+    let json = #"{"_event":"layout-changed","workspace":"12"}"#
+
+    #expect(try AeroSpaceEvent(json: Data(json.utf8)) == .layoutChanged(workspace: "12"))
+  }
+
   @Test func `an event missing a field it always has is malformed`() {
     #expect(
       throws: AeroSpaceError.malformed("a focused-workspace-changed event without prevWorkspace")

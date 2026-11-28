@@ -33,7 +33,8 @@ extension Config {
 
 extension Config: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
-    case bar, status, strip, stay, pointer, border, drag, dwindle, placement, swallow, appear
+    case bar, status, strip, stay, pointer, border, drag, dwindle, overflow, placement, swallow
+    case appear
     case displays
     case restore, layers
     case cursors, motion, duplicates, dim, battery, hints, overview, special, sticky
@@ -52,6 +53,7 @@ extension Config: Decodable {
     border = try container.value(.border, default: border)
     drag = try container.value(.drag, default: drag)
     dwindle = try container.value(.dwindle, default: dwindle)
+    overflow = try container.value(.overflow, default: overflow)
     placement = try container.value(.placement, default: placement)
     swallow = try container.value(.swallow, default: swallow)
     appear = try container.value(.appear, default: appear)

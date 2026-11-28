@@ -13,6 +13,7 @@ public struct Config: Equatable, Sendable {
   public var border = BorderConfig()
   public var drag = DragConfig()
   public var dwindle = PartConfig()
+  public var overflow = PartConfig()
   public var placement = PlacementConfig()
   public var swallow = SwallowConfig()
   public var appear = AppearConfig()

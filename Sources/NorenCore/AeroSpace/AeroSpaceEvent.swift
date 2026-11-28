@@ -17,11 +17,15 @@ public enum AeroSpaceEvent: Equatable, Sendable {
   case windowDetected(windowId: UInt32, workspace: String?, appBundleId: String?, appName: String?)
   /// A key AeroSpace binds was pressed: `binding` as its config writes it, such as `alt-q`.
   case bindingTriggered(mode: String, binding: String)
+  /// The tiles on the visible workspace `workspace` changed, or an app kept one of its windows at
+  /// another size than AeroSpace asked, or stopped doing so (the bundled AeroSpace's own,
+  /// nix/aerospace/tile-sizes.patch).
+  case layoutChanged(workspace: String)
 
   /// The names `aerospace subscribe` takes for the events above.
   public static let subscriptionNames = [
     "focus-changed", "focused-workspace-changed", "focused-monitor-changed", "mode-changed",
-    "window-detected", "binding-triggered",
+    "window-detected", "binding-triggered", "layout-changed",
   ]
 
   /// The event a frame from `aerospace subscribe` holds.
@@ -57,6 +61,8 @@ public enum AeroSpaceEvent: Equatable, Sendable {
     case "binding-triggered":
       self = .bindingTriggered(
         mode: try required(fields.mode, "mode"), binding: try required(fields.binding, "binding"))
+    case "layout-changed":
+      self = .layoutChanged(workspace: try required(fields.workspace, "workspace"))
     default:
       throw .malformed("an event noren does not know: \(fields.event)")
     }

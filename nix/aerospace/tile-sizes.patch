@@ -1,0 +1,209 @@
+diff --git a/Sources/AppBundle/command/format.swift b/Sources/AppBundle/command/format.swift
+index 08db0f4..4a730c1 100644
+--- a/Sources/AppBundle/command/format.swift
++++ b/Sources/AppBundle/command/format.swift
+@@ -162,6 +162,9 @@ extension FormatVar {
+                     case .windowIsFullscreen: .success(.bool(w.window.isFullscreen))
+                     case .windowTitle: .success(.string(w.title.orDie("Title wasn't prefetched")))
+                     case .windowLayout, .windowParentContainerLayout: toLayoutResult(w: w.window)
++                    case .windowTreePath: .success(.string(NorenTiles.treePath(of: w.window) ?? ""))
++                    case .windowSizeAsked: .success(.string(w.window.norenSizeSet.map { NorenTiles.text($0.asked) } ?? "NULL-SIZE"))
++                    case .windowSizeTaken: .success(.string(w.window.norenSizeSet.map { NorenTiles.text($0.taken) } ?? "NULL-SIZE"))
+                 }
+             case (.workspace(let w), .workspace(let f)):
+                 return switch f {
+diff --git a/Sources/AppBundle/layout/layoutRecursive.swift b/Sources/AppBundle/layout/layoutRecursive.swift
+index 80ec24f..08c0e15 100644
+--- a/Sources/AppBundle/layout/layoutRecursive.swift
++++ b/Sources/AppBundle/layout/layoutRecursive.swift
+@@ -10,6 +10,7 @@ extension Workspace {
+         // window on the upper monitor to take full width. rect.height - 1 resolves this problem
+         // But I also faced this problem in monitors horizontal configuration. ¯\_(ツ)_/¯
+         try await layoutRecursive(rect.topLeftCorner, width: rect.width, height: rect.height - 1, virtual: rect, LayoutContext(self))
++        NorenTiles.laidOut(self)
+     }
+ }
+ 
+diff --git a/Sources/AppBundle/layout/norenTiles.swift b/Sources/AppBundle/layout/norenTiles.swift
+new file mode 100644
+index 0000000..dc1159d
+--- /dev/null
++++ b/Sources/AppBundle/layout/norenTiles.swift
+@@ -0,0 +1,73 @@
++import AppKit
++import Common
++
++/// What noren reads of the tiles: each tiled window's place in its workspace's tree, with the rects
++/// the last layout gave it and the containers above it (`%{window-tree-path}`), and the size AeroSpace
++/// last asked its app to take beside the size the app took, read back once set
++/// (`%{window-size-asked}`, `%{window-size-taken}`). An app keeps a window larger than asked at
++/// the least size it allows. `layout-changed` goes out when the tiles on a visible workspace change,
++/// and when an app keeps a window at another size than it was asked or stops doing so, so noren
++/// (its Overflow part) reads them again only then.
++@MainActor
++enum NorenTiles {
++    /// The tree paths of each visible workspace's tiled windows at its last layout, by workspace
++    private static var laidOutPaths: [String: [String]] = [:]
++
++    /// The steps from `window`'s workspace's root container down to it, outermost first and
++    /// joined by " / ": each container as "<layout> x y width height", then the window as
++    /// "window x y width height", with the rects the last layout gave them; nil when the window
++    /// is not tiled
++    static func treePath(of window: Window) -> String? {
++        guard let rect = window.lastAppliedLayoutPhysicalRect else { return nil }
++        var steps = ["window \(text(rect))"]
++        var node: TreeNode = window
++        while let container = node.parent as? TilingContainer {
++            guard let rect = container.lastAppliedLayoutPhysicalRect else { return nil }
++            steps.append("\(layout(of: container)) \(text(rect))")
++            node = container
++        }
++        guard node.parent is Workspace else { return nil }
++        return steps.reversed().joined(separator: " / ")
++    }
++
++    /// Tells the subscribers when a layout of `workspace` changed its tiles
++    static func laidOut(_ workspace: Workspace) {
++        let paths = workspace.allLeafWindowsRecursive.compactMap(treePath)
++        guard laidOutPaths[workspace.name] != paths else { return }
++        laidOutPaths[workspace.name] = paths
++        broadcastEvent(.layoutChanged(workspace: workspace.name))
++    }
++
++    /// Notes that `window`'s app took `taken` when asked for `asked`, and tells the subscribers
++    /// when the app keeps it at another size than asked, or no longer does
++    static func took(_ window: Window, _ taken: CGSize, asked: CGSize) {
++        let before = window.norenSizeSet
++        window.norenSizeSet = (asked, taken)
++        guard before?.asked != asked || before?.taken != taken,
++              kept(taken, asked) || before.map({ kept($0.taken, $0.asked) }) == true,
++              let workspace = window.nodeWorkspace else { return }
++        broadcastEvent(.layoutChanged(workspace: workspace.name))
++    }
++
++    static func text(_ size: CGSize) -> String {
++        "\(size.width) \(size.height)"
++    }
++
++    private static func text(_ rect: Rect) -> String {
++        "\(rect.topLeftX) \(rect.topLeftY) \(rect.width) \(rect.height)"
++    }
++
++    /// Whether the app kept the window more than a point larger than asked, either way
++    private static func kept(_ taken: CGSize, _ asked: CGSize) -> Bool {
++        taken.width > asked.width + 1 || taken.height > asked.height + 1
++    }
++
++    private static func layout(of container: TilingContainer) -> String {
++        switch (container.layout, container.orientation) {
++            case (.tiles, .h): LayoutCmdArgs.LayoutDescription.h_tiles.rawValue
++            case (.tiles, .v): LayoutCmdArgs.LayoutDescription.v_tiles.rawValue
++            case (.accordion, .h): LayoutCmdArgs.LayoutDescription.h_accordion.rawValue
++            case (.accordion, .v): LayoutCmdArgs.LayoutDescription.v_accordion.rawValue
++        }
++    }
++}
+diff --git a/Sources/AppBundle/model/ServerEvent.swift b/Sources/AppBundle/model/ServerEvent.swift
+index f5a1abc..fab0343 100644
+--- a/Sources/AppBundle/model/ServerEvent.swift
++++ b/Sources/AppBundle/model/ServerEvent.swift
+@@ -45,4 +45,8 @@ public struct ServerEvent: Codable, Sendable {
+     public static func bindingTriggered(mode: String, binding: String) -> ServerEvent {
+         ServerEvent(_event: .bindingTriggered, mode: mode, binding: binding)
+     }
++
++    public static func layoutChanged(workspace: String) -> ServerEvent {
++        ServerEvent(_event: .layoutChanged, workspace: workspace)
++    }
+ }
+diff --git a/Sources/AppBundle/subscriptions.swift b/Sources/AppBundle/subscriptions.swift
+index 6c31954..b68d270 100644
+--- a/Sources/AppBundle/subscriptions.swift
++++ b/Sources/AppBundle/subscriptions.swift
+@@ -30,7 +30,7 @@ func handleSubscribeAndWaitTillError(_ connection: NWConnection, _ args: Subscri
+                         workspace: f.workspace.name,
+                         monitorId_oneBased: f.workspace.workspaceMonitorInfo.monitorId_oneBased ?? 0,
+                     )
+-                case .windowDetected, .bindingTriggered: continue
++                case .windowDetected, .bindingTriggered, .layoutChanged: continue
+             }
+             if await connection.writeAtomic(event, jsonEncoder).error != nil {
+                 return
+diff --git a/Sources/AppBundle/tree/MacApp.swift b/Sources/AppBundle/tree/MacApp.swift
+index 38dab1f..3c66001 100644
+--- a/Sources/AppBundle/tree/MacApp.swift
++++ b/Sources/AppBundle/tree/MacApp.swift
+@@ -211,12 +211,14 @@ final class MacApp: AbstractApp {
+         }
+     }
+ 
+-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
++    /// `took`, when given, is handed the size the app took, read back once the frame is set
++    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, took: (@Sendable (CGSize) -> Void)? = nil) {
+         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
+             try disableAnimations(app: axApp.threadGuarded, job) {
+                 try setFrame(window, topLeft, size, job)
+             }
++            if let took, let taken = window.get(Ax.sizeAttr) { took(taken) }
+         }
+     }
+ 
+diff --git a/Sources/AppBundle/tree/MacWindow.swift b/Sources/AppBundle/tree/MacWindow.swift
+index 1930063..8cc7a26 100644
+--- a/Sources/AppBundle/tree/MacWindow.swift
++++ b/Sources/AppBundle/tree/MacWindow.swift
+@@ -212,7 +212,15 @@ final class MacWindow: Window {
+     }
+ 
+     override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+-        macApp.setAxFrame(windowId, topLeft, size)
++        guard let size else {
++            macApp.setAxFrame(windowId, topLeft, size)
++            return
++        }
++        macApp.setAxFrame(windowId, topLeft, size) { [windowId] taken in
++            Task { @MainActor in
++                if let window = MacWindow.allWindowsMap[windowId] { NorenTiles.took(window, taken, asked: size) }
++            }
++        }
+     }
+ 
+     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
+diff --git a/Sources/AppBundle/tree/Window.swift b/Sources/AppBundle/tree/Window.swift
+index b5ba8a7..74987bb 100644
+--- a/Sources/AppBundle/tree/Window.swift
++++ b/Sources/AppBundle/tree/Window.swift
+@@ -9,6 +9,8 @@ open class Window: TreeNode, Hashable {
+     var noOuterGapsInFullscreen: Bool = false
+     var layoutReason: LayoutReason = .standard
+     var lifeStatus: WindowLifeStatus = .alive
++    /// noren: the size AeroSpace last asked the window to take, and the size its app took
++    var norenSizeSet: (asked: CGSize, taken: CGSize)? = nil
+ 
+     @MainActor
+     init(id: OpaqueWindowId, _ app: any AbstractApp, lastFloatingSize: CGSize?, parent: NonLeafTreeNodeObject, adaptiveWeight: CGFloat, index: Int) {
+diff --git a/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift b/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift
+index cf271aa..8bbcde9 100644
+--- a/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift
++++ b/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift
+@@ -183,6 +183,9 @@ public enum FormatVar: RawRepresentable, Equatable, CaseIterable, Sendable {
+         case windowTitle = "window-title"
+         case windowLayout = "window-layout" // An alias for windowParentContainerLayout
+         case windowParentContainerLayout = "window-parent-container-layout"
++        case windowTreePath = "window-tree-path"
++        case windowSizeAsked = "window-size-asked"
++        case windowSizeTaken = "window-size-taken"
+     }
+ 
+     public enum WorkspaceFormatVar: String, Equatable, CaseIterable, Sendable {
+diff --git a/Sources/Common/cmdArgs/impl/SubscribeCmdArgs.swift b/Sources/Common/cmdArgs/impl/SubscribeCmdArgs.swift
+index 2aa1fc3..fb23816 100644
+--- a/Sources/Common/cmdArgs/impl/SubscribeCmdArgs.swift
++++ b/Sources/Common/cmdArgs/impl/SubscribeCmdArgs.swift
+@@ -60,4 +60,5 @@ public enum ServerEventType: String, Codable, CaseIterable, Sendable {
+     case modeChanged = "mode-changed"
+     case windowDetected = "window-detected"
+     case bindingTriggered = "binding-triggered"
++    case layoutChanged = "layout-changed"
+ }

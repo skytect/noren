@@ -50,6 +50,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
         terminals: Set(config.swallow.terminals),
         show: { appear?.show($0, fade: $1) }, place: { appear?.place($0) }))
   }
+  if config.overflow.enable {
+    parts.append(Overflow(aeroSpace: aeroSpace))
+  }
   if !config.focusRules.isEmpty {
     parts.append(FocusRules(rules: config.focusRules, aeroSpace: aeroSpace))
   }

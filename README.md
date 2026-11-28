@@ -12,6 +12,8 @@ manager, which comes inside it:
 - a border around the focused window;
 - focus kept on a workspace whose last window closed, and the pointer following keyboard focus;
 - Alt+drag to move a window, in any app, and new windows nesting as in a dwindle layout;
+- a row of windows too wide for the screen, their apps refusing to go narrower, stacked as an
+  accordion instead of spilling over each other, and tiled again once they fit;
 - the screens kept where they belong, and the apps and their windows brought back after a restart;
 - commands run as focus moves into and out of chosen windows;
 - its own cursors in every app, glass in the border's blue to purple;

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import NorenCore
 import Testing
@@ -13,8 +14,12 @@ import Testing
       "window-id-native" : 208,
       "window-is-fullscreen" : false,
       "window-parent-container-layout" : "h_tiles",
+      "window-size-asked" : "496.0 1606.0",
+      "window-size-taken" : "550.0 1606.0",
       "window-title" : "a | title",
-      "workspace" : "1"
+      "window-tree-path" : "h_tiles 0.0 33.0 3008.0 1606.0 / v_tiles 1504.0 33.0 1504.0 1606.0 / window 1504.0 33.0 1504.0 800.5",
+      "workspace" : "1",
+      "workspace-is-visible" : true
     }
     """
 
@@ -73,8 +78,35 @@ import Testing
       try listed(window) == [
         ListedWindow(
           id: 16, nativeId: 208, layout: "h_tiles", workspace: "1", pid: 958,
-          bundleId: "com.example.terminal", appName: "Terminal", title: "a | title")
+          bundleId: "com.example.terminal", appName: "Terminal", title: "a | title",
+          treePath: [
+            .init("h_tiles", CGRect(x: 0, y: 33, width: 3008, height: 1606)),
+            .init("v_tiles", CGRect(x: 1504, y: 33, width: 1504, height: 1606)),
+            .init("window", CGRect(x: 1504, y: 33, width: 1504, height: 800.5)),
+          ],
+          sizeSet: .init(
+            asked: CGSize(width: 496, height: 1606), taken: CGSize(width: 550, height: 1606)))
       ])
+  }
+
+  @Test func `a window that is not tiled, its size not set yet, decodes with neither`() throws {
+    let floating =
+      window
+      .replacing(/"window-tree-path" : "[^"]*"/, with: #""window-tree-path" : """#)
+      .replacing(/"window-size-(asked|taken)" : "[^"]*"/) {
+        #""window-size-\#($0.output.1)" : "NULL-SIZE""#
+      }
+
+    let listed = try #require(try listed(floating).first)
+
+    #expect(listed.treePath.isEmpty && listed.sizeSet == nil)
+  }
+
+  @Test func `a tree path step that is not a layout and a rect does not decode`() {
+    let broken = window.replacing(
+      /"window-tree-path" : "[^"]*"/, with: #""window-tree-path" : "h_tiles 0 33""#)
+
+    #expect(throws: DecodingError.self) { try listed(broken) }
   }
 
   @Test(arguments: [
