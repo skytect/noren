@@ -212,8 +212,9 @@ final class Restore: Part {
           ["list-windows", "--all", "--json", "--format", ListedWindow.format],
           as: [ListedWindow].self)
       } catch {
-        // Not stuck on a record no snapshot may replace: the next one starts afresh
-        placements = nil
+        // The record stays, tagged with the old process, so snapshots meanwhile leave it alone and
+        // the next connection puts the windows back: dropped, the next snapshot would record the
+        // restarted AeroSpace's one workspace as where the windows belong
         log.error("could not list the windows to put back: \(error, privacy: .public)")
         return
       }
