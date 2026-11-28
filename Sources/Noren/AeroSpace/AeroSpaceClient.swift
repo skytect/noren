@@ -54,8 +54,9 @@ final class AeroSpaceClient {
   }
 
   /// AeroSpace's events from now on, with `.connected` each time the connection to it opens. It
-  /// connects again whenever AeroSpace goes away, and ends only when AeroSpace answers in a way
-  /// noren cannot follow (another protocol version, a refused subscription), which it reports.
+  /// connects again whenever AeroSpace goes away. An answer noren cannot follow (another protocol
+  /// version, a refused subscription) is reported once and tried again, slower: it comes from
+  /// another build of AeroSpace, as while an update has restarted noren but not yet AeroSpace.
   func events() -> AsyncStream<AeroSpaceEvent> {
     AsyncStream { continuation in
       let task = Task {
@@ -68,7 +69,9 @@ final class AeroSpaceClient {
 
   private func follow(_ continuation: AsyncStream<AeroSpaceEvent>.Continuation) async {
     var waiting = false  // whether AeroSpace being away has been logged since it was last there
+    var refused: String?  // the last answer noren could not follow, reported once
     while !Task.isCancelled {
+      var delay = reconnectDelay
       do {
         let socket = try await AeroSpaceSocket.open()
         defer { socket.close() }
@@ -76,6 +79,7 @@ final class AeroSpaceClient {
           try Self.request(["subscribe", "--no-send-initial"] + AeroSpaceEvent.subscriptionNames))
         log.info("connected to AeroSpace")
         waiting = false
+        refused = nil
         continuation.yield(.connected)
         let frames = AeroSpaceFrames(socket)
         while true {
@@ -87,10 +91,14 @@ final class AeroSpaceClient {
       } catch .closed {
         log.info("AeroSpace closed the connection; connecting again")
       } catch {
-        Problems.report("noren stopped following AeroSpace: \(error)")
-        return
+        let reason = "\(error)"
+        if reason != refused {
+          Problems.report("noren cannot follow this AeroSpace yet, trying again: \(reason)")
+        }
+        refused = reason
+        delay = .seconds(1)
       }
-      try? await Task.sleep(for: reconnectDelay)
+      try? await Task.sleep(for: delay)
     }
   }
 
