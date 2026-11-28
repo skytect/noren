@@ -13,6 +13,8 @@ each workspace switch and column slide takes to settle on screen.
   band between where it was and where it goes; at rest every window must be in its frame or not
   shown.
 
-`run.sh OUT [SWITCHES] [SLIDES]` does it all: 4 swatch windows on each of two workspaces, 50
-switches between them and 50 slides along the first one's columns, then the report in
-`OUT/report.txt`.
+`remote.sh HOST OUT [COUNT]` does it all from outside: it builds the tools on HOST, runs `run.sh`
+in the VM HOST reaches with `~/vm/vm ssh`, in the logged-in user's session with the VM kit's
+noren (4 swatch windows on each of two workspaces, COUNT switches between them and COUNT slides
+along the first one's columns), and writes `OUT/report.txt`. The VM needs Screen Recording for
+the process running `run.sh`, and noren running.
