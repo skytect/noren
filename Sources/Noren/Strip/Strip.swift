@@ -92,6 +92,9 @@ final class Strip: Part {
     let index = strip.focused + (forward ? 1 : -1)
     guard strip.names.indices.contains(index) else { return }
     let workspace = strip.names[index]
+    log.notice(
+      "step from \(strip.names[strip.focused], privacy: .public) among \(strip.names, privacy: .public) on monitor \(strip.monitorId) to \(workspace, privacy: .public)"
+    )
     do {
       if carrying { _ = try await aeroSpace.run(["move-node-to-workspace", workspace]) }
       _ = try await aeroSpace.run(["workspace", workspace])
