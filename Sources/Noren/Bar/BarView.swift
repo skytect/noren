@@ -206,8 +206,11 @@ final class BarView: NSView {
         Self.drawText(
           label, x: rightX + symbol.size.width + 4, maxWidth: labelWidth, height: height)
       }
-      if let action = item.action {
-        addTarget(from: rightX, width: width) { [unowned bar] in bar.status?.perform(action) }
+      if item.menuExtra != nil || item.action != nil {
+        let middle = screen.frame.minX + rightX + width / 2
+        addTarget(from: rightX, width: width) { [unowned bar, screen] in
+          bar.open(item, under: middle, on: screen)
+        }
       }
       gap = Self.statusGap
     }

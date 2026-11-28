@@ -1,7 +1,7 @@
 // The bar's status items (StatusReadings): the microphone and the camera while something uses
 // them, Tailscale, Ethernet, Wi-Fi, the output volume and the battery. The bar draws them beside
-// the clock and runs an item's action on a click: Tailscale's opens its app, the rest open their
-// settings pane.
+// the clock. A click opens the item's popup from the macOS menu bar (RealMenuBar); when it cannot,
+// it runs the item's action: Tailscale's opens its app, the rest open their settings pane.
 //
 // Every one is read without a privacy permission, and each changes on a notification, not a poll:
 //   battery     IOKit's power sources (Battery)
@@ -53,7 +53,7 @@ final class Status {
     }
   }
 
-  /// Runs `action`, an item's click.
+  /// Runs `action`, an item's click that opened no popup.
   func perform(_ action: StatusAction) {
     let workspace = NSWorkspace.shared
     switch action {

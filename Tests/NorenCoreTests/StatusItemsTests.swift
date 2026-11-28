@@ -34,7 +34,7 @@ import Testing
     #expect(readings.items.first?.tone == .warn)
   }
 
-  @Test func `Tailscale connected is a filled grid that opens its app`() {
+  @Test func `Tailscale connected is a filled grid that opens its menu, else its app`() {
     var readings = StatusReadings()
     readings.tailscaleApp = "io.tailscale.ipn.macsys"
     readings.tailscaleConnected = true
@@ -42,7 +42,8 @@ import Testing
     #expect(
       readings.items == [
         StatusItem(
-          symbol: "circle.grid.3x3.fill", action: .launch(bundleId: "io.tailscale.ipn.macsys"))
+          symbol: "circle.grid.3x3.fill", menuExtra: .app(bundleId: "io.tailscale.ipn.macsys"),
+          action: .launch(bundleId: "io.tailscale.ipn.macsys"))
       ])
   }
 
@@ -54,8 +55,32 @@ import Testing
       readings.items == [
         StatusItem(
           symbol: "speaker.slash.fill", tone: .dim,
+          menuExtra: .system(identifier: "com.apple.menuextra.sound"),
           action: .open(url: "x-apple.systempreferences:com.apple.Sound-Settings.extension"))
       ])
+  }
+
+  @Test
+  func `each item opens the popup of macOS's own item, and Ethernet, having none, its settings`() {
+    var readings = StatusReadings()
+    readings.microphone = true
+    readings.camera = true
+    readings.wired = true
+    readings.wiFi = .connected
+    readings.output = .init(volume: 0.5, muted: false)
+    readings.battery = .init(percent: 80, onPower: false)
+
+    #expect(
+      readings.items.map(\.menuExtra) == [
+        .system(identifier: "com.apple.menuextra.controlcenter"),
+        .system(identifier: "com.apple.menuextra.controlcenter"), nil,
+        .system(identifier: "com.apple.menuextra.wifi"),
+        .system(identifier: "com.apple.menuextra.sound"),
+        .system(identifier: "com.apple.menuextra.battery"),
+      ])
+    #expect(
+      readings.items[2].action
+        == .open(url: "x-apple.systempreferences:com.apple.Network-Settings.extension"))
   }
 
   @Test func `a volume of zero is silent`() {

@@ -12,8 +12,9 @@
 // Right: a button for the macOS menu bar, the focused window's app icon, name and title (on the
 // focused screen), the status items (Status) and the clock. A click on the button or the app
 // takes the bar away from over the menu bar under it, until the pointer has left the top and no
-// menu is open; on the clock it opens Notification Center (Clock); on an item it does what the
-// item says.
+// menu is open; on the clock it opens Notification Center (Clock); on an item it presses the
+// macOS menu bar's own item on that screen (RealMenuBar), so macOS opens its popup, and when it
+// cannot, does what the item says.
 //
 // Behind the windows, each screen whose workspace has tiled windows is black, the bar with it, so
 // the gaps between them are; a workspace with none, or only floating ones, shows the whole
@@ -34,6 +35,7 @@ final class Bar: Part {
   let clock: Clock
   let icons = AppIcons()
   let status: Status?
+  private let realMenuBar = RealMenuBar()
 
   /// AeroSpace's state as last read; nil until it first is.
   private(set) var state: BarState?
@@ -114,6 +116,13 @@ final class Bar: Part {
     follow { aeroSpace in
       _ = try await aeroSpace.run(["workspace", workspace])
     }
+  }
+
+  /// Opens `item`'s popup from `screen`'s menu bar, under `x` in screen coordinates; else does
+  /// its action.
+  func open(_ item: StatusItem, under x: CGFloat, on screen: NSScreen) {
+    if let extra = item.menuExtra, realMenuBar.press(extra, on: screen, under: x) { return }
+    if let action = item.action { status?.perform(action) }
   }
 
   /// Takes the bars away from over the menu bar at once, so the next click reaches it, or fades
