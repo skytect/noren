@@ -19,7 +19,9 @@ extension Model {
   /// Every window noren shows or hides, at `now`: tiled and floating ones where the Layout has
   /// them, pinned ones over whatever workspace their display shows, special ones centred on the
   /// display showing the special workspace, and the rest (a swallowed terminal, a special window
-  /// put away) hidden. Windows classified `ignore` are left out: noren never touches them.
+  /// put away) hidden. Windows classified `ignore` are shown where their app has them: the Dock
+  /// holds every new document window hidden until it is shown, so even one noren does not place
+  /// needs that once.
   public func shown(at now: Double) -> [WindowID: Shown] {
     var result: [WindowID: Shown] = [:]
     for placement in layout.placements(at: now) {
@@ -30,7 +32,11 @@ extension Model {
       }
     }
     let specialArea = layout.displays.first { specialShown.contains($0.id) }?.spec.workArea
-    for window in windows.values where window.kind != .ignore && result[window.id] == nil {
+    for window in windows.values where result[window.id] == nil {
+      guard window.kind != .ignore else {
+        result[window.id] = Shown(frame: nil, visible: true)
+        continue
+      }
       guard window.special, let area = specialArea, let size = window.actual?.size else {
         result[window.id] = Shown(frame: nil, visible: false)
         continue
