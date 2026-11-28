@@ -1,0 +1,23 @@
+diff --git a/Sources/AppBundle/initAppBundle.swift b/Sources/AppBundle/initAppBundle.swift
+index 862abf2..24c780a 100644
+--- a/Sources/AppBundle/initAppBundle.swift
++++ b/Sources/AppBundle/initAppBundle.swift
+@@ -19,7 +19,6 @@ import Foundation
+         await bootstrapConfig_nonCancellable()
+         _ = await reloadConfig_nonCancellable()
+ 
+-        startUnixSocketServer()
+         GlobalObserver.initObserver()
+         Workspace.garbageCollectUnusedWorkspaces() // init workspaces
+         for monitor in Monitor.all {
+@@ -36,6 +35,10 @@ import Foundation
+         )
+         try await runLightSession(.startup, .forceRun) {
+             smartLayoutAtStartup()
++            // Clients are answered from here on, once every window is in the model: started any
++            // sooner, a client listed the windows found so far, and took the ones found after it
++            // connected for windows just opened. The after-startup-command, run next, finds it answering.
++            startUnixSocketServer()
+             _ = await config.afterStartupCommand.run(.defaultEnv, .emptyStdin)
+         }
+     }
