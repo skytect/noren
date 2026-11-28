@@ -13,6 +13,7 @@
 //   noren special [send]        shows or hides the special workspace over the focused one; with
 //                               send, puts the focused window in it or takes it back out
 //   noren pin                   pins the focused window to every workspace, or unpins it
+//   noren hints                 a letter on each window on screen: typing one focuses its window
 //   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
 //                               way ARROW (left, right, up, down) points, by POINTS (20)
 //   noren keys                  the running AeroSpace's bindings, as a cheat sheet
@@ -28,6 +29,7 @@ enum Commands {
            noren resize left|right|up|down [POINTS]
            noren special [send]
            noren pin
+           noren hints
            noren keys
     """
 
@@ -39,7 +41,7 @@ enum Commands {
     case "display-mode": DisplayModeCommand.run(arguments)
     case "resize": Resize.run(arguments)
     case "keys": Keys.run(arguments)
-    case "special", "pin": post([name] + arguments)
+    case "special", "pin", "hints": post([name] + arguments)
     default: fail(usage, status: 2)
     }
   }

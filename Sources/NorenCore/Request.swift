@@ -10,6 +10,8 @@ public enum Request: Equatable, Sendable {
   case sendToSpecial
   /// Pins the focused window to every workspace, or unpins it
   case togglePin
+  /// Puts a letter on each window on screen, to focus one by typing it; again, takes them away
+  case toggleHints
 
   /// The distributed notification a request travels as, its words as the object
   public static let notification = "local.noren.request"
@@ -20,6 +22,7 @@ public enum Request: Equatable, Sendable {
     case ["special"]: self = .toggleSpecial
     case ["special", "send"]: self = .sendToSpecial
     case ["pin"]: self = .togglePin
+    case ["hints"]: self = .toggleHints
     default: return nil
     }
   }
@@ -30,6 +33,7 @@ public enum Request: Equatable, Sendable {
     case .toggleSpecial: ["special"]
     case .sendToSpecial: ["special", "send"]
     case .togglePin: ["pin"]
+    case .toggleHints: ["hints"]
     }
   }
 }

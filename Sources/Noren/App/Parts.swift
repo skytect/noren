@@ -66,6 +66,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   if config.sticky.enable {
     parts.append(Sticky(config: config.sticky, aeroSpace: aeroSpace))
   }
+  if config.hints.enable {
+    parts.append(Hints(aeroSpace: aeroSpace))
+  }
   if config.special.enable {
     parts.append(Special(aeroSpace: aeroSpace))
   }

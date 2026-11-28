@@ -6,6 +6,7 @@ import Testing
     #expect(Request(arguments: ["special"]) == .toggleSpecial)
     #expect(Request(arguments: ["special", "send"]) == .sendToSpecial)
     #expect(Request(arguments: ["pin"]) == .togglePin)
+    #expect(Request(arguments: ["hints"]) == .toggleHints)
   }
 
   @Test func `words that name no request are none`() {

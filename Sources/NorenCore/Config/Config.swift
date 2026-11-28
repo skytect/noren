@@ -21,6 +21,7 @@ public struct Config: Equatable, Sendable {
   public var motion = PartConfig()
   public var duplicates = PartConfig()
   public var dim = DimConfig()
+  public var hints = PartConfig()
   public var special = PartConfig()
   public var sticky = StickyConfig()
   public var focusRules: [FocusRule] = []
