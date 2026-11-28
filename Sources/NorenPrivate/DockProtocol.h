@@ -22,6 +22,7 @@ typedef CF_ENUM(SInt32, NORMessage) {
   NORMessageNormal = 6,  // noren to payload: bring these back among the others
   NORMessageLayout = 7,  // AeroSpace to payload: these windows are about to get these frames
   NORMessageShade = 8,   // noren to payload: dim the windows under this one
+  NORMessagePlace = 9,   // noren to payload: show these at once when where AeroSpace put them
 };
 
 // The window to dim the others under (0: none, and nothing is dimmed), how dark (0 to 1), and

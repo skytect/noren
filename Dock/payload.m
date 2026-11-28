@@ -11,7 +11,10 @@
 // system alpha to 0: the window server's own factor on top of the alpha the app sets, the way
 // yabai's scripting addition hides a window while it animates (do_window_swap_proxy_in in
 // src/osax/payload.m). noren is told (NORMessageHeld, DockProtocol.h), and once AeroSpace has
-// placed the window noren asks for it back: at once, or faded in over NOR_FADE.
+// placed the window noren asks for it back: at once, or faded in over NOR_FADE. Or noren asks for
+// it once it is where AeroSpace put it (NORMessagePlace): AeroSpace sets frames through
+// Accessibility after telling the payload of them, so only here are both known. The window shows
+// at once then, in its first tile, and a later layout nesting it glides it on.
 //
 // The window server says as well when a window is gone, notification 1326 with the same data
 // (JankyBorders' EVENT_WINDOW_DESTROY, src/events.h); a window AeroSpace placed then fades out
@@ -103,6 +106,9 @@ static dispatch_queue_t gQueue;  // the state below, and the messages both ways
 static NSMutableDictionary<NSNumber *, NSDate *> *gHeld;
 // Fades under way, by window id
 static NSMutableDictionary<NSNumber *, dispatch_source_t> *gFades;
+// Held windows to show once where AeroSpace put them, and the timer looking until none is left
+static NSMutableSet<NSNumber *> *gPlacing;
+static dispatch_source_t gPlacingTimer;
 static CFMessagePortRef gPort;
 
 typedef enum {
@@ -189,6 +195,38 @@ static void Show(uint32_t window, BOOL fade) {
   });
   gFades[key] = timer;
   dispatch_resume(timer);
+}
+
+// Shows each window of gPlacing that is where AeroSpace put it; forgets those shown meanwhile. Runs
+// on gQueue.
+static void ShowPlaced(void) {
+  for (NSNumber *key in gPlacing.allObjects) {
+    if (!gHeld[key]) {
+      [gPlacing removeObject:key];
+    } else if (NORGlidePlaced(key.unsignedIntValue)) {
+      [gPlacing removeObject:key];
+      Show(key.unsignedIntValue, NO);
+    }
+  }
+  if (gPlacing.count == 0 && gPlacingTimer) {
+    dispatch_source_cancel(gPlacingTimer);
+    gPlacingTimer = nil;
+  }
+}
+
+// NORMessagePlace: shows `window`, if held, once it is where AeroSpace put it, looking each frame of
+// the display; the hold's own deadline still shows it at the latest. Runs on gQueue.
+static void Place(uint32_t window) {
+  if (!gHeld[@(window)]) return;
+  [gPlacing addObject:@(window)];
+  ShowPlaced();
+  if (gPlacing.count == 0 || gPlacingTimer) return;
+  gPlacingTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gQueue);
+  dispatch_source_set_timer(gPlacingTimer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 120, 0);
+  dispatch_source_set_event_handler(gPlacingTimer, ^{
+    ShowPlaced();
+  });
+  dispatch_resume(gPlacingTimer);
 }
 
 // Keeps the just hidden `window` hidden until noren asks for it, or NOR_HOLD_LIMIT has passed.
@@ -326,6 +364,9 @@ static CFDataRef Received(CFMessagePortRef port, SInt32 message, CFDataRef data,
       case NORMessageReveal:
         Show(windows[i], message == NORMessageReveal);
         break;
+      case NORMessagePlace:
+        Place(windows[i]);
+        break;
       case NORMessageBelow:
       case NORMessageNormal:
         SetLayer(windows[i], message == NORMessageBelow);
@@ -372,6 +413,7 @@ __attribute__((constructor)) static void NORDockPayloadStart(void) {
   gConnection = mainConnection();
   gQueue = dispatch_queue_create("noren.dock", DISPATCH_QUEUE_SERIAL);
   gHeld = [NSMutableDictionary dictionary];
+  gPlacing = [NSMutableSet set];
   gFades = [NSMutableDictionary dictionary];
   if (NORGlideStart(skyLight, gConnection, gQueue)) {
     NORShadeStart(gQueue);

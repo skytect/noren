@@ -3,8 +3,13 @@
 // moves a window, a window of the Dock's, the cover, takes a still capture of it and its place,
 // one above it in its window group, and the real window's system alpha goes to 0. AeroSpace then
 // moves the real window, and the cover's transform carries the capture from the old frame to the
-// new one on a critically damped spring: no overshoot, and a new target for a window still gliding
-// re-aims its cover from where it is, its velocity kept. When the cover has settled and the real
+// new one on a critically damped spring. The capture is never stretched: the cover is as large as
+// the larger of the two frames, the capture at its top-left and the rest the colour at the
+// window's edge, and it is clipped to the frame it shows (SLSSetWindowClipShape, in the cover's
+// own coordinates), so a window making room shows its content cut, not squashed, as it does once
+// its app has drawn it at its new size. Only a cover aimed further than it reaches stretches. The
+// spring has no overshoot, and a new target for a window still gliding re-aims its cover from
+// where it is, its velocity kept. When the cover has settled and the real
 // window has moved, the cover goes on to where the window really is, if that is elsewhere: an app
 // may round the size it is given (a terminal, to whole cells). Not sooner: Accessibility sets a
 // frame in steps (size, position, size again), and the steps between are no place to aim at. Then
@@ -93,6 +98,7 @@ typedef CGError (*SLSTransactionSetWindowTransformFunction)(CFTypeRef, uint32_t,
 typedef CGError (*SLSTransactionOrderWindowGroupFunction)(CFTypeRef, uint32_t, int, uint32_t);
 typedef CGError (*SLSTransactionSetWindowSystemAlphaFunction)(CFTypeRef, uint32_t, float);
 typedef CGError (*SLSGetWindowTransformFunction)(int, uint32_t, CGAffineTransform *);
+typedef CGError (*SLSSetWindowClipShapeFunction)(int, uint32_t, CFTypeRef);
 
 static SLSGetWindowBoundsFunction gGetBounds;
 static SLSGetWindowLevelFunction gGetLevel;
@@ -116,6 +122,7 @@ static SLSTransactionSetWindowTransformFunction gSetTransform;
 static SLSTransactionOrderWindowGroupFunction gOrderGroup;
 static SLSTransactionSetWindowSystemAlphaFunction gSetSystemAlpha;
 static SLSGetWindowTransformFunction gGetTransform;
+static SLSSetWindowClipShapeFunction gSetClip;
 
 // A window gliding under its cover
 @interface NORGlide : NSObject {
@@ -123,7 +130,8 @@ static SLSGetWindowTransformFunction gGetTransform;
   uint32_t window;
   uint32_t cover;
   CGContextRef context;
-  CGRect home;        // the cover's own frame: where the window was when captured
+  CGRect home;        // the cover's own frame: where the window was when captured, as large as
+                      // the larger of that frame and the one it was first aimed at
   double now[4];      // the frame the cover shows: x, y, width, height
   double speed[4];    // and how fast each changes, a second
   double target[4];
@@ -134,6 +142,7 @@ static SLSGetWindowTransformFunction gGetTransform;
   BOOL arrived;       // a live one: its app has it where it goes, and the pan is under way
   CGRect start;       // a live one: where its pan starts
   BOOL closing;       // its window is gone, and the cover fades out where it was
+  CGSize closedAt;    // a closing one: the size it showed as its window went
   uint64_t aimedAt;   // mach time
 }
 @end
@@ -259,6 +268,27 @@ static CGAffineTransform Showing(CGRect frame, CGRect shown) {
       CGAffineTransformMakeTranslation(-shown.origin.x, -shown.origin.y),
       CGAffineTransformMakeScale(frame.size.width / shown.size.width,
                                  frame.size.height / shown.size.height));
+}
+
+// Clips `glide`'s cover to `size` from its top-left, in its own coordinates
+static void Clip(NORGlide *glide, CGSize size) {
+  CGRect shown = {CGPointZero, size};
+  CFTypeRef region = NULL;
+  if (gNewRegion(&shown, &region) != kCGErrorSuccess || !region) return;
+  gSetClip(gConnection, glide->cover, region);
+  CFRelease(region);
+}
+
+// The transform that shows `glide`'s cover as it is at `size`, unstretched and clipped to it
+// (stretched only where `size` is larger than the cover), then scaled to fill `shown`
+static CGAffineTransform Cropping(NORGlide *glide, CGSize size, CGRect shown) {
+  CGSize home = glide->home.size;
+  Clip(glide, CGSizeMake(MIN(size.width, home.width), MIN(size.height, home.height)));
+  return CGAffineTransformConcat(
+      CGAffineTransformMakeTranslation(-shown.origin.x, -shown.origin.y),
+      CGAffineTransformMakeScale(MIN(home.width / size.width, 1) * size.width / shown.size.width,
+                                 MIN(home.height / size.height, 1) * size.height /
+                                     shown.size.height));
 }
 
 static void SetTarget(NORGlide *glide, CGRect frame) {
@@ -402,26 +432,53 @@ static CGImageRef Capture(uint32_t window) {
   return image;
 }
 
-// A cover for `window`, at `frame`, showing `image`, at the window's level; nil when the window
-// server makes none
-static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image) {
+// The colour at the middle of `image`'s right edge, a little in: what a window shows where it
+// grows, mostly
+static void FillEdge(CGContextRef context, CGImageRef image, CGRect area) {
+  size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+  CGImageRef pixel = CGImageCreateWithImageInRect(
+      image, CGRectMake(width > 8 ? width - 8 : 0, height / 2, 1, 1));
+  uint8_t rgba[4] = {0};
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef one = CGBitmapContextCreate(rgba, 1, 1, 8, 4, space,
+                                           (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  if (one && pixel) CGContextDrawImage(one, CGRectMake(0, 0, 1, 1), pixel);
+  if (one) CGContextRelease(one);
+  if (pixel) CGImageRelease(pixel);
+  CGColorSpaceRelease(space);
+  CGContextSetRGBFillColor(context, rgba[0] / 255.0, rgba[1] / 255.0, rgba[2] / 255.0,
+                           rgba[3] / 255.0);
+  CGContextFillRect(context, area);
+}
+
+// A cover for `window`, at `frame`, showing `image`, at the window's level, large enough to show
+// it at `reach` too without stretching it; nil when the window server makes none
+static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize reach) {
   int level = 0;
   gGetLevel(gConnection, window, &level);
+  CGRect home = {frame.origin, {MAX(frame.size.width, reach.width),
+                                MAX(frame.size.height, reach.height)}};
   CGContextRef context = NULL;
   uint32_t cover =
-      NORDrawnWindowCreate(frame, (double)CGImageGetWidth(image) / frame.size.width, level,
+      NORDrawnWindowCreate(home, (double)CGImageGetWidth(image) / frame.size.width, level,
                            gGetSubLevel(gConnection, window), &context);
   if (!cover) return nil;
-  CGRect local = {CGPointZero, frame.size};
+  CGRect local = {CGPointZero, home.size};
   CGContextClearRect(context, local);
-  CGContextDrawImage(context, local, image);
+  if (!CGSizeEqualToSize(home.size, frame.size)) FillEdge(context, image, local);
+  // At the top-left: the context's y grows up
+  CGContextDrawImage(context,
+                     CGRectMake(0, home.size.height - frame.size.height, frame.size.width,
+                                frame.size.height),
+                     image);
   CGContextFlush(context);
 
   NORGlide *glide = [NORGlide new];
   glide->window = window;
   glide->cover = cover;
   glide->context = context;
-  glide->home = frame;
+  glide->home = home;
+  Clip(glide, frame.size);
   glide->now[0] = frame.origin.x;
   glide->now[1] = frame.origin.y;
   glide->now[2] = frame.size.width;
@@ -437,6 +494,7 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image) {
 static void FadeOut(NORGlide *glide) {
   glide->closing = YES;
   CGRect from = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
+  glide->closedAt = CGSizeMake(MAX(from.size.width, 1), MAX(from.size.height, 1));
   Aim(glide,
       CGRectInset(from, from.size.width * (1 - kGrowFrom) / 2,
                   from.size.height * (1 - kGrowFrom) / 2),
@@ -455,7 +513,8 @@ static void Tick(void) {
     if (glide->closing) {
       for (int i = 0; i < 4; i++) Step(&glide->now[i], &glide->speed[i], glide->target[i], dt);
       CGRect shown = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
-      gSetTransform(transaction, glide->cover, 0, 0, Showing(glide->home, shown));
+      // As it was when its window went, shrinking
+      gSetTransform(transaction, glide->cover, 0, 0, Cropping(glide, glide->closedAt, shown));
       // Eased out: most of it gone at once
       double left = MAX(1 - elapsed / kCloseFade, 0);
       gSetSystemAlpha(transaction, glide->cover, (float)(left * left));
@@ -505,7 +564,7 @@ static void Tick(void) {
       if (settled) [finished addObject:glide];
       continue;
     }
-    gSetTransform(transaction, glide->cover, 0, 0, Showing(glide->home, shown));
+    gSetTransform(transaction, glide->cover, 0, 0, Cropping(glide, shown.size, shown));
     if (settled && moved && glide->kind != NORFrameLeave && !glide->realAimed &&
         !Close(real, aimed) && elapsed < kLongest) {
       glide->realAimed = YES;
@@ -648,7 +707,7 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
         // Of where the window was: it is moving
         KeepShot(planned[i].window, images[i], planned[i].from, NO);
       }
-      glide = Cover(planned[i].window, planned[i].from, images[i]);
+      glide = Cover(planned[i].window, planned[i].from, images[i], planned[i].to.size);
       CGImageRelease(images[i]);
       if (!glide) continue;
     }
@@ -677,6 +736,15 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
 BOOL NORWindowShown(uint32_t window) {
   CGRect frame;
   return gGlides && gGetBounds(gConnection, window, &frame) == kCGErrorSuccess && OnScreen(frame);
+}
+
+BOOL NORGlidePlaced(uint32_t window) {
+  NSValue *target = gTargets[@(window)];
+  CGRect frame;
+  if (!target || gGetBounds(gConnection, window, &frame) != kCGErrorSuccess) return NO;
+  CGRect to = target.rectValue;
+  return fabs(frame.origin.x - to.origin.x) <= 1 && fabs(frame.origin.y - to.origin.y) <= 1 &&
+         OnScreen(frame);
 }
 
 void NORGlideKeep(uint32_t window) {
@@ -717,7 +785,7 @@ void NORGlideClose(uint32_t window) {
   }
   // Its capture, if that is of it where it was, on screen
   if (!Moves() || !shot || !shot->current || !OnScreen(shot->frame)) return;
-  glide = Cover(window, shot->frame, shot->image);
+  glide = Cover(window, shot->frame, shot->image, shot->frame.size);
   if (!glide) return;
   gGlides[key] = glide;
   // In front of its level: the window it stood for, mostly the focused one, is gone
@@ -803,11 +871,13 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gOrderGroup = dlsym(skyLight, "SLSTransactionOrderWindowGroup");
   gSetSystemAlpha = dlsym(skyLight, "SLSTransactionSetWindowSystemAlpha");
   gGetTransform = dlsym(skyLight, "SLSGetWindowTransform");
+  gSetClip = dlsym(skyLight, "SLSSetWindowClipShape");
   if (!gGetBounds || !gGetLevel || !gGetSubLevel || !gCapture || !gNewRegion || !gEmptyRegion ||
       !gNewWindow || !gReleaseWindow || !gOrderWindow || !gSetEventShape || !gSetTags ||
       !gSetOpacity || !gSetResolution ||
       !gSetLevel || !gSetSubLevel || !gContextCreate || !gTransactionCreate || !gCommit ||
-      !gSetTransform || !gOrderGroup || !gSetSystemAlpha || !gGetTransform) {
+      !gSetTransform || !gOrderGroup || !gSetSystemAlpha || !gGetTransform ||
+      !gSetClip) {
     return NO;
   }
   gConnection = connection;

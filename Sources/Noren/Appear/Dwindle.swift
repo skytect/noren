@@ -1,6 +1,8 @@
 // New windows nest like a dwindle layout (DwindleNesting says where). The Dock payload keeps each
 // new window hidden meanwhile (Appear); it is shown once nested or left, faded in, or at once when
-// it floats.
+// it floats. One to be nested shows at once in the tile AeroSpace first gave it, as soon as it is
+// there, and glides on as it is nested: nesting waits for AeroSpace's whole refresh of the new
+// window, the most of the wait.
 //
 // With terminals to swallow (Swallowing), a window whose app the terminal window before it
 // started takes that window's tile instead of nesting, the terminal window waiting out of sight
@@ -36,6 +38,8 @@ final class Dwindle: Part {
   private let aeroSpace: AeroSpaceClient
   /// Has the payload show a new window (a window server id), faded in or at once
   private let show: (CGWindowID, Bool) -> Void
+  /// Has the payload show a new window at once, as soon as it is where AeroSpace put it
+  private let place: (CGWindowID) -> Void
   /// The latest new window being nested; each waits for the one before
   private var following: Task<Void, Never>?
   /// The window server ids of the app windows there when AeroSpace last connected
@@ -48,12 +52,13 @@ final class Dwindle: Part {
 
   init(
     aeroSpace: AeroSpaceClient, places: Bool, terminals: Set<String>,
-    show: @escaping (CGWindowID, Bool) -> Void
+    show: @escaping (CGWindowID, Bool) -> Void, place: @escaping (CGWindowID) -> Void
   ) {
     self.aeroSpace = aeroSpace
     self.places = places
     self.terminals = terminals
     self.show = show
+    self.place = place
     swallow = Swallow(
       aeroSpace: aeroSpace, log: Logger(subsystem: "local.noren", category: "swallow"))
   }
@@ -133,6 +138,9 @@ final class Dwindle: Part {
     }
     switch DwindleNesting(of: window, among: windows, existing: existing) {
     case .join(let nativeId, let direction):
+      // Shown in its first tile as soon as it is there; the join then glides it on. Joined before
+      // it got there, it shows where the join put it.
+      place(nativeId)
       let joining = ContinuousClock.now
       defer {
         log.notice("window \(window) joined in \(joining.duration(to: .now), privacy: .public)")

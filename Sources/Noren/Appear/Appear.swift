@@ -151,6 +151,14 @@ final class Appear: Part {
     if held[window] != nil { hold(window, for: fade ? .seconds(NOR_FADE) : .zero) }
   }
 
+  /// Has the Dock payload show the new window `window` at once, once it is where AeroSpace put it.
+  func place(_ window: CGWindowID) {
+    guard window != 0 else { return }
+    send(.place, window)
+    uncovered(window, fade: false)
+    if held[window] != nil { hold(window, for: .seconds(NOR_FADE)) }
+  }
+
   /// Whether `window` is held hidden or still fading in, as far as noren knows.
   func holds(_ window: CGWindowID) -> Bool {
     held[window].map { $0.until > .now } ?? false

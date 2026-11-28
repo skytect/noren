@@ -48,7 +48,7 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
       Dwindle(
         aeroSpace: aeroSpace, places: config.placement.enable,
         terminals: Set(config.swallow.terminals),
-        show: { appear?.show($0, fade: $1) }))
+        show: { appear?.show($0, fade: $1) }, place: { appear?.place($0) }))
   }
   if !config.focusRules.isEmpty {
     parts.append(FocusRules(rules: config.focusRules, aeroSpace: aeroSpace))
