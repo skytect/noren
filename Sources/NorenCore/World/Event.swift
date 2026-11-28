@@ -124,4 +124,9 @@ public enum Gesture: Equatable, Sendable {
   case resizeBegan(WindowID, edges: ResizeEdges)
   case resizeTracked(by: CGSize, time: Double)
   case resizeEnded
+  /// The left button went down at a point, or a finger landed on a touchscreen (nil: macOS tells
+  /// no app where), and passed on to the app: a window the window server then moves under it is
+  /// dragged by its title bar, and moved as by `moveBegan`, until `released`
+  case pressed(at: CGPoint?)
+  case released
 }

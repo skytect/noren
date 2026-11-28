@@ -1,8 +1,9 @@
 // Dragging windows with the pointer, as niri does (the engine's Move.swift): the drag modifier
 // held with the left button moves a window to a new place in the columns, or floating; with the
-// right button it drags the window's nearest edges. A window dragged by its title bar, which the
-// window server moves itself, is followed the same way, so it lands in the columns too. An insert
-// hint shows where a moved window would land.
+// right button it drags the window's nearest edges. Every other left press is told to the World
+// too: a window the window server moves under it is dragged by its title bar, and the World
+// follows it the same way (Reduce.swift), so it lands in the columns too; the Touchscreen part
+// tells it of a finger likewise. An insert hint shows where a moved window would land.
 //
 // A left press with no key held that lands on no window, in the gap between tiles on screen
 // (GapHit), drags the edge of the column left of it or the tile above it, as Hyprland's
@@ -26,16 +27,11 @@ import os
 
 final class Drag: Part {
   private static let grantCheckInterval: TimeInterval = 2
-  /// How far a window may stray from following the pointer and still count as dragged by its
-  /// title bar
-  private static let followSlack = 4.0
 
   private enum Held {
-    /// A press that passed to the app: if its window follows the pointer, a title-bar drag
-    case pressed(WindowID, at: CGPoint, origin: CGPoint)
-    /// The window server moves the window too when it is held by its title bar, so the events
-    /// pass on to it
-    case moving(byTitleBar: Bool)
+    /// A press that passed on to the app
+    case pressed
+    case moving
     case resizing(at: CGPoint)
   }
 
@@ -157,15 +153,15 @@ final class Drag: Part {
         world.handle(.gesture(.resizeBegan(tile, edges: edges)))
         return false
       }
-      guard let window = window(at: point) else { return true }
-      guard keys == modifier else {
-        if type == .leftMouseDown, let origin = world.model.windows[window]?.actual?.origin {
-          held = .pressed(window, at: point, origin: origin)
+      guard keys == modifier, let window = window(at: point) else {
+        if type == .leftMouseDown {
+          held = .pressed
+          world.handle(.gesture(.pressed(at: point)))
         }
         return true
       }
       if type == .leftMouseDown {
-        held = .moving(byTitleBar: false)
+        held = .moving
         world.handle(.gesture(.moveBegan(window, at: point)))
       } else {
         held = .resizing(at: point)
@@ -174,33 +170,22 @@ final class Drag: Part {
       return false
     case .leftMouseDragged, .rightMouseDragged:
       switch held {
-      case .pressed(let window, let start, let origin):
-        // The window server moves a window held by its title bar: it keeps to the pointer
-        guard let moved = world.model.windows[window]?.actual?.origin, moved != origin,
-          abs(moved.x - origin.x - (point.x - start.x)) <= Self.followSlack,
-          abs(moved.y - origin.y - (point.y - start.y)) <= Self.followSlack
-        else { return true }
-        held = .moving(byTitleBar: true)
-        world.handle(.gesture(.moveBegan(window, at: start)))
+      case .moving:
         world.handle(.gesture(.moveTracked(to: point, time: now)))
-        return true
-      case .moving(let byTitleBar):
-        world.handle(.gesture(.moveTracked(to: point, time: now)))
-        return byTitleBar
+        return false
       case .resizing(let start):
         let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
         world.handle(.gesture(.resizeTracked(by: delta, time: now)))
         if let gap { showCursor(for: gap) }
         return false
-      case nil:
+      case .pressed, nil:
         return true
       }
     case .leftMouseUp, .rightMouseUp:
       let passed: Bool
       switch held {
       case .pressed, nil: passed = true
-      case .moving(let byTitleBar): passed = byTitleBar
-      case .resizing: passed = false
+      case .moving, .resizing: passed = false
       }
       end()
       return passed
@@ -212,9 +197,10 @@ final class Drag: Part {
   /// Ends the drag going on, if one is
   private func end() {
     switch held {
+    case .pressed: world.handle(.gesture(.released))
     case .moving: world.handle(.gesture(.moveEnded))
     case .resizing: world.handle(.gesture(.resizeEnded))
-    case .pressed, nil: break
+    case nil: break
     }
     held = nil
     if gap != nil {

@@ -24,7 +24,7 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[bat
 | `[strip]` | Three-finger swipes between workspaces, and the strip shown on a switch |
 | `[pointer]` | The pointer following keyboard focus |
 | `[border]` | The focused window's border |
-| `[drag]` | Moving a window by dragging anywhere in it with a key held, and resizing tiled windows by dragging the gap between them |
+| `[drag]` | Moving a window by dragging its title bar, or anywhere in it with a key held, and resizing it with the right button and the key |
 | `[placement]` | A window an app opens by itself, with no key pressed or click just before, going quietly to the workspace holding most of the app's other windows. Off unless `enable = true` |
 | `[swallow]` | A window started from a terminal taking the terminal window's tile, the terminal window coming back when it closes. Off until `terminals` names one |
 | `[displays]` | Where the screens sit, and the wallpaper |
@@ -103,11 +103,15 @@ focused window, as AeroSpace's `close` does.
 | --- | --- | --- |
 | `modifier` | `"alt"` | The key held: `"alt"`, `"ctrl"` or `"cmd"` |
 
-A drag with the key held moves the window under the pointer, in any app, as niri's does: a tiled
-window leaves its place once dragged a little way and lands where it is let go, as a new column
-in a gap, in a column, or floating. With the right button it drags the window's nearest edges. It
-needs noren allowed Accessibility, which it asks for when it starts. A click with the key held
-over a window no longer reaches the app (with Ctrl: no right-click).
+A drag with the key held moves the window under the pointer, in any app; so does a drag of a
+window's title bar, with the mouse or a finger on a touchscreen. Dragged far enough, the window
+leaves its place, and where it is let go it becomes a new column or joins one, on whichever display
+it is over; a hint shows where. Held near the left or right edge of a display, the view scrolls. A
+right-button drag with the key held resizes the window from its nearest edges.
+
+It needs noren allowed Accessibility, which it asks for when it starts, and Input Monitoring for a
+touchscreen. A click with the key held over a window no longer reaches the app (with Ctrl: no
+right-click).
 
 Dragging the gap between two tiled windows, with no key held, resizes the column left of it, or
 the window above it; where gaps cross, both ways when one window has both edges. Over a gap the

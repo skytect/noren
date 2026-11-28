@@ -29,6 +29,7 @@ func makeParts(config: Config, world: World) -> [any Part] {
   }
   if config.drag.enable {
     parts.append(Drag(config: config.drag, world: world))
+    parts.append(Touchscreen(world: world))
   }
   if config.pointer.enable {
     parts.append(Pointer(world: world))
