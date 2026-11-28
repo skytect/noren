@@ -1,0 +1,129 @@
+import CoreGraphics
+import NorenCore
+import Testing
+
+@Suite struct WorldReduceTests {
+  let config = WorldConfig(layout: LayoutOptions().withoutMotion)
+
+  func world() -> Model {
+    var model = Model(config: config)
+    let frame = CGRect(x: 0, y: 0, width: 1200, height: 800)
+    _ = model.reduce(
+      .displays([DisplayFacts(id: DisplayID("built-in"), number: 1, frame: frame, workArea: frame)]),
+      at: 0, config: config)
+    return model
+  }
+
+  func appear(_ id: WindowID, _ kind: WindowKind = .tile, pid: Int32 = 10) -> Event {
+    .windowAppeared(
+      WindowFacts(
+        id: id, pid: pid, bundleID: "app", appName: "App", title: "\(id)", kind: kind,
+        frame: CGRect(x: 0, y: 0, width: 300, height: 300)))
+  }
+
+  func sizes(_ effects: [Effect]) -> [WindowID] {
+    effects.compactMap {
+      if case .setSize(let window, _, _) = $0 { window } else { nil }
+    }
+  }
+
+  @Test func `a tiled window joins the layout focused and is asked for its size once`() {
+    var model = world()
+
+    let opened = model.reduce(appear(1), at: 1, config: config)
+    let again = model.reduce(.windowRetitled(1, "renamed"), at: 2, config: config)
+
+    #expect(model.isTiled(1))
+    #expect(model.focusedWindow == 1)
+    #expect(sizes(opened) == [1])
+    #expect(sizes(again).isEmpty)
+    #expect(model.windows[1]?.title == "renamed")
+  }
+
+  @Test func `a window the window server reports gone leaves the layout`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .destroyed, frame: .zero)), at: 2, config: config)
+
+    #expect(!model.isTiled(1))
+    #expect(model.windows[1] == nil)
+  }
+
+  @Test func `focus noren moves is asked of the app, focus the app reports is not`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    _ = model.reduce(appear(2), at: 2, config: config)
+
+    let moved = model.reduce(.command(.layout(.focus(.left))), at: 3, config: config)
+    let reported = model.reduce(.appFocused(2), at: 4, config: config)
+
+    #expect(moved.contains(.focus(1)))
+    #expect(model.focusedWindow == 2)
+    #expect(!reported.contains { if case .focus = $0 { true } else { false } })
+  }
+
+  @Test func `a floating window floats over the shown workspace, outside the layout`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    let shown = model.shownWorkspace
+
+    _ = model.reduce(appear(2, .float), at: 2, config: config)
+
+    #expect(!model.isTiled(2))
+    #expect(model.workspace(of: 2) == shown)
+    #expect(model.focusedWindow == 2)
+  }
+
+  @Test func `toggling floating takes a tile out of the layout and back in`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+
+    _ = model.reduce(.command(.toggleFloating(1)), at: 2, config: config)
+    let floated = model.isFloating(1) && !model.isTiled(1)
+    _ = model.reduce(.command(.toggleFloating(1)), at: 3, config: config)
+
+    #expect(floated)
+    #expect(model.isTiled(1) && !model.isFloating(1))
+  }
+
+  @Test func `a swallowed terminal comes back when the window it opened closes`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    _ = model.reduce(appear(2), at: 2, config: config)
+
+    _ = model.reduce(.command(.setSwallowed(child: 2, terminal: 1)), at: 3, config: config)
+    let hidden = !model.isTiled(1)
+    _ = model.reduce(
+      .observed(WindowFact(window: 2, kind: .destroyed, frame: .zero)), at: 4, config: config)
+
+    #expect(hidden)
+    #expect(model.isTiled(1))
+  }
+
+  @Test func `an app quitting takes all its windows`() {
+    var model = world()
+    _ = model.reduce(appear(1, pid: 7), at: 1, config: config)
+    _ = model.reduce(appear(2, .float, pid: 7), at: 2, config: config)
+    _ = model.reduce(appear(3, pid: 8), at: 3, config: config)
+
+    _ = model.reduce(.appTerminated(pid: 7), at: 4, config: config)
+
+    #expect(Set(model.windows.keys) == [3])
+    #expect(!model.isFloating(2))
+  }
+
+  @Test func `the revision moves only when something changed`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    let revision = model.revision
+
+    _ = model.reduce(.windowRetitled(1, "1"), at: 2, config: config)
+    let unchanged = model.revision
+    _ = model.reduce(.windowRetitled(1, "new"), at: 3, config: config)
+
+    #expect(unchanged == revision)
+    #expect(model.revision == revision + 1)
+  }
+}
