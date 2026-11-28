@@ -12,8 +12,10 @@
 // slid under the bar's item as Control Center makes its window, which Accessibility's
 // window-created notification tells.
 //
-// Without Accessibility, or with the item not on that screen (hidden in Settings, or behind the
-// notch), nothing is pressed and the caller does what the bar did before.
+// An item of macOS's own that the screen's menu bar does not show (shown only when in use, hidden
+// in Settings, or behind the notch) opens Control Center there instead, which holds its
+// controls. Without Accessibility, or with neither on that screen, nothing is pressed and the
+// caller does what the bar did before.
 import AppKit
 import NorenCore
 import os
@@ -62,8 +64,13 @@ final class RealMenuBar {
     let frame = CGRect(
       x: screen.frame.minX, y: primaryHeight - screen.frame.maxY, width: screen.frame.width,
       height: screen.frame.height)
-    guard let found = await Self.find(extra, on: frame) else {
-      log.debug("no menu bar item \(String(describing: extra), privacy: .public) on the screen")
+    var found = await Self.find(extra, on: frame)
+    if found == nil, let standIn = extra.standIn {
+      log.notice("no \(String(describing: extra), privacy: .public) shown; pressing its stand-in")
+      found = await Self.find(standIn, on: frame)
+    }
+    guard let found else {
+      log.notice("no menu bar item \(String(describing: extra), privacy: .public) on the screen")
       return false
     }
     // Waits for the popup before the press, so its window cannot be made before it is waited for
@@ -78,7 +85,7 @@ final class RealMenuBar {
       return true
     case (let status, _):
       slide = nil
-      log.debug("cannot press a menu bar item: AXError \(status.rawValue)")
+      log.notice("cannot press a menu bar item: AXError \(status.rawValue)")
       return false
     }
   }
@@ -175,7 +182,7 @@ final class RealMenuBar {
         made, AXUIElementCreateApplication(pid), kAXWindowCreatedNotification as CFString,
         Unmanaged.passUnretained(self).toOpaque()) == .success
     else {
-      log.debug("cannot follow Control Center's windows: AXError \(status.rawValue)")
+      log.notice("cannot follow Control Center's windows: AXError \(status.rawValue)")
       return false
     }
     CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .defaultMode)
