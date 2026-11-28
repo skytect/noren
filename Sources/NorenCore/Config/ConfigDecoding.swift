@@ -33,8 +33,7 @@ extension Config {
 
 extension Config: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
-    case bar, status, strip, stay, pointer, border, drag, dwindle, overflow, placement, swallow
-    case appear
+    case bar, status, strip, pointer, border, drag, placement, swallow
     case displays
     case restore, layers
     case cursors, motion, duplicates, dim, battery, hints, overview, special, sticky
@@ -49,15 +48,11 @@ extension Config: Decodable {
     bar = try container.value(.bar, default: bar)
     status = try container.value(.status, default: status)
     strip = try container.value(.strip, default: strip)
-    stay = try container.value(.stay, default: stay)
     pointer = try container.value(.pointer, default: pointer)
     border = try container.value(.border, default: border)
     drag = try container.value(.drag, default: drag)
-    dwindle = try container.value(.dwindle, default: dwindle)
-    overflow = try container.value(.overflow, default: overflow)
     placement = try container.value(.placement, default: placement)
     swallow = try container.value(.swallow, default: swallow)
-    appear = try container.value(.appear, default: appear)
     displays = try container.value(.displays, default: displays)
     restore = try container.value(.restore, default: restore)
     layers = try container.value(.layers, default: layers)
@@ -158,19 +153,6 @@ extension BarConfig: Decodable {
   }
 }
 
-extension StayConfig: Decodable {
-  enum CodingKeys: String, CodingKey, CaseIterable {
-    case enable, closeBindings
-  }
-
-  public init(from decoder: any Decoder) throws {
-    try rejectUnknownKeys(decoder, CodingKeys.self)
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    enable = try container.value(.enable, default: enable)
-    closeBindings = try container.optional([String].self, .closeBindings)
-  }
-}
-
 extension BorderConfig: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
     case enable, width, opacity, color, colorEnd
@@ -253,19 +235,6 @@ extension DimConfig: Decodable {
       throw DecodingError.dataCorruptedError(
         forKey: .opacity, in: container, debugDescription: "must be from 0 to 1")
     }
-  }
-}
-
-extension AppearConfig: Decodable {
-  enum CodingKeys: String, CodingKey, CaseIterable {
-    case enable, floatingApps
-  }
-
-  public init(from decoder: any Decoder) throws {
-    try rejectUnknownKeys(decoder, CodingKeys.self)
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    enable = try container.value(.enable, default: enable)
-    floatingApps = try container.optional([String].self, .floatingApps)
   }
 }
 

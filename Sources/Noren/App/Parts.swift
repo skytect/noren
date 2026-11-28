@@ -42,6 +42,9 @@ func makeParts(config: Config, world: World) -> [any Part] {
   if let shade {
     parts.append(shade)
   }
+  if !config.focusRules.isEmpty {
+    parts.append(FocusRules(rules: config.focusRules, world: world))
+  }
   if config.restore.enable {
     parts.append(Restore(world: world))
   }
