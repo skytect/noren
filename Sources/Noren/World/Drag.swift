@@ -213,8 +213,8 @@ final class Drag: Part {
   private func gap(at point: CGPoint) -> GapHit? {
     let layout = world.model.layout
     let tiles = layout.placements(at: CACurrentMediaTime()).filter {
-      $0.isVisible && !$0.isFloating
-    }.map { GapHit.Tile(id: $0.window, frame: $0.frame) }
+      $0.isTargetVisible && !$0.isFloating
+    }.map { GapHit.Tile(id: $0.window, frame: $0.target) }
     return GapHit(at: point, among: tiles, screens: layout.displays.map(\.spec.frame))
   }
 
