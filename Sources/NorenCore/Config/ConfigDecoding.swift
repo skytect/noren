@@ -36,7 +36,7 @@ extension Config: Decodable {
     case bar, status, strip, stay, pointer, border, drag, dwindle, placement, swallow, appear
     case displays
     case restore, layers
-    case cursors, motion, duplicates, dim, hints, special, sticky
+    case cursors, motion, duplicates, dim, battery, hints, special, sticky
     case focusRules = "focusRule"
   }
 
@@ -61,6 +61,7 @@ extension Config: Decodable {
     motion = try container.value(.motion, default: motion)
     duplicates = try container.value(.duplicates, default: duplicates)
     dim = try container.value(.dim, default: dim)
+    battery = try container.value(.battery, default: battery)
     hints = try container.value(.hints, default: hints)
     special = try container.value(.special, default: special)
     sticky = try container.value(.sticky, default: sticky)
@@ -195,6 +196,26 @@ extension SwallowConfig: Decodable {
     try rejectUnknownKeys(decoder, CodingKeys.self)
     let container = try decoder.container(keyedBy: CodingKeys.self)
     terminals = try container.value(.terminals, default: terminals)
+  }
+}
+
+extension BatteryConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case enable
+    case warnAt
+    case sound
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    enable = try container.value(.enable, default: enable)
+    warnAt = try container.value(.warnAt, default: warnAt)
+    sound = try container.optional(String.self, .sound)
+    guard (1...100).contains(warnAt) else {
+      throw DecodingError.dataCorruptedError(
+        forKey: .warnAt, in: container, debugDescription: "must be from 1 to 100")
+    }
   }
 }
 

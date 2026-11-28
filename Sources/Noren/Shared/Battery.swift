@@ -24,10 +24,11 @@ final class Battery {
   }
 
   private func read() {
-    changed(Self.internalBattery())
+    changed(Self.now())
   }
 
-  private static func internalBattery() -> StatusReadings.Battery? {
+  /// The internal battery now, nil without one
+  static func now() -> StatusReadings.Battery? {
     guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
       let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
     else { return nil }

@@ -15,7 +15,7 @@ Colours are `"RRGGBB"` or `"#RRGGBB"`.
 
 ## Parts
 
-Each part has `enable` (default `true`, but `[dim]`'s and `[placement]`'s).
+Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[battery]`'s).
 
 | Table | Part |
 | --- | --- |
@@ -38,6 +38,7 @@ Each part has `enable` (default `true`, but `[dim]`'s and `[placement]`'s).
 | `[sticky]` | Windows pinned to every workspace, floating: `noren pin` pins the focused one or unpins it |
 | `[motion]` | Windows gliding to where AeroSpace puts them, the screen panning on a workspace switch, and growing in as they appear (needs the [Dock payload](dock.md)). Turned off, or with Reduce Motion on, they move at once |
 | `[dim]` | The windows under the focused one shown darker (needs the [Dock payload](dock.md)). Off unless `enable = true` |
+| `[battery]` | Meows when the battery runs low: as it drops to `warn-at` on battery, and as the Mac goes to sleep that low. Off unless `enable = true` |
 | `[duplicates]` | A notice when an app starts while another copy of it, from another place, is running |
 | `[cursors]` | noren's cursors in every app: glass in the border's blue to purple. Turned off, the system's come back |
 
@@ -73,6 +74,14 @@ Each part has `enable` (default `true`, but `[dim]`'s and `[placement]`'s).
 | Key | Default | |
 | --- | --- | --- |
 | `terminals` | `[]` | Bundle ids of the terminals, as `["com.mitchellh.ghostty"]` |
+
+## `[battery]`
+
+| Key | Default | |
+| --- | --- | --- |
+| `enable` | `false` | |
+| `warn-at` | `5` | The charge, in percent |
+| `sound` | noren's own meows | A sound file to play instead |
 
 ## `[dim]`
 

@@ -23,6 +23,7 @@ public struct Config: Equatable, Sendable {
   public var motion = PartConfig()
   public var duplicates = PartConfig()
   public var dim = DimConfig()
+  public var battery = BatteryConfig()
   public var hints = PartConfig()
   public var special = PartConfig()
   public var sticky = StickyConfig()
@@ -57,6 +58,17 @@ public struct PlacementConfig: Equatable, Sendable {
 public struct SwallowConfig: Equatable, Sendable {
   /// Bundle ids of the terminals whose windows are swallowed
   public var terminals: [String] = []
+
+  public init() {}
+}
+
+/// Meows when the battery runs low. Off unless turned on.
+public struct BatteryConfig: Equatable, Sendable {
+  public var enable = false
+  /// The charge, in percent, at or under which it meows
+  public var warnAt = 5
+  /// A sound file to play instead of noren's own meows
+  public var sound: String?
 
   public init() {}
 }

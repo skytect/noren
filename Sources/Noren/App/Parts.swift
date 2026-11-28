@@ -80,6 +80,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   parts.append(Cursors(config: config.cursors))
   // Always made: turned off, it tells the Dock payload so
   parts.append(Motion(config: config.motion))
+  if config.battery.enable {
+    parts.append(LowBattery(config: config.battery))
+  }
   if config.duplicates.enable {
     parts.append(Duplicates())
   }
