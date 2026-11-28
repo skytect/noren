@@ -2,7 +2,8 @@ import AppKit
 import NorenCore
 import os
 
-/// noren running: its config read, its parts started, and AeroSpace's events handed to them.
+/// noren running: its config read, the World (niri mode: noren places every window itself, no
+/// AeroSpace) and its parts started.
 ///
 /// A change to the config file that reads well starts noren afresh (the same process, exec'd
 /// again), so no part needs a way to stop; one that does not read well is reported, and noren
@@ -10,6 +11,8 @@ import os
 final class NorenApp {
   private let log = Logger(subsystem: "local.noren", category: "app")
   private let aeroSpace = AeroSpaceClient()
+  private var world: World?
+  private var dock: DockLink?
   private var parts: [any Part] = []
   private var watcher: ConfigWatcher?
   /// The config file's text noren runs with, nil for no file
@@ -33,8 +36,14 @@ final class NorenApp {
   }
 
   private func start(_ config: Config) {
-    parts = makeParts(config: config, aeroSpace: aeroSpace)
+    let world = World(config: WorldConfig())
+    self.world = world
+    let dock = DockLink { [unowned world] event in world.handle(event) }
+    world.commit = { [unowned dock] frame in dock.send(frame) }
+    self.dock = dock
+    parts = makeParts(config: config, aeroSpace: aeroSpace, world: world)
     for part in parts { part.start() }
+    world.followDisplays()
     log.info("started \(self.parts.count) parts")
     DistributedNotificationCenter.default().addObserver(
       forName: .init(Request.notification), object: nil, queue: .main
@@ -43,14 +52,6 @@ final class NorenApp {
       MainActor.assumeIsolated {
         guard let request = Request(arguments: words) else { return }
         for part in parts { part.handle(request) }
-      }
-    }
-    Task {
-      for await event in aeroSpace.events() {
-        if event == .connected {
-          for part in parts { await part.prepare() }
-        }
-        for part in parts { part.handle(event) }
       }
     }
   }
