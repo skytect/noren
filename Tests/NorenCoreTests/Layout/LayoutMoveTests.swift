@@ -135,6 +135,18 @@ import Testing
     #expect(layout.displays[0].activeWorkspace == 1)
     #expect(layout.focusedWindow == 3)
   }
+
+  @Test func `a window moved to another workspace goes quietly, the shown one and focus staying`() {
+    var layout = layout([.open(1), .focus(.down), .open(2), .open(3)])
+    let first = layout.displays[0].workspaces[0].id
+
+    layout.apply(.moveWindow(2, to: first), at: 0)
+
+    #expect(layout.displays[0].workspaces[0].windows == [1, 2])
+    #expect(layout.displays[0].workspaces[1].windows == [3])
+    #expect(layout.displays[0].activeWorkspace == 1)
+    #expect(layout.focusedWindow == 3)
+  }
 }
 
 @Suite struct HotPlugTests {

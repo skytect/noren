@@ -35,7 +35,8 @@ final class NorenApp {
   }
 
   private func start(_ config: Config) {
-    let world = World(config: WorldConfig(quitApps: config.close.quitApps))
+    let world = World(
+      config: WorldConfig(quitApps: config.close.quitApps, placesWindows: config.placement.enable))
     self.world = world
     let dock = DockLink { [unowned world] event in world.handle(event) }
     world.commit = { [unowned dock] frame in dock.send(frame) }

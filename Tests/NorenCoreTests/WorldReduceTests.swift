@@ -168,4 +168,89 @@ import Testing
     #expect(notLast.contains(.close(2)))
     #expect(last.contains(.quit(pid: 7)))
   }
+
+  @Test func `the window server's front window takes focus before the app reports it`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    _ = model.reduce(appear(2), at: 2, config: config)
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .front, frame: .zero)), at: 3, config: config)
+
+    #expect(model.focusedWindow == 1)
+  }
+
+  @Test func `a window is opened only when the window server reported it created`() {
+    var model = world()
+    let created = Event.observed(WindowFact(window: 2, kind: .created, frame: .zero))
+
+    _ = model.reduce(appear(1), at: 1, config: config)
+    _ = model.reduce(created, at: 2, config: config)
+    _ = model.reduce(appear(2), at: 3, config: config)
+
+    #expect(model.windows[1]?.opened == false)
+    #expect(model.windows[2]?.opened == true)
+  }
+
+  @Test func `a created fact after the window is found still marks it opened`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .created, frame: .zero)), at: 2, config: config)
+
+    #expect(model.windows[1]?.opened == true)
+  }
+
+  @Test func `a window its app opens by itself goes to the app's workspace, the shown one staying`()
+  {
+    let config = WorldConfig(layout: LayoutOptions().withoutMotion, placesWindows: true)
+    var model = world()
+    _ = model.reduce(appear(1, pid: 20), at: 1, config: config)
+    let home = model.layout.workspace(of: 1)
+    _ = model.reduce(.command(.layout(.focusWorkspace(1))), at: 2, config: config)
+    let shown = model.layout.shownWorkspace(on: DisplayID("built-in"))
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 2, kind: .created, frame: .zero)), at: 3, config: config)
+    _ = model.reduce(appear(2, pid: 20), at: 3, config: config)
+
+    #expect(model.layout.workspace(of: 2) == home)
+    #expect(model.layout.shownWorkspace(on: DisplayID("built-in")) == shown)
+    #expect(home != shown)
+  }
+
+  @Test func `a window the person opened stays on the workspace shown`() {
+    let config = WorldConfig(layout: LayoutOptions().withoutMotion, placesWindows: true)
+    var model = world()
+    _ = model.reduce(appear(1, pid: 20), at: 1, config: config)
+    _ = model.reduce(.command(.layout(.focusWorkspace(1))), at: 2, config: config)
+    let shown = model.layout.shownWorkspace(on: DisplayID("built-in"))
+    let facts = WindowFacts(
+      id: 2, pid: 20, bundleID: "app", appName: "App", title: "2", kind: .tile,
+      frame: CGRect(x: 0, y: 0, width: 300, height: 300), personOpened: true)
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 2, kind: .created, frame: .zero)), at: 3, config: config)
+    _ = model.reduce(.windowAppeared(facts), at: 3, config: config)
+
+    #expect(model.layout.workspace(of: 2) == shown)
+  }
+
+  @Test func `the app's own focus on a window placed out of sight is given back`() {
+    let config = WorldConfig(layout: LayoutOptions().withoutMotion, placesWindows: true)
+    var model = world()
+    _ = model.reduce(appear(1, pid: 20), at: 1, config: config)
+    _ = model.reduce(.command(.layout(.focusWorkspace(1))), at: 2, config: config)
+    _ = model.reduce(appear(3, pid: 30), at: 3, config: config)
+    _ = model.reduce(
+      .observed(WindowFact(window: 2, kind: .created, frame: .zero)), at: 4, config: config)
+    _ = model.reduce(appear(2, pid: 20), at: 4, config: config)
+
+    let effects = model.reduce(
+      .observed(WindowFact(window: 2, kind: .front, frame: .zero)), at: 5, config: config)
+
+    #expect(model.focusedWindow == 3)
+    #expect(effects.contains(.focus(3)))
+  }
 }

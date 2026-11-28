@@ -1,7 +1,7 @@
 // Swallowing (NorenCore/Swallowing): a window opened from a terminal takes the terminal window's
 // tile, and the terminal window waits hidden until that window closes, then comes back where it
 // was. The World keeps which terminal each window swallowed (Model's `swallowed`) and brings it
-// back; this part only sees each new tiled window once and tells the World what it swallows.
+// back; this part looks at each tiled window as it opens, once, and tells the World what it swallows.
 import Darwin
 import NorenCore
 import os
@@ -11,9 +11,7 @@ final class Swallow: Part {
   private let world: World
   /// The bundle ids of the terminals whose windows are swallowed
   private let terminals: Set<String>
-  /// The windows already seen, so each is looked at once, as it opens; nil before the first
-  /// revision, whose windows were open before noren and swallow nothing
-  private var seen: Set<WindowID>?
+  private var opened = OpenedWindows()
 
   init(config: SwallowConfig, world: World) {
     self.world = world
@@ -27,11 +25,8 @@ final class Swallow: Part {
   /// Has each tiled window opened since the last revision swallow the terminal window before it,
   /// if its app was started there.
   private func swallowOpened(in model: Model) {
-    let windows = Set(model.windows.keys)
-    // Seen before sending: a command sent here may come back as a revision at once
-    let opened = seen.map { windows.subtracting($0) } ?? []
-    seen = windows
-    for window in opened where model.windows[window]?.kind == .tile {
+    // Taken before sending: a command sent here may come back as a revision at once
+    for window in opened.take(from: model) where model.windows[window]?.kind == .tile {
       guard
         let terminal = Swallowing.swallowed(
           by: window, in: model, terminals: terminals, parent: Self.parent)

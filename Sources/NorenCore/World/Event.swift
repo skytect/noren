@@ -40,10 +40,16 @@ public struct WindowFacts: Equatable, Sendable {
   public var kind: WindowKind
   /// Where it is now, from Accessibility
   public var frame: CGRect
+  /// A key was pressed or a button clicked just before it was found
+  /// (`WindowFacts.personActedWithin`): the person opened it, not its app
+  public var personOpened: Bool
+
+  /// How recent a key press or click must be for the person to have opened a window, in seconds
+  public static let personActedWithin = 1.5
 
   public init(
     id: WindowID, pid: Int32, bundleID: String?, appName: String, title: String,
-    kind: WindowKind, frame: CGRect
+    kind: WindowKind, frame: CGRect, personOpened: Bool = false
   ) {
     self.id = id
     self.pid = pid
@@ -52,6 +58,7 @@ public struct WindowFacts: Equatable, Sendable {
     self.title = title
     self.kind = kind
     self.frame = frame
+    self.personOpened = personOpened
   }
 }
 
