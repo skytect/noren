@@ -21,6 +21,8 @@
 // the screen pans, as Spaces do. The windows leaving slide off it by its width, the way the switch
 // goes, and the ones coming slide in from the other side, all on the same spring; a cover shows its
 // window where it belongs while the app is still being asked to move it, which may take a moment.
+// A window leaving shows again only once it is off the screen, however long its app takes to be
+// moved there (up to kCoverLimit): shown sooner, it would flash where it was.
 // The windows panning across a screen are one strip: each is as far from its target across, and
 // as fast, as the others, and critically damped springs alike so follow one path. A switch while
 // one pans goes on with the strip rather than starting anew: every window in it is aimed a screen's
@@ -573,6 +575,11 @@ static void Tick(void) {
     CGRect aimed = CGRectMake(glide->target[0], glide->target[1], glide->target[2],
                               glide->target[3]);
     if (glide->live && !glide->arrived) {
+      if (glide->kind == NORFrameLeave) {
+        // Left again before it came: it shows once in its corner, never passing through
+        if (!OnScreen(real) || elapsed > kCoverLimit) [finished addObject:glide];
+        continue;
+      }
       // There once its top-left is: an app may round the size it is given
       if (fabs(real.origin.x - aimed.origin.x) <= 1 && fabs(real.origin.y - aimed.origin.y) <= 1) {
         // At the side, from where the pan sets off at speed; shown once the others have stepped
@@ -608,7 +615,11 @@ static void Tick(void) {
         !Close(real, aimed) && OnScreen(real) && elapsed < kLongest) {
       glide->realAimed = YES;
       SetTarget(glide, real);
-    } else if ((settled && (moved || (glide->kind != NORFrameEnter && elapsed > kMoveWait))) ||
+    } else if (glide->kind == NORFrameLeave) {
+      // Shown again only once off screen: AeroSpace hides windows one at a time, each as its app
+      // answers, so a slow one would show where it was. kCoverLimit (Cover) bounds the wait.
+      if (settled && !OnScreen(real)) [finished addObject:glide];
+    } else if ((settled && (moved || (glide->kind == NORFrameTile && elapsed > kMoveWait))) ||
                elapsed > kLongest) {
       [finished addObject:glide];
     }
@@ -694,6 +705,14 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
       // Off to a corner: closed there, it must not fade out where it was
       NORShot *left = gShots[key];
       if (left) left->current = NO;
+      // One panning in live that its app has not yet brought back now leaves instead: it must not
+      // pan in when its app passes through the frame it was first given
+      NORGlide *coming = gGlides[key];
+      if (coming && coming->live && !coming->arrived) {
+        coming->kind = NORFrameLeave;
+        coming->aimedAt = mach_absolute_time();
+        return NO;
+      }
       if (frame->direction == 0) return NO;
       // A window still moving, maybe coming in, leaves for a screen's width on from where it was
       // going, wherever its cover or the real window is now: it keeps its place in the strip
