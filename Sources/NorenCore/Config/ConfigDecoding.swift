@@ -40,6 +40,7 @@ extension Config: Decodable {
     case cursors, motion, duplicates, dim, battery, hints, overview, special, sticky
     case close
     case focusRules = "focusRule"
+    case keys, windows
   }
 
   public init(from decoder: any Decoder) throws {
@@ -71,6 +72,8 @@ extension Config: Decodable {
     sticky = try container.value(.sticky, default: sticky)
     close = try container.value(.close, default: close)
     focusRules = try container.value(.focusRules, default: focusRules)
+    keys = try container.value(.keys, default: keys)
+    windows = try container.value(.windows, default: windows)
   }
 }
 
@@ -386,6 +389,83 @@ extension FocusRule: Decodable {
           forKey: key, in: container, debugDescription: "a command cannot be empty")
       }
     }
+  }
+}
+
+extension WindowRules: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case tileApps, floatApps
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let tile = try container.value(.tileApps, default: [String]())
+    let float = try container.value(.floatApps, default: [String]())
+    if let both = tile.first(where: float.contains) {
+      throw DecodingError.dataCorruptedError(
+        forKey: .floatApps, in: container,
+        debugDescription: "\(both) is in tile-apps too; an app tiles or floats, not both")
+    }
+    self.init(tileApps: Set(tile), floatApps: Set(float))
+  }
+}
+
+extension KeysConfig: Decodable {
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: AnyKey.self)
+    var modes: [String: [KeyBinding]] = [:]
+    for mode in container.allKeys {
+      let bindings = try container.required([KeyBinding].self, mode)
+      var seen: Set<KeyChord> = []
+      for binding in bindings where !seen.insert(binding.chord).inserted {
+        throw DecodingError.dataCorruptedError(
+          forKey: mode, in: container,
+          debugDescription: "\(binding.chord) is bound twice in mode \(mode.stringValue)")
+      }
+      modes[mode.stringValue] = bindings
+    }
+    self.init(modes: modes)
+  }
+}
+
+extension KeyBinding: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case key, command, run
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let key = try container.required(String.self, .key)
+    guard let chord = KeyChord(key) else {
+      throw DecodingError.dataCorruptedError(
+        forKey: .key, in: container,
+        debugDescription:
+          "not a key: modifiers (ctrl, alt, shift, cmd) then a key, joined by -, as ctrl-shift-h")
+    }
+    let command = try container.optional(String.self, .command)
+    let run = try container.optional([String].self, .run)
+    let action: KeyAction
+    switch (command, run) {
+    case (let command?, nil):
+      let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+      guard !words.isEmpty else {
+        throw DecodingError.dataCorruptedError(
+          forKey: .command, in: container, debugDescription: "cannot be empty")
+      }
+      action = .command(words)
+    case (nil, let run?):
+      guard !run.isEmpty else {
+        throw DecodingError.dataCorruptedError(
+          forKey: .run, in: container, debugDescription: "cannot be empty")
+      }
+      action = .run(run)
+    default:
+      throw DecodingError.dataCorruptedError(
+        forKey: .command, in: container, debugDescription: "needs command or run, not both")
+    }
+    self.init(chord: chord, action: action)
   }
 }
 

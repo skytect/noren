@@ -13,11 +13,13 @@ import Testing
     #expect(
       Request(arguments: ["workspace", "next", "move"])
         == .stepWorkspace(forward: true, carrying: true))
+    #expect(Request(arguments: ["mode", "passthrough"]) == .keyMode("passthrough"))
   }
 
   @Test func `words that name no request are none`() {
     #expect(Request(arguments: ["special", "hide"]) == nil)
     #expect(Request(arguments: []) == nil)
+    #expect(Request(arguments: ["mode"]) == nil)
   }
 
   @Test func `a request travels as the words that make it`() {

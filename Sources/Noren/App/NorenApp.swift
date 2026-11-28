@@ -33,7 +33,9 @@ final class NorenApp {
   }
 
   private func start(_ config: Config) {
-    parts = makeParts(config: config, aeroSpace: aeroSpace)
+    parts = makeParts(config: config, aeroSpace: aeroSpace) { [unowned self] request in
+      for part in parts { part.handle(request) }
+    }
     for part in parts { part.start() }
     log.info("started \(self.parts.count) parts")
     DistributedNotificationCenter.default().addObserver(
