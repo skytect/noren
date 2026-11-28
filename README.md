@@ -63,11 +63,11 @@ The nix build is ad-hoc signed, so macOS asks for noren's permissions again afte
 unless `services.noren.app` points at a copy signed with a certificate of your own. Releases
 are signed with one certificate, so their permissions carry over.
 
-noren asks for three permissions: Accessibility (window titles on the bar, the border, dragging
-windows, closing extra windows on restore), Input Monitoring (trackpad swipes) and Screen
-Recording (the still cover over the screen while a new window is placed, and the overview's
-pictures of windows). AeroSpace asks for
-Accessibility of its own.
+noren asks for three permissions: Accessibility (window titles on the bar, the menu bar's popups
+from the bar's status items, the border, dragging windows, closing extra windows on restore),
+Input Monitoring (trackpad swipes) and Screen Recording (the still cover over the screen while a
+new window is placed, and the overview's pictures of windows). AeroSpace asks for Accessibility
+of its own.
 
 [examples/nix-darwin](examples/nix-darwin) is one whole setup as a nix-darwin flake: noren with
 AeroSpace's bindings, kanata's keyboard layers and the macOS settings they need.

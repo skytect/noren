@@ -1,6 +1,8 @@
 // The bar's status items, worked out from what macOS last said: the microphone and the camera
 // while something uses them, Tailscale, Ethernet, Wi-Fi, the output volume and the battery, left
-// to right. Each is an SF Symbol, with a level and text when it has them.
+// to right. Each is an SF Symbol, with a level and text when it has them. A click opens the
+// popup of the macOS menu bar item each stands for, as the menu bar would; else, or for one with
+// none, it does the item's action.
 
 /// How a status item is inked; the bar picks the colours.
 public enum StatusTone: Equatable, Sendable {
@@ -15,7 +17,7 @@ public enum StatusTone: Equatable, Sendable {
   case camera
 }
 
-/// What a click on a status item does.
+/// What a click on a status item does when it opens no popup.
 public enum StatusAction: Equatable, Sendable {
   /// Opens `url`, such as a System Settings pane.
   case open(url: String)
@@ -31,16 +33,20 @@ public struct StatusItem: Equatable, Sendable {
   public let tone: StatusTone
   /// Drawn after the symbol.
   public let text: String?
+  /// The macOS menu bar item whose popup a click opens; nil for none.
+  public let menuExtra: MenuExtra?
+  /// What a click does when it opens no popup: there is none, or the item cannot be pressed.
   public let action: StatusAction?
 
   public init(
     symbol: String, level: Double? = nil, tone: StatusTone = .normal, text: String? = nil,
-    action: StatusAction? = nil
+    menuExtra: MenuExtra? = nil, action: StatusAction? = nil
   ) {
     self.symbol = symbol
     self.level = level
     self.tone = tone
     self.text = text
+    self.menuExtra = menuExtra
     self.action = action
   }
 
@@ -82,7 +88,7 @@ public enum WiFiState: Equatable, Sendable {
 
 /// What the status items show, as last read from macOS.
 public struct StatusReadings: Equatable, Sendable {
-  /// What a click opens.
+  /// What a click opens when it opens no popup.
   public static let batterySettings =
     "x-apple.systempreferences:com.apple.Battery-Settings.extension"
   public static let soundSettings = "x-apple.systempreferences:com.apple.Sound-Settings.extension"
@@ -137,14 +143,20 @@ public struct StatusReadings: Equatable, Sendable {
   /// The items, left to right.
   public var items: [StatusItem] {
     var items: [StatusItem] = []
-    if microphone { items.append(StatusItem(symbol: "mic.fill", tone: .microphone)) }
-    if camera { items.append(StatusItem(symbol: "video.fill", tone: .camera)) }
+    // Control Center lists the apps using them, as a click on macOS's own dots shows
+    if microphone {
+      items.append(StatusItem(symbol: "mic.fill", tone: .microphone, menuExtra: .controlCenter))
+    }
+    if camera {
+      items.append(StatusItem(symbol: "video.fill", tone: .camera, menuExtra: .controlCenter))
+    }
     if let tailscaleApp {
       // Tailscale's own logo is a grid of dots: filled while connected
       items.append(
         StatusItem(
           symbol: tailscaleConnected ? "circle.grid.3x3.fill" : "circle.grid.3x3",
-          tone: tailscaleConnected ? .normal : .dim, action: .launch(bundleId: tailscaleApp)))
+          tone: tailscaleConnected ? .normal : .dim, menuExtra: .app(bundleId: tailscaleApp),
+          action: .launch(bundleId: tailscaleApp)))
     }
     if wired {
       items.append(StatusItem(symbol: "cable.connector", action: .open(url: Self.networkSettings)))
@@ -152,14 +164,18 @@ public struct StatusReadings: Equatable, Sendable {
     // On Ethernet, Wi-Fi shows only while connected
     switch wiFi {
     case .connected:
-      items.append(StatusItem(symbol: "wifi", action: .open(url: Self.wiFiSettings)))
+      items.append(
+        StatusItem(symbol: "wifi", menuExtra: .wiFi, action: .open(url: Self.wiFiSettings)))
     case .disconnected where !wired:
       items.append(
         StatusItem(
-          symbol: "wifi.exclamationmark", tone: .warn, action: .open(url: Self.wiFiSettings)))
+          symbol: "wifi.exclamationmark", tone: .warn, menuExtra: .wiFi,
+          action: .open(url: Self.wiFiSettings)))
     case .off where !wired:
       items.append(
-        StatusItem(symbol: "wifi.slash", tone: .dim, action: .open(url: Self.wiFiSettings)))
+        StatusItem(
+          symbol: "wifi.slash", tone: .dim, menuExtra: .wiFi,
+          action: .open(url: Self.wiFiSettings)))
     default:
       break
     }
@@ -168,7 +184,7 @@ public struct StatusReadings: Equatable, Sendable {
       items.append(
         StatusItem(
           symbol: silent ? "speaker.slash.fill" : "speaker.wave.3.fill",
-          level: silent ? nil : output.volume, tone: silent ? .dim : .normal,
+          level: silent ? nil : output.volume, tone: silent ? .dim : .normal, menuExtra: .sound,
           action: .open(url: Self.soundSettings)))
     }
     if let battery {
@@ -176,7 +192,8 @@ public struct StatusReadings: Equatable, Sendable {
         StatusItem(
           symbol: Self.batterySymbol(battery),
           tone: !battery.onPower && battery.percent <= 20 ? .warn : .normal,
-          text: "\(battery.percent)%", action: .open(url: Self.batterySettings)))
+          text: "\(battery.percent)%", menuExtra: .battery,
+          action: .open(url: Self.batterySettings)))
     }
     return items
   }
