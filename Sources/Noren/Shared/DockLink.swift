@@ -40,6 +40,13 @@ final class DockLink {
     sender.connect()
   }
 
+  /// Turns the payload's engine path off, after every frame handed before, and returns once it
+  /// has: every window it hid shows as it is. Before noren starts afresh in its own process,
+  /// whose end the payload would otherwise never see.
+  func stop() {
+    sender.stop()
+  }
+
   /// Hands the payload one display frame, after every frame handed before.
   func send(_ frame: Frame) {
     guard !frame.isEmpty else { return }
@@ -176,6 +183,17 @@ nonisolated private final class FrameSender: @unchecked Sendable {
 
   func connect() {
     queue.async { [self] in _ = engine() }
+  }
+
+  func stop() {
+    queue.sync {
+      var pid: Int32 = 0
+      if let port {
+        _ = send(.engine, Data(bytes: &pid, count: MemoryLayout<Int32>.size), through: port)
+      }
+      port = nil
+      ready = nil
+    }
   }
 
   /// Turns the engine path on afresh, in a payload that has just loaded: `reached` hears true

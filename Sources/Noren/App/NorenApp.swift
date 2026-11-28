@@ -81,6 +81,9 @@ final class NorenApp {
     }
     log.info("the config changed; starting afresh")
     guard let executable = Bundle.main.executablePath else { return }
+    // The same process goes on, so the Dock would keep hiding windows the new start may never
+    // find; it shows them all, and the new start hides what it places out of view
+    dock?.stop()
     execv(executable, CommandLine.unsafeArgv)
     Problems.report(
       "noren could not start afresh with its new config: \(String(cString: strerror(errno)))")
