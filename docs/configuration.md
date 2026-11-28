@@ -113,6 +113,10 @@ It needs noren allowed Accessibility, which it asks for when it starts, and Inpu
 touchscreen. A click with the key held over a window no longer reaches the app (with Ctrl: no
 right-click).
 
+Dragging the gap between two tiled windows, with no key held, resizes the column left of it, or
+the window above it; where gaps cross, both ways when one window has both edges. Over a gap the
+pointer turns into a resize arrow.
+
 ## `[displays]`
 
 | Key | Default | |

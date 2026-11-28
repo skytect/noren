@@ -22,6 +22,21 @@ import Testing
     #expect(layout.displays[0].workspaces[0].windows == [1, 2])
   }
 
+  @Test func `a window is held while it or its edges are dragged, and let go after`() {
+    var layout = twoColumns()
+
+    layout.apply(.beginMove(2, at: CGPoint(x: 700, y: 400)), at: rest)
+    let moving = layout.heldWindow
+    layout.apply(.endMove, at: rest)
+    layout.apply(.beginResize(1, edges: .right), at: rest)
+    let resizing = layout.heldWindow
+    layout.apply(.endResize, at: rest)
+
+    #expect(moving == 2)
+    #expect(resizing == 1)
+    #expect(layout.heldWindow == nil)
+  }
+
   @Test func `a short drag let go puts the window back in its place`() {
     var layout = twoColumns()
     layout.apply(.beginMove(2, at: CGPoint(x: 700, y: 400)), at: rest)

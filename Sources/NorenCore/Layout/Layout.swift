@@ -409,7 +409,7 @@ public struct Layout: Equatable, Sendable, Codable {
   }
 
   /// The nearest display whose centre lies that way from the focused display's centre.
-  private func display(toward direction: Direction) -> Int? {
+  public func display(toward direction: Direction) -> Int? {
     guard !displays.isEmpty else { return nil }
     let from = focusedDisplayValue.spec.frame
     let candidates = displays.indices.filter { index in

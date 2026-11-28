@@ -3,6 +3,11 @@
 // an action noren has no command for yet is no action, and is reported where it is bound. noren's
 // own commands around the layout (special, pin, ...) keep their Request words (RequestCommand);
 // `resize`, which went to AeroSpace before, is an action here.
+//
+// A few go past niri's, for keys that crossed displays on AeroSpace: the `...-or-monitor-...`
+// actions go on to the display that way once there is no column, window or workspace left that
+// way, and `focus-workspace` and `move-column-to-workspace` take a display as well as a number
+// (the first display whose name has it in, any case, as AeroSpace matches monitors).
 import CoreGraphics
 
 extension Command {
@@ -20,24 +25,105 @@ extension Command {
       self = command
       return
     }
-    guard arguments.count == 1, let argument = arguments.first else { return nil }
-    switch name {
-    case "focus-workspace":
-      guard let index = Int(argument), index >= 1 else { return nil }
-      self = .layout(.focusWorkspace(index - 1))
-    case "move-column-to-workspace":
-      guard let index = Int(argument), index >= 1 else { return nil }
-      self = .layout(.moveToWorkspace(index - 1))
-    case "mode":
-      self = .setMode(argument)
+    if arguments.isEmpty, let (direction, moves) = Self.crossing[name] {
+      self = Self.crossing(direction, moves: moves, in: model)
+      return
+    }
+    if arguments.isEmpty, let (forward, carrying) = Self.steps[name] {
+      guard let command = Command(.stepWorkspace(forward: forward, carrying: carrying), in: model)
+      else { return nil }
+      self = command
+      return
+    }
+    switch (name, arguments.count) {
+    case ("focus-workspace", 1), ("move-column-to-workspace", 1):
+      guard let index = Int(arguments[0]), index >= 1 else { return nil }
+      self = .layout(
+        name == "focus-workspace" ? .focusWorkspace(index - 1) : .moveToWorkspace(index - 1))
+    case ("focus-workspace", 2), ("move-column-to-workspace", 2):
+      guard let index = Int(arguments[0]), index >= 1,
+        let workspace = Self.workspace(index - 1, onDisplayNamed: arguments[1], in: model)
+      else { return nil }
+      if name == "focus-workspace" {
+        self = .focusWorkspace(workspace)
+      } else {
+        guard let window = model.layout.focusedWindow else { return nil }
+        self = .moveWindowToWorkspace(window, workspace)
+      }
+    case ("mode", 1):
+      self = .setMode(arguments[0])
     default:
       return nil
     }
   }
 
+  /// The actions that go on to the next display at the edge: which way, and whether they carry
+  /// the focused window
+  private static let crossing: [String: (Direction, moves: Bool)] = [
+    "focus-column-or-monitor-left": (.left, false),
+    "focus-column-or-monitor-right": (.right, false),
+    "focus-window-or-workspace-or-monitor-up": (.up, false),
+    "focus-window-or-workspace-or-monitor-down": (.down, false),
+    "move-column-left-or-to-monitor-left": (.left, true),
+    "move-column-right-or-to-monitor-right": (.right, true),
+    "move-window-up-or-to-workspace-up-or-to-monitor-up": (.up, true),
+    "move-window-down-or-to-workspace-down-or-to-monitor-down": (.down, true),
+  ]
+
+  /// The actions that step to the workspace above or below: whether down, and whether the focused
+  /// column goes along
+  private static let steps: [String: (forward: Bool, carrying: Bool)] = [
+    "focus-workspace-up": (false, false),
+    "focus-workspace-down": (true, false),
+    "move-column-to-workspace-up": (false, true),
+    "move-column-to-workspace-down": (true, true),
+  ]
+
+  /// Within the focused workspace while there is a column (left, right) or window (up, down) that
+  /// way; up and down then go on through the workspaces, up as far as the top one and down as far
+  /// as the last with windows; past those, to the display that way if there is one.
+  private static func crossing(_ direction: Direction, moves: Bool, in model: Model) -> Command {
+    let within: LayoutCommand = moves ? .move(direction) : .focus(direction)
+    let layout = model.layout
+    guard layout.displays.indices.contains(layout.focusedDisplay),
+      layout.display(toward: direction) != nil
+    else { return .layout(within) }
+    let display = layout.displays[layout.focusedDisplay]
+    let workspace = display.workspaces[display.activeWorkspace]
+    let column =
+      workspace.columns.indices.contains(workspace.activeColumn)
+      ? workspace.columns[workspace.activeColumn] : nil
+    let atEdge: Bool
+    switch direction {
+    case .left: atEdge = workspace.activeColumn <= 0
+    case .right: atEdge = workspace.activeColumn >= workspace.columns.count - 1
+    case .up: atEdge = (column?.activeTile ?? 0) <= 0 && display.activeWorkspace == 0
+    case .down:
+      let lastWithWindows = display.workspaces.lastIndex { !$0.isEmpty } ?? 0
+      atEdge =
+        (column.map { $0.activeTile >= $0.tiles.count - 1 } ?? true)
+        && display.activeWorkspace >= lastWithWindows
+    }
+    guard atEdge, !workspace.focusesFloating else { return .layout(within) }
+    return .layout(moves ? .moveToDisplay(direction) : .focusDisplay(direction))
+  }
+
+  /// Workspace `index` (from the top) of the first display whose name has `name` in it
+  private static func workspace(_ index: Int, onDisplayNamed name: String, in model: Model)
+    -> WorkspaceID?
+  {
+    let display = model.layout.displays.first {
+      $0.id.raw.localizedCaseInsensitiveContains(name)
+    }
+    guard let workspaces = display?.workspaces, workspaces.indices.contains(index) else {
+      return nil
+    }
+    return workspaces[index].id
+  }
+
   /// Whether `name` is an action's name, whatever its arguments and whatever is focused
   public static func isAction(_ name: String) -> Bool {
-    plain[name] != nil
+    plain[name] != nil || crossing[name] != nil || steps[name] != nil
       || ["focus-workspace", "move-column-to-workspace", "mode", "resize"].contains(name)
   }
 

@@ -211,6 +211,12 @@ extension Layout {
   /// The window being dragged, while one is.
   public var movingWindow: WindowID? { interactiveMove?.window }
 
+  /// The window the pointer holds: being dragged, or its edges being dragged.
+  public var heldWindow: WindowID? {
+    movingWindow
+      ?? displays.lazy.flatMap(\.workspaces).compactMap { $0.resize?.window }.first
+  }
+
   /// The display under `point`, or the focused one when none is.
   func display(at point: CGPoint) -> Int {
     displays.firstIndex { $0.spec.frame.contains(point) } ?? focusedDisplay
