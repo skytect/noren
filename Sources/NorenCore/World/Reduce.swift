@@ -155,7 +155,10 @@ extension Model {
     case .moved, .resized:
       guard windows[fact.window] != nil else { return }
       windows[fact.window]?.actual = fact.frame
-      if isPlaced(fact.window) { layout.apply(.observe(fact.window, frame: fact.frame), at: now) }
+      // A dragged window is where the drag puts it
+      guard isPlaced(fact.window), !follow(fact, now: now), layout.movingWindow != fact.window
+      else { return }
+      layout.apply(.observe(fact.window, frame: fact.frame), at: now)
     case .created:
       if windows[fact.window] != nil {
         windows[fact.window]?.opened = true
@@ -264,7 +267,41 @@ extension Model {
       layout.apply(.beginResize(window, edges: edges), at: now)
     case .resizeTracked(let delta, let time): layout.trackResize(by: delta, at: time)
     case .resizeEnded: layout.apply(.endResize, at: now)
+    case .pressed(let point): press = Press(point: point)
+    case .released:
+      if press?.follows != nil { layout.apply(.endMove, at: now) }
+      press = nil
     }
+  }
+
+  // MARK: Dragging
+
+  /// Follows a move the window server made of a window held by a press: its title bar is
+  /// dragged, so the Layout moves it as niri's interactive move does, the pointer where the press
+  /// holds it. False when the move is no such drag: the window was not still where the Layout put
+  /// it, it changed size (an edge dragged), or the press is elsewhere.
+  private mutating func follow(_ fact: WindowFact, now: Double) -> Bool {
+    guard var press else { return false }
+    if press.follows == fact.window {
+      layout.trackMove(to: fact.frame.origin + press.grip, at: now)
+      return true
+    }
+    guard press.follows == nil, layout.movingWindow == nil,
+      let placed = layout.placements(at: now).first(where: { $0.window == fact.window }),
+      placed.isVisible, placed.frame == placed.target,
+      abs(fact.frame.width - placed.target.width) < 1,
+      abs(fact.frame.height - placed.target.height) < 1,
+      hypot(fact.frame.minX - placed.target.minX, fact.frame.minY - placed.target.minY) >= 2
+    else { return false }
+    // A finger's place is unknown: it holds the title bar, so its middle stands in
+    let point = press.point ?? CGPoint(x: placed.target.midX, y: placed.target.minY + 10)
+    guard placed.target.contains(point) else { return false }
+    press.follows = fact.window
+    press.grip = CGVector(dx: point.x - placed.target.minX, dy: point.y - placed.target.minY)
+    self.press = press
+    layout.apply(.beginMove(fact.window, at: point), at: now)
+    layout.trackMove(to: fact.frame.origin + press.grip, at: now)
+    return true
   }
 
   // MARK: Sizes
@@ -320,6 +357,12 @@ extension Model {
 
   public func isFloating(_ window: WindowID) -> Bool {
     layout.placements(at: 0).contains { $0.window == window && $0.isFloating }
+  }
+}
+
+extension CGPoint {
+  fileprivate static func + (point: CGPoint, offset: CGVector) -> CGPoint {
+    CGPoint(x: point.x + offset.dx, y: point.y + offset.dy)
   }
 }
 

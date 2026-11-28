@@ -148,6 +148,47 @@ extension Workspace {
     return frame
   }
 
+  /// Scrolls the view while a dragged window is held at `x` (in the display's view) near either
+  /// edge of the working area, and stops it elsewhere.
+  mutating func edgeScroll(pointerX x: Double, _ context: LayoutContext) {
+    let area = context.area
+    let now = context.now
+    let width = area.work.width
+    let inside = min(max(x - area.work.minX, 0), width)
+    let zone = min(EdgeScroll.zone, width / 2)
+    let depth =
+      zone < 0.01
+      ? 0
+      : inside < zone
+        ? -(zone - inside) / zone : width - inside < zone ? (zone - (width - inside)) / zone : 0
+    guard depth != 0, !columns.isEmpty else {
+      stopEdgeScroll(now)
+      return
+    }
+    // The strip's bounds, against the active column (niri scrolling.rs:3236-3262)
+    let xs = columnXs(area)
+    let activeX = xs[activeColumn]
+    let last = columns.count - 1
+    let leftmost = -width - activeX
+    let rightmost = xs[last] + columns[last].resolvedWidth(area) - area.work.minX - activeX
+    let current = view.current(at: now)
+    let since: Double
+    if case .edgeScrolling(let scroll) = view {
+      since = max(scroll.since, now)
+    } else {
+      since = now + EdgeScroll.delay
+    }
+    view = .edgeScrolling(
+      EdgeScroll(
+        from: current, since: since, speed: depth * EdgeScroll.maxSpeed,
+        lower: min(leftmost, rightmost, current), upper: max(leftmost, rightmost, current)))
+  }
+
+  /// Stops an edge scroll where it has got to.
+  mutating func stopEdgeScroll(_ now: Double) {
+    if case .edgeScrolling(let scroll) = view { view = .still(scroll.value(at: now)) }
+  }
+
   /// Puts a dragged tile in at `position`, focused.
   mutating func drop(
     _ tile: Tile, width: ColumnWidth, at position: InsertPosition, _ context: LayoutContext
@@ -209,8 +250,31 @@ extension Layout {
     guard var move = interactiveMove else { return }
     move.pointer = point
     interactiveMove = move
-    guard move.lifted == nil, move.distance >= InteractiveMove.startDistance else { return }
-    changing(at: time) { layout in layout.lift(now: time) }
+    if move.lifted == nil && move.distance >= InteractiveMove.startDistance {
+      changing(at: time) { layout in layout.lift(now: time) }
+    }
+    followEdges(at: time)
+  }
+
+  /// Scrolls the shown workspace under a lifted, tiling drag when the pointer is near its edge,
+  /// and stops every other workspace's edge scroll.
+  private mutating func followEdges(at now: Double) {
+    let move = interactiveMove
+    var scrolled: (display: Int, workspace: Int)?
+    if let move, move.lifted != nil, !move.floats {
+      let d = display(at: move.pointer)
+      scrolled = (d, displays[d].activeWorkspace)
+    }
+    for d in displays.indices {
+      for w in displays[d].workspaces.indices {
+        if let scrolled, scrolled == (d, w), let move {
+          let x = move.pointer.x - displays[d].spec.frame.minX
+          displays[d].workspaces[w].edgeScroll(pointerX: x, context(d, now))
+        } else {
+          displays[d].workspaces[w].stopEdgeScroll(now)
+        }
+      }
+    }
   }
 
   /// Takes the dragged window out of its workspace.
@@ -234,6 +298,7 @@ extension Layout {
   mutating func endMove(now: Double) {
     guard let move = interactiveMove else { return }
     interactiveMove = nil
+    followEdges(at: now)
     guard let lifted = move.lifted else { return }
     let d = display(at: move.pointer)
     focusedDisplay = d
@@ -258,6 +323,7 @@ extension Layout {
   mutating func toggleFloating(now: Double) {
     if interactiveMove != nil {
       interactiveMove?.floats.toggle()
+      followEdges(at: now)
       return
     }
     guard !displays.isEmpty else { return }

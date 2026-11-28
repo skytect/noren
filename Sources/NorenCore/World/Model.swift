@@ -33,9 +33,26 @@ public struct Model: Equatable, Sendable {
   public var requestedSizes: [WindowID: CGSize] = [:]
   /// Numbers size requests, so an app's answer to an older one is dropped
   public var sizeGeneration: UInt64 = 0
+  /// The button or a finger is down
+  public var press: Press?
 
   public init(layout: Layout) {
     self.layout = layout
+  }
+}
+
+/// The mouse's left button or a finger, held down.
+public struct Press: Equatable, Sendable {
+  /// Where it went down; nil for a finger, whose place macOS tells no app
+  public var point: CGPoint?
+  /// A window the window server moves under the press, by its title bar: the Layout moves it as
+  /// a drag
+  public var follows: WindowID?
+  /// Where the press holds `follows`, from its top-left corner
+  public var grip = CGVector.zero
+
+  public init(point: CGPoint?) {
+    self.point = point
   }
 }
 
