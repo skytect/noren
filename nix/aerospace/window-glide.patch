@@ -13,10 +13,10 @@ index 807de64..80ec24f 100644
              case .tilingContainer(let container):
 diff --git a/Sources/AppBundle/layout/norenGlide.swift b/Sources/AppBundle/layout/norenGlide.swift
 new file mode 100644
-index 0000000..7e7420f
+index 0000000..a9a1c63
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenGlide.swift
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,121 @@
 +import AppKit
 +import Common
 +
@@ -28,6 +28,8 @@ index 0000000..7e7420f
 +/// to its new frame; on a workspace switch, the screen pans, the way the workspaces' order goes.
 +/// Without the payload, the frames are set as before. Nothing is told while a mouse button is down:
 +/// a window the mouse drags or resizes, and the ones making room for it, follow the pointer at once.
++/// Nor at AeroSpace's start: it puts every window on the visible workspaces, which noren then puts
++/// back where they were, and that first layout is a step on the way, not a move to watch.
 +@MainActor
 +enum NorenGlide {
 +    /// How a window gets its frame, as noren's NORFrame kind
@@ -77,7 +79,7 @@ index 0000000..7e7420f
 +        let workspace = globalFocus.workspace.name
 +        let previous = lastWorkspace
 +        lastWorkspace = workspace
-+        if !isLeftMouseButtonDown {
++        if !isLeftMouseButtonDown && !isStartup {
 +            tellPayload(gathered, direction: direction(from: previous, to: workspace))
 +        }
 +        for frame in gathered where frame.kind != .leave {

@@ -44,7 +44,8 @@ let
   # AeroSpace read the button as up and laid the dragged window back in its tile at every move;
   # noren's local.noren.drag.began and .ended notifications stand for the button meanwhile.
   # And window-glide (noren's own): the frames a layout gives windows are told to noren's Dock
-  # payload before they are set, so it can glide the windows there (Dock/glide.m).
+  # payload before they are set, so it can glide the windows there (Dock/glide.m); not at
+  # AeroSpace's start, whose layout of every window on the visible workspaces noren undoes.
   # And fast-queries (noren's own; https://github.com/nikitabobko/AeroSpace/issues/104): list-* and
   # config answer from the model as it is, without the refresh session every other command runs, so
   # noren's queries after each event no longer hold up the next key's command.
@@ -56,6 +57,9 @@ let
   # macOS last had key, not the one asked for, often one on the other monitor, and AeroSpace
   # followed it there; with more than one monitor the asked-for window is now keyed by its id, as
   # yabai does.
+  # And serve-after-startup (noren's own): the socket answered before AeroSpace had found the
+  # windows at its start, so a client connecting then listed only some, and was told of the rest
+  # as windows just opened; it now answers once every window is in the model.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
@@ -65,6 +69,7 @@ let
     ./fast-queries.patch
     ./lazy-unbind-stack.patch
     ./key-window.patch
+    ./serve-after-startup.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),
