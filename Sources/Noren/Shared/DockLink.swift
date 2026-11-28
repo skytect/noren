@@ -12,19 +12,26 @@
 // hears `dockReady` and sends every window anew, and `dockGone` while the payload is not there.
 //
 // Only one part may hold noren's port for the payload's messages: this one in the niri mode, Appear
-// in the AeroSpace mode.
+// in the AeroSpace mode. This one opens it as it is made, before Appear starts.
 import AppKit
 import NorenCore
 import NorenPrivate
 import os
 
-final class DockLink {
+final class DockLink: Part {
   private let deliver: @MainActor (Event) -> Void
   private let sender: FrameSender
   private var factsPort: CFMessagePort?
   /// Each window's frame as the window server last said, to tell a move from a resize
   private var frames: [WindowID: CGRect] = [:]
   private let log = Logger(subsystem: "local.noren", category: "dock")
+
+  /// Links `world` to the Dock payload: its frames go to the payload, and the window server's
+  /// facts come back to it as events.
+  convenience init(world: World) {
+    self.init(deliver: { [unowned world] in world.handle($0) })
+    world.commit = { [unowned self] in send($0) }
+  }
 
   /// Starts hearing facts and reaching the payload; `deliver` gets every event, on the main actor.
   init(deliver: @escaping @MainActor (Event) -> Void) {

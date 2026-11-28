@@ -4,7 +4,8 @@ import NorenCore
 /// The parts `config` turns on, in the order they start and are handed each event: the
 /// Objective-C noren's order, with Appear last (see below).
 func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any Part] {
-  var parts: [any Part] = []
+  // The World's line to the Dock payload, first: it holds noren's port for the payload's messages
+  var parts: [any Part] = [DockLink(world: world)]
   // Parts that reach one another do so through closures over these, so any of them can be off
   // Made last, below
   var appear: Appear?
