@@ -57,7 +57,7 @@ alt-ctrl-k = 'exec-and-forget noren resize up'
 alt-ctrl-j = 'exec-and-forget noren resize down'
 
 # Close the window, float or tile it, fill the screen with it
-alt-q = 'close'
+alt-q = 'exec-and-forget noren close'
 alt-esc = 'layout floating tiling'
 alt-f = 'fullscreen'
 alt-slash = 'layout tiles horizontal vertical'

@@ -93,12 +93,15 @@ every part runs with its defaults.
 ## Commands
 
 The same binary runs a few one-shot commands instead of the app: `noren sidecar` (connect or
-disconnect an iPad as a screen), `noren lock` (lock the screen), `noren display-mode` (list or
-change the built-in screen's size), `noren resize` (move the edge an arrow points at),
-`noren special` and `noren pin` (the special workspace and pinned windows), `noren hints` (a letter
-on each window, typed to focus it), `noren overview` (every workspace with windows, to go to one),
-`noren workspace next|prev` (the next workspace with windows) and `noren keys` (the running
-AeroSpace's bindings as a cheat sheet). Any other argument prints the usage.
+disconnect an iPad as a screen), `noren lock` (lock the screen), `noren displays-off` (put the
+displays to sleep), `noren display-mode` (list or change the built-in screen's size),
+`noren resize` (move the edge an arrow points at), `noren close` (close the focused window,
+quitting the apps `[close]` names with their last window), `noren special` and `noren pin` (the
+special workspace and pinned windows), `noren hints` (a letter on each window, typed to focus
+it), `noren overview` (every workspace with windows, to go to one), `noren workspace next|prev`
+(the next workspace with windows), `noren keys` (the running AeroSpace's bindings as a cheat
+sheet) and `noren wallpaper make` (a dynamic wallpaper that changes with the time of day). Any
+other argument prints the usage.
 
 ## The Dock payload
 

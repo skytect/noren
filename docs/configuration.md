@@ -59,7 +59,16 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[bat
 
 | Key | Default | |
 | --- | --- | --- |
-| `close-bindings` | worked out | AeroSpace bindings that close a window, such as `["alt-q"]`; by default those AeroSpace's config binds to `close` |
+| `close-bindings` | worked out | AeroSpace bindings that close a window, such as `["alt-q"]`; by default those AeroSpace's config binds to `close` or to `exec-and-forget noren close` |
+
+## `[close]`
+
+What `noren close` does, the command noren's AeroSpace config binds to Alt+Q. It closes the
+focused window, as AeroSpace's `close` does.
+
+| Key | Default | |
+| --- | --- | --- |
+| `quit-apps` | `[]` | Bundle ids of apps that quit when their last window closes, instead of running on with none, such as `["com.example.chat"]`. Also for an app that refuses a plain close of its one window |
 
 ## `[border]`
 
@@ -133,6 +142,11 @@ Each `[[displays.place]]` has:
   `top`, `bottom` or `center` with `left` and `right`. The default is `center`.
 
 A display that is connected and out of place is moved back after any change to the screens.
+
+`noren wallpaper make OUT.heic HH:MM=IMAGE...` makes a dynamic wallpaper from images of one
+size: each image shows from its time until the next, the last until the first the next day.
+With the appearance instead of the time, Light shows the image of noon and Dark the one of
+midnight.
 
 The bar paints the wallpaper under itself, over the menu bar. For a dynamic wallpaper that
 changes with the time of day, it paints the frame macOS shows at the time; one that follows the

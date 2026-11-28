@@ -6,6 +6,8 @@
 //   noren sidecar list          the iPads Sidecar can use, marking connected ones
 //   noren lock                  locks the screen at once, as Lock Screen in the Apple menu does
 //   noren lock check            only looks the lock function up (exit 0 when it is there)
+//   noren displays-off          puts every display to sleep, once hands are off the keys
+//   noren displays-off check    only looks the display sleep function up
 //   noren display-mode          lists the sizes the built-in screen offers ("Looks like" in
 //                               Displays settings), marking the current one
 //   noren display-mode W H      changes to that size, in points (the sharpest mode of that size,
@@ -21,6 +23,10 @@
 //   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
 //                               way ARROW (left, right, up, down) points, by POINTS (20)
 //   noren keys                  the running AeroSpace's bindings, as a cheat sheet
+//   noren close                 closes the focused window; an app in [close] quit-apps quits
+//                               instead when that was its last window
+//   noren wallpaper make OUT.heic HH:MM=IMAGE...  a dynamic wallpaper, each image shown from its
+//                               time until the next
 import Foundation
 import NorenCore
 
@@ -29,6 +35,7 @@ enum Commands {
     usage: noren                                    (the app)
            noren sidecar [list]
            noren lock [check]
+           noren displays-off [check]
            noren display-mode [WIDTH HEIGHT]
            noren resize left|right|up|down [POINTS]
            noren special [send]
@@ -37,6 +44,8 @@ enum Commands {
            noren overview
            noren workspace next|prev [move]
            noren keys
+           noren close
+           noren wallpaper make OUT.heic HH:MM=IMAGE...
     """
 
   /// Runs the command `name` with `arguments`, and returns its exit status.
@@ -44,9 +53,12 @@ enum Commands {
     switch name {
     case "sidecar": Sidecar.run(arguments)
     case "lock": Lock.run(arguments)
+    case "displays-off": DisplaysOff.run(arguments)
     case "display-mode": DisplayModeCommand.run(arguments)
     case "resize": Resize.run(arguments)
     case "keys": Keys.run(arguments)
+    case "close": Close.run(arguments)
+    case "wallpaper": WallpaperCommand.run(arguments)
     case "special", "pin", "hints", "overview", "workspace": post([name] + arguments)
     default: fail(usage, status: 2)
     }

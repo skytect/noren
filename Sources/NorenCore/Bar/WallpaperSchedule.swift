@@ -1,6 +1,8 @@
 // A dynamic wallpaper's frames by the time of day. macOS reads the schedule from the first image of
 // the wallpaper's HEIC file, as the XMP tag apple_desktop:h24: a base64 binary property list,
-// {ti: [{t: when the frame starts, as a fraction of the day, i: the frame's image index}]}.
+// {ti: [{t: when the frame starts, as a fraction of the day, i: the frame's image index}],
+// ap: {l: the frame for Light appearance, d: the frame for Dark}}. macOS's own wallpapers have
+// `ap` too, for when the wallpaper follows the appearance instead of the time.
 import Foundation
 
 /// The frames of a wallpaper that changes with the time of day, each from its start until the
@@ -9,18 +11,40 @@ public struct WallpaperSchedule: Equatable, Sendable {
   public struct Change: Equatable, Sendable {
     public let start: Double
     public let frame: Int
+
+    public init(start: Double, frame: Int) {
+      self.start = start
+      self.frame = frame
+    }
   }
 
   /// In order of start; never empty
   public let changes: [Change]
 
+  /// The schedule of `changes`, or nil when there are none.
+  public init?(changes: [Change]) {
+    guard !changes.isEmpty else { return nil }
+    self.changes = changes.sorted { $0.start < $1.start }
+  }
+
   /// The schedule in an apple_desktop:h24 tag's value, or nil when it holds none.
   public init?(h24 value: String) {
     guard let data = Data(base64Encoded: value),
-      let list = try? PropertyListDecoder().decode(List.self, from: data),
-      !list.ti.isEmpty
+      let list = try? PropertyListDecoder().decode(List.self, from: data)
     else { return nil }
-    changes = list.ti.map { Change(start: $0.t, frame: $0.i) }.sorted { $0.start < $1.start }
+    self.init(changes: list.ti.map { Change(start: $0.t, frame: $0.i) })
+  }
+
+  /// The schedule as an apple_desktop:h24 tag's value. For the appearance, Light is the frame
+  /// shown at noon and Dark the one shown at midnight.
+  public var h24: String {
+    let list = List(
+      ti: changes.map { List.Time(t: $0.start, i: $0.frame) },
+      ap: List.Appearance(l: frame(at: 0.5), d: frame(at: 0)))
+    let encoder = PropertyListEncoder()
+    encoder.outputFormat = .binary
+    // Plain numbers and arrays always encode
+    return try! encoder.encode(list).base64EncodedString()
   }
 
   /// The frame shown at `time`: the last to start by then, or before the day's first start,
@@ -34,11 +58,16 @@ public struct WallpaperSchedule: Equatable, Sendable {
     changes.first { $0.start > time }?.start ?? changes[0].start + 1
   }
 
-  private struct List: Decodable {
-    struct Time: Decodable {
+  private struct List: Codable {
+    struct Time: Codable {
       let t: Double
       let i: Int
     }
+    struct Appearance: Codable {
+      let l: Int
+      let d: Int
+    }
     let ti: [Time]
+    let ap: Appearance?
   }
 }

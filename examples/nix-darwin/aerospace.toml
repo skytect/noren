@@ -124,9 +124,9 @@ f13 = 'exec-and-forget open -g -b cc.ffitch.shottr shottr://grab/area'
 # All possible keys: https://nikitabobko.github.io/AeroSpace/guide#key-mapping
 # All possible commands: https://nikitabobko.github.io/AeroSpace/commands
 
-# Closes the window (script in home.nix); noren keeps focus on the workspace if it was the last
-# window there (its stay part, told about this binding by stay.close-bindings)
-ctrl-q = 'exec-and-forget @home@/.local/bin/aerospace-close'
+# Closes the window, quitting the apps close.quit-apps names (home.nix) with their last window;
+# noren keeps focus on the workspace if it was the last window there
+ctrl-q = 'exec-and-forget @profile@/bin/noren close'
 
 # Across workspaces
 ctrl-1 = 'workspace 1'
