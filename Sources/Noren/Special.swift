@@ -1,9 +1,9 @@
 // The special workspace (NorenCore/SpecialWorkspace), Hyprland's scratchpad: `noren special`
 // brings the windows of the AeroSpace workspace "special" over the focused workspace, floating,
 // centred on the screen under the pointer, the first focused, with the rest of the screen dimmed;
-// again, or going to another workspace, puts them back. `noren special send` puts the focused
-// window in it (floating, hidden at once when the special windows are not showing), or, for one of
-// the special windows showing, takes it back out, tiled where it is.
+// again, going to another workspace, or closing the last of them puts them back. `noren special
+// send` puts the focused window in it and shows the special workspace with it, or, for one of the
+// special windows showing, takes it back out, tiled where it is.
 //
 // The windows show at once: it is a key pressed many times a day. Only the dimming fades, briefly,
 // so the change reads as one; it sits at the normal level, one sublevel under the floating windows
@@ -48,10 +48,15 @@ final class Special: Part {
   }
 
   func handle(_ event: AeroSpaceEvent) {
-    guard case .focusedWorkspaceChanged(let workspace, _) = event, let shown,
-      workspace != shown.workspace
-    else { return }
-    next { [self] in await hide() }
+    guard shown != nil else { return }
+    switch event {
+    case .focusedWorkspaceChanged(let workspace, _) where workspace != shown?.workspace:
+      next { [self] in await hide() }
+    case .focusChanged:
+      // A window closing moves the focus: the last special window closed ends the showing
+      next { [self] in await forgetClosed() }
+    default: break
+    }
   }
 
   private func next(_ work: @escaping () async -> Void) {
@@ -61,26 +66,48 @@ final class Special: Part {
     }
   }
 
-  private func show() async {
+  /// Brings the special windows over the focused workspace, with `adding` (already on it) joining
+  /// them last and focused
+  private func show(adding: ListedWindow? = nil) async {
     do {
-      let windows = try await aeroSpace.run(
+      let special = try await aeroSpace.run(
         [
           "list-windows", "--workspace", SpecialWorkspace.name, "--json", "--format",
           ListedWindow.format,
         ], as: [ListedWindow].self)
-      guard !windows.isEmpty else { return }
+      let windows = special + (adding.map { [$0] } ?? [])
+      guard let focus = adding ?? windows.first else { return }
       let workspace = try await focusedWorkspace()
-      for window in windows {
+      for window in special {
         try await move(window.id, to: workspace)
+      }
+      for window in windows {
         _ = try await aeroSpace.run(["layout", "--window-id", String(window.id), "floating"])
       }
       shown = (windows.map(\.id), workspace)
       await place(windows)
-      _ = try await aeroSpace.run(["focus", "--window-id", String(windows[0].id)])
+      _ = try await aeroSpace.run(["focus", "--window-id", String(focus.id)])
       dim.show(on: Self.screenUnderPointer())
     } catch {
       log.error("could not show the special workspace: \(error, privacy: .public)")
     }
+  }
+
+  /// Forgets the special windows showing that closed, and ends the showing when none is left
+  private func forgetClosed() async {
+    guard var showing = shown else { return }
+    do {
+      let open = Set(
+        try await aeroSpace.run(["list-windows", "--all", "--format", "%{window-id}"])
+          .split(whereSeparator: \.isNewline).compactMap { UInt32($0) })
+      showing.windows.removeAll { !open.contains($0) }
+    } catch {
+      log.error("could not read the windows open: \(error, privacy: .public)")
+      return
+    }
+    guard showing.windows.count != shown?.windows.count else { return }
+    shown = showing.windows.isEmpty ? nil : showing
+    if shown == nil { dim.hide() }
   }
 
   private func hide() async {
@@ -119,8 +146,8 @@ final class Special: Part {
           await place([focused], from: showing.windows.count - 1)
         }
       } else {
-        _ = try await aeroSpace.run(["layout", "--window-id", id, "floating"])
-        try await move(focused.id, to: SpecialWorkspace.name)
+        // Into it, and the special workspace shows with it
+        await show(adding: focused)
       }
     } catch {
       log.error("could not send the window to the special workspace: \(error, privacy: .public)")
