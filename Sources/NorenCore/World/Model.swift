@@ -23,6 +23,12 @@ public struct Model: Equatable, Sendable {
   public var focusedWindow: WindowID?
   /// The key binding mode, "main" unless a binding switched it
   public var mode = "main"
+  /// The overview is open
+  public var overviewShown = false
+  /// The size each window was last asked to take, so each is asked once per change
+  public var requestedSizes: [WindowID: CGSize] = [:]
+  /// Numbers size requests, so an app's answer to an older one is dropped
+  public var sizeGeneration: UInt64 = 0
 
   public init(layout: Layout) {
     self.layout = layout
