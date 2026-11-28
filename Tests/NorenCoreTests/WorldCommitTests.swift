@@ -70,14 +70,32 @@ import Testing
     #expect(done == [WindowOp(window: 1, covered: false)])
   }
 
-  @Test func `a hidden window is hidden once, and again only after it is forgotten`() {
+  @Test func `a window moved by someone else is moved back, one moved by the Dock is not`() {
+    var model = world(size: .zero)
+    var committer = Committer()
+    resized(&model, to: target(model).size)
+    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
+    let origin = target(model).origin
+
+    committer.observe(
+      WindowFact(window: 1, kind: .moved, frame: CGRect(origin: origin, size: .zero)))
+    let ours = committer.ops(for: model.shown(at: 2), in: model, at: 2)
+    committer.observe(
+      WindowFact(window: 1, kind: .moved, frame: CGRect(x: 5, y: 5, width: 0, height: 0)))
+    let theirs = committer.ops(for: model.shown(at: 3), in: model, at: 3)
+
+    #expect(ours.isEmpty)
+    #expect(theirs == [WindowOp(window: 1, origin: origin)])
+  }
+
+  @Test func `a hidden window is hidden once, and again only after its app changes its tags`() {
     var model = world(size: .zero)
     var committer = Committer()
     _ = model.reduce(.command(.moveToSpecial(1)), at: 1, config: config)
 
     let first = committer.ops(for: model.shown(at: 1), in: model, at: 1)
     let second = committer.ops(for: model.shown(at: 2), in: model, at: 2)
-    committer.forget(1)
+    committer.observe(WindowFact(window: 1, kind: .tagsChanged, frame: .zero))
     let reasserted = committer.ops(for: model.shown(at: 3), in: model, at: 3)
 
     #expect(first == [WindowOp(window: 1, visible: false)])

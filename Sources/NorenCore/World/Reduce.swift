@@ -201,6 +201,13 @@ extension Model {
     case .workspaceMoved(let delta, let time): layout.trackWorkspaces(delta: delta, at: time)
     case .workspaceEnded: layout.apply(.endWorkspaceGesture, at: now)
     case .overview: overviewShown.toggle()
+    case .moveBegan(let window, let point): layout.apply(.beginMove(window, at: point), at: now)
+    case .moveTracked(let point, let time): layout.trackMove(to: point, at: time)
+    case .moveEnded: layout.apply(.endMove, at: now)
+    case .resizeBegan(let window, let edges):
+      layout.apply(.beginResize(window, edges: edges), at: now)
+    case .resizeTracked(let delta, let time): layout.trackResize(by: delta, at: time)
+    case .resizeEnded: layout.apply(.endResize, at: now)
     }
   }
 
