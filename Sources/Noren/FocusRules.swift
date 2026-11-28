@@ -1,9 +1,9 @@
 // Focus rules: commands run as focus moves into and out of matching windows (Config's
 // focus-rule), followed through each revision of the World's model. For example, a remote
 // desktop's session windows can put noren's keys in a mode that passes every key through, and the
-// keyboard remapper in a layer without its own shortcuts. A command `aerospace mode <name>`, as
-// written for noren on AeroSpace, sets the World's key binding mode; any other is run as a
-// program.
+// keyboard remapper in a layer without its own shortcuts. A command that runs noren with one of
+// its actions (`noren mode passthrough`, `noren focus-workspace 2`) is sent to the World at once,
+// in order with focus; any other is run as a program.
 //
 // When noren starts, what was run before is unknown, so every rule runs its commands for where
 // focus is: enter inside it, leave outside. Leave commands are written to be harmless when
@@ -44,12 +44,14 @@ final class FocusRules: Part {
     }
   }
 
-  /// Runs `command`: `aerospace mode <name>` sets the World's mode, anything else runs as a
-  /// program, looked up on PATH unless it is a path.
+  /// Runs `command`: noren's own action goes to the World, anything else runs as a program,
+  /// looked up on PATH unless it is a path.
   private func run(_ command: [String]) async {
     let shown = command.joined(separator: " ")
-    if command.count == 3, command[0] == "aerospace", command[1] == "mode" {
-      world.send(.setMode(command[2]))
+    if URL(fileURLWithPath: command[0]).lastPathComponent == "noren",
+      let action = Command(action: Array(command.dropFirst()), in: world.model)
+    {
+      world.send(action)
       return
     }
     let process = Process()
