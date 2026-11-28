@@ -1,0 +1,59 @@
+diff --git a/Sources/AppBundle/server.swift b/Sources/AppBundle/server.swift
+index fc7bed7..31b875c 100644
+--- a/Sources/AppBundle/server.swift
++++ b/Sources/AppBundle/server.swift
+@@ -85,20 +85,16 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit
+                 await answerToClient(exitCode: err.exitCode, stderr: err.msg)
+                 continue
+             case .cmd(let command):
++                // A query answers from the model as it is: every other command runs a refresh
++                // session (Accessibility reads, a layout of every visible workspace, a complete
++                // refresh scheduled), and clients that ask often would hold up the commands bound
++                // to keys behind theirs (https://github.com/nikitabobko/AeroSpace/issues/104)
+                 var answer: ServerAnswer =
+-                    await Result {
++                    isQuery(command)
++                    ? await runCommand(command, request)
++                    : await Result {
+                         try await runLightSession(.socketServer(command.args), token) { () throws in
+-                            let env = CmdEnv.init(
+-                                windowId: request.windowId.flattenOptional(),
+-                                workspaceName: request.workspace.flattenOptional(),
+-                            )
+-                            let cmdResult = await command.run(env, CmdStdin(request.stdin))
+-                            return ServerAnswer(
+-                                exitCode: cmdResult.exitCode.rawValue,
+-                                stdout: cmdResult.stdout.joined(separator: "\n"),
+-                                stderr: cmdResult.stderr.joined(separator: "\n"),
+-                                serverVersionAndHash: serverVersionAndHash,
+-                            )
++                            await runCommand(command, request)
+                         }
+                     }
+                     .get { err in
+@@ -116,3 +112,25 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit
+         }
+     }
+ }
++
++@MainActor
++private func runCommand(_ command: any Command, _ request: ClientRequest) async -> ServerAnswer {
++    let env = CmdEnv.init(
++        windowId: request.windowId.flattenOptional(),
++        workspaceName: request.workspace.flattenOptional(),
++    )
++    let cmdResult = await command.run(env, CmdStdin(request.stdin))
++    return ServerAnswer(
++        exitCode: cmdResult.exitCode.rawValue,
++        stdout: cmdResult.stdout.joined(separator: "\n"),
++        stderr: cmdResult.stderr.joined(separator: "\n"),
++        serverVersionAndHash: serverVersionAndHash,
++    )
++}
++
++/// Commands that only read AeroSpace's model
++private func isQuery(_ command: any Command) -> Bool {
++    command is ListWindowsCommand || command is ListWorkspacesCommand
++        || command is ListMonitorsCommand || command is ListAppsCommand
++        || command is ListModesCommand || command is ConfigCommand
++}

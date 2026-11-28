@@ -45,12 +45,16 @@ let
   # noren's local.noren.drag.began and .ended notifications stand for the button meanwhile.
   # And window-glide (noren's own): the frames a layout gives windows are told to noren's Dock
   # payload before they are set, so it can glide the windows there (Dock/glide.m).
+  # And fast-queries (noren's own; https://github.com/nikitabobko/AeroSpace/issues/104): list-* and
+  # config answer from the model as it is, without the refresh session every other command runs, so
+  # noren's queries after each event no longer hold up the next key's command.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
     ./monitor-geometry.patch
     ./external-drag.patch
     ./window-glide.patch
+    ./fast-queries.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),
