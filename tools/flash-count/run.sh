@@ -46,8 +46,11 @@ sleep 3
 sleep 2
 
 seconds=$(awk "BEGIN { print int(($switches + $slides + 2) * $pause + 5) }")
-"$here/bin/record" "$seconds" >record.log 2>record.err &
-recorder=$!
+# Through launchd in the GUI session, as the guest's `shot` does: a capture whose responsible
+# process is an ssh session asks for approval on every capture
+started=$(date +%s)
+launchctl submit -l local.noren.flash-record -- /bin/sh -c \
+  "'$here/bin/record' $seconds >'$PWD/record.log' 2>'$PWD/record.err'"
 sleep 2
 : >actions.log
 act() {
@@ -62,4 +65,6 @@ act switch focus-workspace 1
 for i in $(seq 1 "$slides"); do
   if (((i - 1) % 6 < 3)); then act slide focus-column-right; else act slide focus-column-left; fi
 done
-wait "$recorder"
+left=$((started + seconds + 2 - $(date +%s)))
+if ((left > 0)); then sleep "$left"; fi
+launchctl remove local.noren.flash-record
