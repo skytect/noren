@@ -71,8 +71,8 @@ final class Border: Part {
   private var lastFrame: CGRect?
   /// When the focused window last moved without the pointer moving it
   private var movedAt = Date.distantPast
-  /// Until when Drag counts as moving the window: it takes the mouse from every other app, so
-  /// macOS reads the button as up
+  /// Until when the pointer counts as moving the window: Drag takes the mouse from every other
+  /// app, so macOS reads the button as up, and a finger on a touchscreen presses none
   private var draggedUntil = Date.distantPast
 
   /// `isHeld` tells whether the Dock payload holds a new window hidden, or it is still fading in.
@@ -121,6 +121,11 @@ final class Border: Part {
   /// Follows a revision of the World's model: on a workspace switch the windows slide in, and the
   /// ring waits for them; any other change may move windows about.
   private func follow(_ model: Model) {
+    // A window the pointer or a finger holds (the Layout's drag or edge drag) is followed every
+    // frame, never left as one gliding
+    if model.layout.heldWindow != nil {
+      draggedUntil = Date(timeIntervalSinceNow: Self.dragMoveHold)
+    }
     let shown = model.layout.displays.map { $0.workspaces[$0.activeWorkspace].id }
     defer { shownWorkspaces = shown }
     if glides, let before = shownWorkspaces, before != shown {
@@ -136,14 +141,6 @@ final class Border: Part {
   func wake() {
     followUntil = Date(timeIntervalSinceNow: Self.followAfterEvent)
     tick()
-  }
-
-  /// Follows the window every frame for a moment, a window the pointer moves, without fitting the
-  /// ring now if it already is. Called by Drag for each move of a window it drags: it takes those
-  /// mouse events from every other app, the global monitor below included.
-  func dragged() {
-    draggedUntil = Date(timeIntervalSinceNow: Self.dragMoveHold)
-    follow()
   }
 
   /// Follows the window every frame for a moment, without fitting the ring now if it already is.
