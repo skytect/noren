@@ -54,8 +54,8 @@ public struct ListedWindow: Decodable, Equatable, Sendable {
     }
   }
 
-  /// The size AeroSpace last asked a window's app to take, and the size the app took. An app keeps
-  /// a window larger than asked at the least size it allows.
+  /// The size AeroSpace last asked a window's app to take, and the size the app settled at. An app
+  /// keeps a window larger than asked at the least size it allows.
   public struct SizeSet: Equatable, Sendable {
     public let asked: CGSize
     public let taken: CGSize

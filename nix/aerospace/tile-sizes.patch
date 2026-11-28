@@ -26,18 +26,18 @@ index 80ec24f..08c0e15 100644
  
 diff --git a/Sources/AppBundle/layout/norenTiles.swift b/Sources/AppBundle/layout/norenTiles.swift
 new file mode 100644
-index 0000000..dc1159d
+index 0000000..fdc30ae
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenTiles.swift
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,140 @@
 +import AppKit
 +import Common
 +
 +/// What noren reads of the tiles: each tiled window's place in its workspace's tree, with the rects
 +/// the last layout gave it and the containers above it (`%{window-tree-path}`), and the size AeroSpace
-+/// last asked its app to take beside the size the app took, read back once set
-+/// (`%{window-size-asked}`, `%{window-size-taken}`). An app keeps a window larger than asked at
-+/// the least size it allows. `layout-changed` goes out when the tiles on a visible workspace change,
++/// last asked its app to take beside the size the app settled at (`%{window-size-asked}`,
++/// `%{window-size-taken}`, NorenSizeReads). An app keeps a window larger than asked at the least
++/// size it allows. `layout-changed` goes out when the tiles on a visible workspace change,
 +/// and when an app keeps a window at another size than it was asked or stops doing so, so noren
 +/// (its Overflow part) reads them again only then.
 +@MainActor
@@ -70,13 +70,40 @@ index 0000000..dc1159d
 +        broadcastEvent(.layoutChanged(workspace: workspace.name))
 +    }
 +
-+    /// Notes that `window`'s app took `taken` when asked for `asked`, and tells the subscribers
-+    /// when the app keeps it at another size than asked, or no longer does
-+    static func took(_ window: Window, _ taken: CGSize, asked: CGSize) {
++    /// Reads back the size `window`'s app takes when asked for `asked`, and tells it once the app
++    /// has settled (NorenSizeReads). A reading under way for an earlier size is dropped.
++    static func read(_ window: Window, asked: CGSize) {
++        window.norenSizeReading?.task.cancel()
++        let task = Task.startUnstructured { @MainActor in
++            var reads = NorenSizeReads(asked: asked)
++            while let taken = try? await window.getAxSize(.cancellable), !Task.isCancelled {
++                switch reads.read(taken) {
++                    case .tell(let size):
++                        took(window, size, asked: asked)
++                        return
++                    case .readAgain:
++                        do { try await Task.sleep(for: NorenSizeReads.interval) } catch { return }
++                    case .unsettled:
++                        return
++                }
++            }
++        }
++        window.norenSizeReading = (asked, task)
++    }
++
++    /// Reads `window`'s size again when its app resized it, as the app may settle later than the
++    /// reading after AeroSpace's ask could wait, or change its least size
++    static func resized(_ window: Window) {
++        if let asked = window.norenSizeReading?.asked { read(window, asked: asked) }
++    }
++
++    /// Notes that `window`'s app settled at `taken` when asked for `asked`, and tells the
++    /// subscribers when the app keeps it at another size than asked, or no longer does
++    private static func took(_ window: Window, _ taken: CGSize, asked: CGSize) {
 +        let before = window.norenSizeSet
 +        window.norenSizeSet = (asked, taken)
 +        guard before?.asked != asked || before?.taken != taken,
-+              kept(taken, asked) || before.map({ kept($0.taken, $0.asked) }) == true,
++              NorenSizeReads.kept(taken, asked) || before.map({ NorenSizeReads.kept($0.taken, $0.asked) }) == true,
 +              let workspace = window.nodeWorkspace else { return }
 +        broadcastEvent(.layoutChanged(workspace: workspace.name))
 +    }
@@ -89,11 +116,6 @@ index 0000000..dc1159d
 +        "\(rect.topLeftX) \(rect.topLeftY) \(rect.width) \(rect.height)"
 +    }
 +
-+    /// Whether the app kept the window more than a point larger than asked, either way
-+    private static func kept(_ taken: CGSize, _ asked: CGSize) -> Bool {
-+        taken.width > asked.width + 1 || taken.height > asked.height + 1
-+    }
-+
 +    private static func layout(of container: TilingContainer) -> String {
 +        switch (container.layout, container.orientation) {
 +            case (.tiles, .h): LayoutCmdArgs.LayoutDescription.h_tiles.rawValue
@@ -101,6 +123,51 @@ index 0000000..dc1159d
 +            case (.accordion, .h): LayoutCmdArgs.LayoutDescription.h_accordion.rawValue
 +            case (.accordion, .v): LayoutCmdArgs.LayoutDescription.v_accordion.rawValue
 +        }
++    }
++}
++
++/// When a size an app took, read back after AeroSpace asked for one, can be told. An app may not
++/// be at the asked size yet when read: one that resizes its window after the ask returns reads its
++/// old size, which may be larger than asked though the app allows the asked one. So a read larger
++/// than asked counts only once a read `interval` later finds the same size: the app keeps the
++/// window there. A read no larger than asked is told at once, as an app is never below its least
++/// size and such a read cannot make one up. An app still changing the size after `maxReads` reads
++/// is not told of.
++struct NorenSizeReads {
++    /// How long apart the reads are: a Chromium app's window, measured, reaches an asked size on
++    /// screen within about 0.1 s
++    static let interval: Duration = .milliseconds(300)
++    static let maxReads = 8
++
++    enum Next: Equatable {
++        /// The app settled at this size
++        case tell(CGSize)
++        /// Read again `interval` later
++        case readAgain
++        /// The app kept changing the size
++        case unsettled
++    }
++
++    let asked: CGSize
++    private var last: CGSize? = nil
++    private var reads = 0
++
++    init(asked: CGSize) {
++        self.asked = asked
++    }
++
++    /// What to do after reading `taken`
++    mutating func read(_ taken: CGSize) -> Next {
++        reads += 1
++        let again = last.map { abs($0.width - taken.width) <= 1 && abs($0.height - taken.height) <= 1 } == true
++        if !Self.kept(taken, asked) || again { return .tell(taken) }
++        last = taken
++        return reads < Self.maxReads ? .readAgain : .unsettled
++    }
++
++    /// Whether the app kept the window more than a point larger than asked, either way
++    static func kept(_ taken: CGSize, _ asked: CGSize) -> Bool {
++        taken.width > asked.width + 1 || taken.height > asked.height + 1
 +    }
 +}
 diff --git a/Sources/AppBundle/model/ServerEvent.swift b/Sources/AppBundle/model/ServerEvent.swift
@@ -116,6 +183,30 @@ index f5a1abc..fab0343 100644
 +        ServerEvent(_event: .layoutChanged, workspace: workspace)
 +    }
  }
+diff --git a/Sources/AppBundle/mouse/resizeWithMouse.swift b/Sources/AppBundle/mouse/resizeWithMouse.swift
+index 02730ec..83ccde9 100644
+--- a/Sources/AppBundle/mouse/resizeWithMouse.swift
++++ b/Sources/AppBundle/mouse/resizeWithMouse.swift
+@@ -12,12 +12,17 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
+         guard let token: RunSessionGuard = .isServerEnabled else { return }
+         guard let nativeWindowId,
+               let pid,
+-              let window = Window.get(byNativeId: nativeWindowId, pid: pid),
+-              try await isManipulatedWithMouse(window)
++              let window = Window.get(byNativeId: nativeWindowId, pid: pid)
+         else {
+             scheduleCancellableCompleteRefreshSession(.ax(notif))
+             return
+         }
++        guard try await isManipulatedWithMouse(window) else {
++            // noren: resized by AeroSpace or its app, not the mouse: read the size it settles at again
++            NorenTiles.resized(window)
++            scheduleCancellableCompleteRefreshSession(.ax(notif))
++            return
++        }
+         resizeWithMouseTask?.cancel()
+         resizeWithMouseTask = Task.startUnstructured {
+             try checkCancellation(.cancellable)
 diff --git a/Sources/AppBundle/subscriptions.swift b/Sources/AppBundle/subscriptions.swift
 index 6c31954..b68d270 100644
 --- a/Sources/AppBundle/subscriptions.swift
@@ -129,60 +220,100 @@ index 6c31954..b68d270 100644
              }
              if await connection.writeAtomic(event, jsonEncoder).error != nil {
                  return
-diff --git a/Sources/AppBundle/tree/MacApp.swift b/Sources/AppBundle/tree/MacApp.swift
-index 38dab1f..3c66001 100644
---- a/Sources/AppBundle/tree/MacApp.swift
-+++ b/Sources/AppBundle/tree/MacApp.swift
-@@ -211,12 +211,14 @@ final class MacApp: AbstractApp {
-         }
-     }
- 
--    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
-+    /// `took`, when given, is handed the size the app took, read back once the frame is set
-+    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, took: (@Sendable (CGSize) -> Void)? = nil) {
-         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
-             try disableAnimations(app: axApp.threadGuarded, job) {
-                 try setFrame(window, topLeft, size, job)
-             }
-+            if let took, let taken = window.get(Ax.sizeAttr) { took(taken) }
-         }
-     }
- 
 diff --git a/Sources/AppBundle/tree/MacWindow.swift b/Sources/AppBundle/tree/MacWindow.swift
-index 1930063..8cc7a26 100644
+index 1930063..133fdc2 100644
 --- a/Sources/AppBundle/tree/MacWindow.swift
 +++ b/Sources/AppBundle/tree/MacWindow.swift
-@@ -212,7 +212,15 @@ final class MacWindow: Window {
+@@ -211,8 +211,9 @@ final class MacWindow: Window {
+         try await macApp.getAxSize(windowId, cm)
      }
  
-     override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
--        macApp.setAxFrame(windowId, topLeft, size)
-+        guard let size else {
-+            macApp.setAxFrame(windowId, topLeft, size)
-+            return
-+        }
-+        macApp.setAxFrame(windowId, topLeft, size) { [windowId] taken in
-+            Task { @MainActor in
-+                if let window = MacWindow.allWindowsMap[windowId] { NorenTiles.took(window, taken, asked: size) }
-+            }
-+        }
+-    override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
++    @MainActor override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+         macApp.setAxFrame(windowId, topLeft, size)
++        if let size { NorenTiles.read(self, asked: size) }
      }
  
      override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
 diff --git a/Sources/AppBundle/tree/Window.swift b/Sources/AppBundle/tree/Window.swift
-index b5ba8a7..74987bb 100644
+index b5ba8a7..328feb5 100644
 --- a/Sources/AppBundle/tree/Window.swift
 +++ b/Sources/AppBundle/tree/Window.swift
-@@ -9,6 +9,8 @@ open class Window: TreeNode, Hashable {
+@@ -9,6 +9,10 @@ open class Window: TreeNode, Hashable {
      var noOuterGapsInFullscreen: Bool = false
      var layoutReason: LayoutReason = .standard
      var lifeStatus: WindowLifeStatus = .alive
-+    /// noren: the size AeroSpace last asked the window to take, and the size its app took
++    /// noren: the size AeroSpace last asked the window to take, and the size its app settled at
 +    var norenSizeSet: (asked: CGSize, taken: CGSize)? = nil
++    /// noren: the last size asked, and the reading of the size the app takes (NorenTiles.read)
++    var norenSizeReading: (asked: CGSize, task: Task<(), Never>)? = nil
  
      @MainActor
      init(id: OpaqueWindowId, _ app: any AbstractApp, lastFloatingSize: CGSize?, parent: NonLeafTreeNodeObject, adaptiveWeight: CGFloat, index: Int) {
+@@ -51,7 +55,7 @@ open class Window: TreeNode, Hashable {
+     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
+     func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
+ 
+-    func setAxFrame(_ topLeft: Point?, _ size: CGSize?) { die("Not implemented") }
++    @MainActor func setAxFrame(_ topLeft: Point?, _ size: CGSize?) { die("Not implemented") }
+ }
+ 
+ enum MacosWindowNativeState: Sendable {
+diff --git a/Sources/AppBundleTests/layout/NorenSizeReadsTest.swift b/Sources/AppBundleTests/layout/NorenSizeReadsTest.swift
+new file mode 100644
+index 0000000..450ecc4
+--- /dev/null
++++ b/Sources/AppBundleTests/layout/NorenSizeReadsTest.swift
+@@ -0,0 +1,49 @@
++@testable import AppBundle
++import AppKit
++import Testing
++
++struct NorenSizeReadsTest {
++    @Test func testAppReadAtItsOldSizeThenSettlingAtTheAskedOneIsToldTheAskedOne() {
++        var reads = NorenSizeReads(asked: CGSize(width: 894, height: 1121))
++
++        let first = reads.read(CGSize(width: 1750, height: 1121))
++        let settled = reads.read(CGSize(width: 894, height: 1121))
++
++        #expect(first == .readAgain)
++        #expect(settled == .tell(CGSize(width: 894, height: 1121)))
++    }
++
++    @Test func testAppKeepingTheWindowLargerThanAskedIsToldOnceALaterReadAgrees() {
++        var reads = NorenSizeReads(asked: CGSize(width: 894, height: 1121))
++
++        let first = reads.read(CGSize(width: 1000, height: 1121))
++        let again = reads.read(CGSize(width: 1000, height: 1121))
++
++        #expect(first == .readAgain)
++        #expect(again == .tell(CGSize(width: 1000, height: 1121)))
++    }
++
++    @Test func testAppOnItsWayToItsLeastSizeIsToldTheSizeItStopsAt() {
++        var reads = NorenSizeReads(asked: CGSize(width: 894, height: 1121))
++
++        let next = [1750, 1000, 1000].map { reads.read(CGSize(width: $0, height: 1121)) }
++
++        #expect(next == [.readAgain, .readAgain, .tell(CGSize(width: 1000, height: 1121))])
++    }
++
++    @Test func testAppAtTheAskedSizeOrSmallerIsToldAtOnce() {
++        var atAsked = NorenSizeReads(asked: CGSize(width: 894, height: 1121))
++        var smaller = NorenSizeReads(asked: CGSize(width: 894, height: 1121))
++
++        #expect(atAsked.read(CGSize(width: 894, height: 1121)) == .tell(CGSize(width: 894, height: 1121)))
++        #expect(smaller.read(CGSize(width: 894, height: 1050)) == .tell(CGSize(width: 894, height: 1050)))
++    }
++
++    @Test func testAppThatNeverSettlesIsNotToldOf() {
++        var reads = NorenSizeReads(asked: CGSize(width: 894, height: 1121))
++
++        let next = (0 ..< 8).map { reads.read(CGSize(width: 1000 + 10 * $0, height: 1121)) }
++
++        #expect(next == Array(repeating: .readAgain, count: 7) + [.unsettled])
++    }
++}
 diff --git a/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift b/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift
 index cf271aa..8bbcde9 100644
 --- a/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift

@@ -5,10 +5,12 @@
 // accordion (the Overflow part); one noren made an accordion goes back to tiles once they fit.
 //
 // The least sizes are learned from AeroSpace (nix/aerospace/tile-sizes.patch): it reads back the
-// size an app took each time it sets one, so a window taken wider than asked is at its least
-// width. A window never kept larger counts as having no least size, so a container is only turned
-// into an accordion once it surely cannot fit, never on a guess: a resize that went past one
-// app's least size (Resize, GapResize, which take it back) leaves the rest room to fit.
+// size an app settles at each time it sets one, so a window kept wider than asked is at its least
+// width. A read of an app still on its way from its old size is not one: AeroSpace tells a size
+// larger than asked only once a later read agrees. A window never kept larger counts as having no
+// least size, so a container is only turned into an accordion once it surely cannot fit, never on
+// a guess: a resize that went past one app's least size (Resize, GapResize, which take it back)
+// leaves the rest room to fit.
 //
 // Containers have no ids, so a container is known by its windows: an accordion noren made is
 // followed by the windows in it, and one the person set back to tiles is left alone until a
