@@ -12,7 +12,7 @@ import Foundation
 
 /// How a spring moves: Apple's damping ratio and response, which map to niri's damping ratio and
 /// stiffness with a mass of 1 (stiffness = (2 pi / response)^2).
-public struct SpringParameters: Equatable, Sendable {
+public struct SpringParameters: Equatable, Sendable, Codable {
   /// 1 is critically damped: the fastest approach with no overshoot.
   public let dampingRatio: Double
   /// The period of the undamped spring in seconds. 0 means no motion: the spring is at its target

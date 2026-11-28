@@ -5,7 +5,7 @@
 import CoreGraphics
 
 /// When focusing a column moves the view to centre it (niri `CenterFocusedColumn`).
-public enum Centering: Equatable, Sendable {
+public enum Centering: Equatable, Sendable, Codable {
   /// Scroll only as far as needed to show the column.
   case never
   /// Always centre the focused column.
@@ -14,7 +14,7 @@ public enum Centering: Equatable, Sendable {
   case onOverflow
 }
 
-public struct LayoutOptions: Equatable, Sendable {
+public struct LayoutOptions: Equatable, Sendable, Codable {
   /// Points between columns, between tiles, and around the edges.
   public var gaps: Double
   /// The widths the width key steps through.

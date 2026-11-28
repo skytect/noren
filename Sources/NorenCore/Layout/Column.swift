@@ -13,7 +13,7 @@ import CoreGraphics
 public typealias WindowID = UInt32
 
 /// How wide a column is (niri `ColumnWidth`, scrolling.rs:265-271).
-public enum ColumnWidth: Equatable, Sendable {
+public enum ColumnWidth: Equatable, Sendable, Codable {
   /// A share of the working area, gaps included: two columns of 0.5 fill it exactly.
   case proportion(Double)
   /// Points.
@@ -30,7 +30,7 @@ public enum ColumnWidth: Equatable, Sendable {
 }
 
 /// How tall a tile is in its column (niri `WindowHeight`, scrolling.rs:285-298, without presets).
-public enum TileHeight: Equatable, Sendable {
+public enum TileHeight: Equatable, Sendable, Codable {
   /// A share of the height the fixed tiles leave, by weight.
   case auto(weight: Double)
   /// Points.
@@ -38,11 +38,19 @@ public enum TileHeight: Equatable, Sendable {
 }
 
 /// One window in a column.
-public struct Tile: Equatable, Sendable {
+public struct Tile: Equatable, Sendable, Codable {
   public let window: WindowID
   public internal(set) var height: TileHeight
-  /// How far the shown frame is from the laid-out one, gliding back to nothing.
+  /// The least size the app has been seen to keep, learned when it reported a size larger than
+  /// the one laid out; the layout never lays the tile out smaller (the plan's TileSpill rule).
+  public internal(set) var minimumSize = CGSize.zero
+  /// How far the shown frame is from the laid-out one, gliding back to nothing. Not saved: a
+  /// restored layout is at rest.
   var motion: FrameMotion?
+
+  private enum CodingKeys: String, CodingKey {
+    case window, height, minimumSize
+  }
 
   init(window: WindowID, height: TileHeight = .auto(weight: 1)) {
     self.window = window
@@ -51,7 +59,7 @@ public struct Tile: Equatable, Sendable {
 }
 
 /// A column of tiles.
-public struct Column: Equatable, Sendable {
+public struct Column: Equatable, Sendable, Codable {
   public internal(set) var tiles: [Tile]
   public internal(set) var activeTile = 0
   public internal(set) var width: ColumnWidth
@@ -73,9 +81,17 @@ public struct Column: Equatable, Sendable {
 
   func index(of window: WindowID) -> Int? { tiles.firstIndex { $0.window == window } }
 
-  /// The column's width on screen.
+  /// The column's width on screen: never narrower than any of its apps keeps its window.
   func resolvedWidth(_ area: LayoutArea) -> Double {
-    isFullscreen ? area.view.width : width.resolved(in: area.work.width, gaps: area.gaps)
+    if isFullscreen { return area.view.width }
+    let floor = tiles.map { Double($0.minimumSize.width) }.max() ?? 0
+    return max(width.resolved(in: area.work.width, gaps: area.gaps), floor)
+  }
+
+  /// Forgets the widths apps were seen to keep, so a new width is asked of them afresh; an app
+  /// that still refuses it sets its floor again.
+  mutating func forgetWidthFloors() {
+    for index in tiles.indices { tiles[index].minimumSize.width = 0 }
   }
 
   /// Each tile's frame, x from the column's left edge (niri `tile_offsets_iter` and
@@ -91,7 +107,8 @@ public struct Column: Equatable, Sendable {
       return tiles.map { _ in CGRect(x: 0, y: top, width: width, height: full) }
     }
     let heights = Self.shareHeights(
-      tiles.map(\.height), available: full - Double(tiles.count - 1) * area.gaps)
+      tiles.map(\.height), minimums: tiles.map { Double($0.minimumSize.height) },
+      available: full - Double(tiles.count - 1) * area.gaps)
     var y = top
     return heights.map { height in
       defer { y += height + area.gaps }
@@ -99,8 +116,29 @@ public struct Column: Equatable, Sendable {
     }
   }
 
+  /// Each tile's height: as `distribute` shares them, except that a tile shorter than its
+  /// minimum is held at it and the rest share what is left, as niri's min-size pass does
+  /// (scrolling.rs:4790-4830). The tiles always fit the working area together (niri's
+  /// `verify_invariants`, scrolling.rs:5620-5640): minimums that cannot all fit are scaled down
+  /// alike.
+  static func shareHeights(_ heights: [TileHeight], minimums: [Double], available: Double)
+    -> [Double]
+  {
+    let total = minimums.reduce(0, +)
+    let minimums = total > available ? minimums.map { $0 * available / total } : minimums
+    var heights = heights
+    var result = distribute(heights, available: available)
+    for _ in heights.indices {
+      let short = result.indices.filter { result[$0] < minimums[$0] - 0.5 }
+      guard !short.isEmpty else { break }
+      for index in short { heights[index] = .fixed(minimums[index]) }
+      result = distribute(heights, available: available)
+    }
+    return result
+  }
+
   /// Fixed heights first, shrunk together when they would not fit, then what is left by weight.
-  static func shareHeights(_ heights: [TileHeight], available: Double) -> [Double] {
+  private static func distribute(_ heights: [TileHeight], available: Double) -> [Double] {
     var fixedTotal = 0.0
     var weightTotal = 0.0
     for height in heights {
@@ -158,15 +196,17 @@ public struct Column: Equatable, Sendable {
     return tile
   }
 
-  /// Gives the active tile `height`, turning the others to auto weighted to keep their current
+  /// Gives tile `index` `height`, turning the others to auto weighted to keep their current
   /// heights, so the change comes out of their shares (niri `set_window_height` and
-  /// `convert_heights_to_auto`, scrolling.rs:5104-5182 and 5260-5274).
-  mutating func setActiveHeight(_ height: TileHeight, _ area: LayoutArea) {
+  /// `convert_heights_to_auto`, scrolling.rs:5104-5182 and 5260-5274). The tile's learned least
+  /// height is forgotten, so the app is asked afresh.
+  mutating func setHeight(_ height: TileHeight, ofTile index: Int, _ area: LayoutArea) {
     let current = tileFrames(area).map(\.height)
-    for index in tiles.indices where index != activeTile {
-      tiles[index].height = .auto(weight: current[index])
+    for other in tiles.indices where other != index {
+      tiles[other].height = .auto(weight: current[other])
     }
-    tiles[activeTile].height = height
+    tiles[index].height = height
+    tiles[index].minimumSize.height = 0
   }
 
   /// Steps the width through `presets` (niri `toggle_width`, scrolling.rs:4991-5040): from the

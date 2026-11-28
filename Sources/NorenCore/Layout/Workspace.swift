@@ -9,7 +9,7 @@
 import CoreGraphics
 
 /// A stable id for a workspace; it never changes when workspaces are added, removed or reordered.
-public struct WorkspaceID: Hashable, Sendable, CustomStringConvertible {
+public struct WorkspaceID: Hashable, Sendable, Codable, CustomStringConvertible {
   public let raw: UInt64
   public init(_ raw: UInt64) { self.raw = raw }
   public var description: String { "workspace-\(raw)" }
@@ -99,7 +99,7 @@ struct LayoutContext {
   var now: Double
 }
 
-/// A workspace's columns and its view.
+/// A workspace's columns, its view, and the windows floating over them.
 public struct Workspace: Equatable, Sendable {
   /// Touchpad travel that scrolls the view one working-area width (niri
   /// `VIEW_GESTURE_WORKING_AREA_MOVEMENT`, scrolling.rs:31-32).
@@ -118,6 +118,12 @@ public struct Workspace: Equatable, Sendable {
   var viewOffsetToRestore: Double?
   /// The display this workspace was made on, to go back to when it reconnects.
   var originalDisplay: DisplayID
+  /// Windows over the columns, bottom first; the last is on top.
+  public internal(set) var floating: [FloatingWindow] = []
+  /// Whether focus is on the top floating window rather than the columns.
+  public internal(set) var focusesFloating = false
+  /// A column edge being dragged with the mouse.
+  var resize: InteractiveResize?
 
   init(id: WorkspaceID, name: String? = nil, display: DisplayID) {
     self.id = id
@@ -125,11 +131,16 @@ public struct Workspace: Equatable, Sendable {
     self.originalDisplay = display
   }
 
-  public var isEmpty: Bool { columns.isEmpty }
+  public var isEmpty: Bool { columns.isEmpty && floating.isEmpty }
 
-  public var windows: [WindowID] { columns.flatMap { $0.tiles.map(\.window) } }
+  public var windows: [WindowID] {
+    columns.flatMap { $0.tiles.map(\.window) } + floating.map(\.window)
+  }
 
-  public var activeWindow: WindowID? { columns.isEmpty ? nil : columns[activeColumn].activeWindow }
+  public var activeWindow: WindowID? {
+    if focusesFloating, let top = floating.last { return top.window }
+    return columns.isEmpty ? nil : columns[activeColumn].activeWindow
+  }
 
   func columnIndex(of window: WindowID) -> Int? { columns.firstIndex { $0.contains(window) } }
 
@@ -192,7 +203,7 @@ public struct Workspace: Equatable, Sendable {
     return offset - area.work.minX
   }
 
-  private func centredOffset(at targetX: Double?, column index: Int, _ area: LayoutArea) -> Double {
+  func centredOffset(at targetX: Double?, column index: Int, _ area: LayoutArea) -> Double {
     let column = columns[index]
     let width = column.resolvedWidth(area)
     if column.isFullscreen || area.work.width <= width {
@@ -244,8 +255,7 @@ public struct Workspace: Equatable, Sendable {
 
   /// Moves the view to `offset` against column `index`, from where it is now and as fast as it
   /// is going (niri `animate_view_offset_with_config`, scrolling.rs:723-767, without its FIXME).
-  private mutating func animateView(column index: Int, to offset: Double, _ context: LayoutContext)
-  {
+  mutating func animateView(column index: Int, to offset: Double, _ context: LayoutContext) {
     let area = context.area
     view.shift(by: columnX(activeColumn, area) - columnX(index, area))
     let difference = offset - view.target
@@ -259,7 +269,7 @@ public struct Workspace: Equatable, Sendable {
         at: context.now, parameters: context.options.motion))
   }
 
-  private mutating func animateView(
+  mutating func animateView(
     toColumn index: Int, from previous: Int?, _ context: LayoutContext
   ) {
     animateView(
@@ -365,9 +375,11 @@ public struct Workspace: Equatable, Sendable {
   // MARK: Focus and moves (niri scrolling.rs:1465-1806)
 
   mutating func activate(_ window: WindowID, _ context: LayoutContext) {
+    if raiseFloating(window) { return }
     guard let index = columnIndex(of: window), let tile = columns[index].index(of: window) else {
       return
     }
+    focusesFloating = false
     columns[index].activeTile = tile
     activateColumn(index, context)
   }
@@ -440,6 +452,7 @@ public struct Workspace: Equatable, Sendable {
 
   mutating func cycleWidth(forward: Bool, _ context: LayoutContext) {
     guard !columns.isEmpty else { return }
+    columns[activeColumn].forgetWidthFloors()
     columns[activeColumn].cycleWidth(
       forward: forward, presets: context.options.presetWidths, context.area)
     revealActiveColumn(context)
@@ -447,6 +460,7 @@ public struct Workspace: Equatable, Sendable {
 
   mutating func setWidth(_ width: ColumnWidth, _ context: LayoutContext) {
     guard !columns.isEmpty else { return }
+    columns[activeColumn].forgetWidthFloors()
     columns[activeColumn].width = width
     columns[activeColumn].presetIndex = context.options.presetWidths.firstIndex(of: width)
     revealActiveColumn(context)
@@ -454,7 +468,8 @@ public struct Workspace: Equatable, Sendable {
 
   mutating func setHeight(_ height: TileHeight, _ context: LayoutContext) {
     guard !columns.isEmpty else { return }
-    columns[activeColumn].setActiveHeight(height, context.area)
+    columns[activeColumn].setHeight(
+      height, ofTile: columns[activeColumn].activeTile, context.area)
   }
 
   /// niri `toggle_column_tabbed_display`, scrolling.rs:2208-2220.
@@ -639,6 +654,7 @@ public struct Workspace: Equatable, Sendable {
   func isSettled(at time: Double) -> Bool {
     view.isSettled(at: time)
       && columns.allSatisfy { $0.tiles.allSatisfy { $0.motion?.isSettled(at: time) ?? true } }
+      && floating.allSatisfy { $0.motion?.isSettled(at: time) ?? true }
   }
 
   /// Ends motion that has come to rest by `time`, so a settled workspace holds no springs.
@@ -650,5 +666,49 @@ public struct Workspace: Equatable, Sendable {
         columns[c].tiles[t].motion = nil
       }
     }
+    for f in floating.indices where floating[f].motion?.isSettled(at: time) == true {
+      floating[f].motion = nil
+    }
+  }
+}
+
+// MARK: Saving
+
+/// A workspace saves at rest: the view where it was headed, no motion, no drag. A noren restart
+/// reads it back and shows every window where it already is.
+extension Workspace: Codable {
+  private enum CodingKeys: String, CodingKey {
+    case id, name, columns, activeColumn, viewOffset, activatePrevColumnOnRemoval
+    case viewOffsetToRestore, originalDisplay, floating, focusesFloating
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(WorkspaceID.self, forKey: .id)
+    name = try container.decodeIfPresent(String.self, forKey: .name)
+    columns = try container.decode([Column].self, forKey: .columns)
+    activeColumn = try container.decode(Int.self, forKey: .activeColumn)
+    view = .still(try container.decode(Double.self, forKey: .viewOffset))
+    activatePrevColumnOnRemoval = try container.decodeIfPresent(
+      Double.self, forKey: .activatePrevColumnOnRemoval)
+    viewOffsetToRestore = try container.decodeIfPresent(Double.self, forKey: .viewOffsetToRestore)
+    originalDisplay = try container.decode(DisplayID.self, forKey: .originalDisplay)
+    floating = try container.decode([FloatingWindow].self, forKey: .floating)
+    focusesFloating = try container.decode(Bool.self, forKey: .focusesFloating)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encodeIfPresent(name, forKey: .name)
+    try container.encode(columns, forKey: .columns)
+    try container.encode(activeColumn, forKey: .activeColumn)
+    try container.encode(view.target, forKey: .viewOffset)
+    try container.encodeIfPresent(
+      activatePrevColumnOnRemoval, forKey: .activatePrevColumnOnRemoval)
+    try container.encodeIfPresent(viewOffsetToRestore, forKey: .viewOffsetToRestore)
+    try container.encode(originalDisplay, forKey: .originalDisplay)
+    try container.encode(floating, forKey: .floating)
+    try container.encode(focusesFloating, forKey: .focusesFloating)
   }
 }

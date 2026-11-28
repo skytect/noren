@@ -20,9 +20,14 @@ public enum LayoutCommand: Equatable, Sendable {
   /// The connected displays, their geometry and per-display settings. Workspaces of a display
   /// that left move to the first display, and go back when it returns.
   case setDisplays([DisplaySpec])
-  /// A new tiled window, as a column right of focus on the focused display, focused.
-  case open(WindowID)
+  /// A new window on the focused display, focused: a tile as a column right of focus, or, given
+  /// `float`, a floating window of that size centred over the columns.
+  case open(WindowID, float: CGSize? = nil)
   case close(WindowID)
+  /// What the window server reports about a window after it moved or resized: a floating window
+  /// is now there; a tile shown larger than laid out has an app that will not go smaller, and is
+  /// never laid out smaller again until its size is set afresh.
+  case observe(WindowID, frame: CGRect)
   /// Focus `window` wherever it is, as when an app is activated.
   case activate(WindowID)
   /// Left and right between columns; up and down within a column, then to the workspace above or
@@ -51,6 +56,9 @@ public enum LayoutCommand: Equatable, Sendable {
   case endViewGesture
   case beginWorkspaceGesture
   case endWorkspaceGesture
+  /// Starts dragging `edges` of a tile with the mouse; `trackResize(by:)` follows it.
+  case beginResize(WindowID, edges: ResizeEdges)
+  case endResize
 }
 
 /// Where one window is.
@@ -66,9 +74,15 @@ public struct Placement: Equatable, Sendable {
   public let isVisible: Bool
   /// Whether it is on screen once everything settles.
   public let isTargetVisible: Bool
+  /// Whether it floats over the columns; floating windows come after the tiles of their
+  /// workspace, top last.
+  public let isFloating: Bool
 }
 
-public struct Layout: Equatable, Sendable {
+/// The whole layout. It saves at rest (`Codable`): a layout read back shows every window where it
+/// was headed, with nothing moving, so a noren restart shows nothing. Read back, it is given the
+/// displays connected now (`setDisplays`) and told of windows that closed meanwhile.
+public struct Layout: Equatable, Sendable, Codable {
   public private(set) var displays: [Display] = []
   public private(set) var focusedDisplay = 0
   public var options: LayoutOptions
@@ -91,7 +105,11 @@ public struct Layout: Equatable, Sendable {
   // MARK: Commands
 
   public mutating func apply(_ command: LayoutCommand, at now: Double) {
-    let before = shownFrames(at: now)
+    var before = shownFrames(at: now)
+    // An observed frame is where the window really is, so it starts from there.
+    if case .observe(let window, let frame) = command, before[window] != nil {
+      before[window] = frame
+    }
     perform(command, now: now)
     for index in displays.indices {
       if displays[index].needsTrailingEmpty {
@@ -149,10 +167,20 @@ public struct Layout: Equatable, Sendable {
     body(&displays[focusedDisplay].workspaces[index], context)
   }
 
+  /// Runs `body` on the focused workspace's active column, if focus is on the columns.
+  private mutating func withFocusedColumn(
+    _ now: Double, _ body: (inout Workspace, LayoutContext) -> Void
+  ) {
+    withFocusedWorkspace(now) { workspace, context in
+      guard !workspace.focusesFloating else { return }
+      body(&workspace, context)
+    }
+  }
+
   private func locate(_ window: WindowID) -> (display: Int, workspace: Int)? {
     for (d, display) in displays.enumerated() {
       for (w, workspace) in display.workspaces.enumerated()
-      where workspace.columnIndex(of: window) != nil {
+      where workspace.columnIndex(of: window) != nil || workspace.floatingIndex(of: window) != nil {
         return (d, w)
       }
     }
@@ -162,18 +190,25 @@ public struct Layout: Equatable, Sendable {
   private mutating func perform(_ command: LayoutCommand, now: Double) {
     switch command {
     case .setDisplays(let specs): setDisplays(specs)
-    case .open(let window):
+    case .open(let window, let size):
       guard !displays.isEmpty, locate(window) == nil else { return }
       let width = displays[focusedDisplay].spec.newColumnWidth
-      let presets = options.presetWidths
       withFocusedWorkspace(now) { workspace, context in
-        workspace.addColumn(
-          Column(tile: Tile(window: window), width: width, presets: presets), activate: true,
-          context)
+        if let size {
+          workspace.addFloating(window, size: size, context.area)
+        } else {
+          workspace.insert(.tile(Tile(window: window), width), context)
+        }
       }
     case .close(let window):
       guard let (d, w) = locate(window) else { return }
-      _ = displays[d].workspaces[w].removeWindow(window, context(d, now))
+      _ = displays[d].workspaces[w].remove(window, context(d, now))
+    case .observe(let window, let frame):
+      guard let (d, w) = locate(window) else { return }
+      let origin = displays[d].spec.frame.origin
+      displays[d].workspaces[w].placeFloating(
+        window, at: frame.offsetBy(dx: -origin.x, dy: -origin.y))
+      displays[d].workspaces[w].observeSize(window, frame.size, context(d, now))
     case .activate(let window):
       guard let (d, w) = locate(window) else { return }
       focusedDisplay = d
@@ -183,14 +218,14 @@ public struct Layout: Equatable, Sendable {
     case .move(let direction): move(direction, now: now)
     case .consumeOrExpel(let direction):
       guard direction == .left || direction == .right else { return }
-      withFocusedWorkspace(now) { $0.consumeOrExpel(left: direction == .left, $1) }
+      withFocusedColumn(now) { $0.consumeOrExpel(left: direction == .left, $1) }
     case .cycleWidth(let forward):
-      withFocusedWorkspace(now) { $0.cycleWidth(forward: forward, $1) }
-    case .setWidth(let width): withFocusedWorkspace(now) { $0.setWidth(width, $1) }
-    case .setHeight(let height): withFocusedWorkspace(now) { $0.setHeight(height, $1) }
-    case .toggleTabbed: withFocusedWorkspace(now) { workspace, _ in workspace.toggleTabbed() }
-    case .toggleFullscreen: withFocusedWorkspace(now) { $0.toggleFullscreen($1) }
-    case .centreColumn: withFocusedWorkspace(now) { $0.centreColumn($1) }
+      withFocusedColumn(now) { $0.cycleWidth(forward: forward, $1) }
+    case .setWidth(let width): withFocusedColumn(now) { $0.setWidth(width, $1) }
+    case .setHeight(let height): withFocusedColumn(now) { $0.setHeight(height, $1) }
+    case .toggleTabbed: withFocusedColumn(now) { workspace, _ in workspace.toggleTabbed() }
+    case .toggleFullscreen: withFocusedColumn(now) { $0.toggleFullscreen($1) }
+    case .centreColumn: withFocusedColumn(now) { $0.centreColumn($1) }
     case .focusWorkspace(let index):
       guard !displays.isEmpty else { return }
       displays[focusedDisplay].activateWorkspace(index, now: now, options: options)
@@ -213,6 +248,25 @@ public struct Layout: Equatable, Sendable {
     case .endWorkspaceGesture:
       guard !displays.isEmpty else { return }
       displays[focusedDisplay].endWorkspaceGesture(now: now, options: options)
+    case .beginResize(let window, let edges):
+      guard let (d, w) = locate(window) else { return }
+      displays[d].workspaces[w].beginResize(window, edges: edges, context(d, now))
+    case .endResize:
+      for d in displays.indices {
+        let context = context(d, now)
+        for w in displays[d].workspaces.indices { displays[d].workspaces[w].endResize(context) }
+      }
+    }
+  }
+
+  /// Follows the mouse during a drag begun with `beginResize`: `delta` is its distance from where
+  /// the drag began. The tile and its neighbours follow 1:1, with no glide.
+  public mutating func trackResize(by delta: CGSize, at time: Double) {
+    for d in displays.indices {
+      let context = context(d, time)
+      for w in displays[d].workspaces.indices where displays[d].workspaces[w].resize != nil {
+        displays[d].workspaces[w].trackResize(by: delta, context)
+      }
     }
   }
 
@@ -222,6 +276,11 @@ public struct Layout: Equatable, Sendable {
     let display = focusedDisplay
     let active = displays[display].activeWorkspace
     let context = context(display, now)
+    // From a floating window, any direction goes back to the columns.
+    if displays[display].workspaces[active].focusesFloating {
+      displays[display].workspaces[active].focusesFloating = false
+      return
+    }
     switch direction {
     case .left: _ = displays[display].workspaces[active].focusColumn(by: -1, context)
     case .right: _ = displays[display].workspaces[active].focusColumn(by: 1, context)
@@ -240,12 +299,13 @@ public struct Layout: Equatable, Sendable {
     let display = focusedDisplay
     let active = displays[display].activeWorkspace
     let context = context(display, now)
+    let floats = displays[display].workspaces[active].focusesFloating
     switch direction {
-    case .left: _ = displays[display].workspaces[active].moveColumn(by: -1, context)
-    case .right: _ = displays[display].workspaces[active].moveColumn(by: 1, context)
+    case .left: if !floats { _ = displays[display].workspaces[active].moveColumn(by: -1, context) }
+    case .right: if !floats { _ = displays[display].workspaces[active].moveColumn(by: 1, context) }
     case .up, .down:
       let step = direction == .up ? -1 : 1
-      if !displays[display].workspaces[active].moveTile(by: step) {
+      if floats || !displays[display].workspaces[active].moveTile(by: step) {
         moveFocusedWindow(toWorkspace: active + step, now: now)
       }
     }
@@ -258,10 +318,9 @@ public struct Layout: Equatable, Sendable {
     let source = displays[d].activeWorkspace
     let target = min(max(target, 0), displays[d].workspaces.count - 1)
     guard target != source, let window = displays[d].workspaces[source].activeWindow,
-      let (tile, width) = displays[d].workspaces[source].removeWindow(window, context(d, now))
+      let removed = displays[d].workspaces[source].remove(window, context(d, now))
     else { return }
-    let column = Column(tile: tile, width: width, presets: options.presetWidths)
-    displays[d].workspaces[target].addColumn(column, activate: true, context(d, now))
+    displays[d].workspaces[target].insert(removed, context(d, now))
     displays[d].activateWorkspace(target, now: now, options: options)
   }
 
@@ -270,11 +329,10 @@ public struct Layout: Equatable, Sendable {
     let d = focusedDisplay
     let source = displays[d].activeWorkspace
     guard let window = displays[d].workspaces[source].activeWindow,
-      let (tile, width) = displays[d].workspaces[source].removeWindow(window, context(d, now))
+      let removed = displays[d].workspaces[source].remove(window, context(d, now))
     else { return }
-    let column = Column(tile: tile, width: width, presets: options.presetWidths)
     let workspace = displays[target].activeWorkspace
-    displays[target].workspaces[workspace].addColumn(column, activate: true, context(target, now))
+    displays[target].workspaces[workspace].insert(removed, context(target, now))
     focusedDisplay = target
   }
 
@@ -332,22 +390,46 @@ public struct Layout: Equatable, Sendable {
 
   // MARK: Where windows are
 
-  /// Calls `body` with each tile's laid-out global frame at `time`, before its own motion: with
-  /// the view and workspace stack where they are at `time`, or where they settle when `settled`.
-  private func forEachTile(
-    at time: Double, settled: Bool,
-    _ body: (_ display: Int, _ workspace: Int, _ laidOut: Workspace.LaidOutTile) -> Void
+  /// A window where the layout puts it, before its own motion.
+  private struct Placed {
+    var window: WindowID
+    /// Global window-server coordinates.
+    var frame: CGRect
+    var motion: FrameMotion?
+    var isBackgroundTab: Bool
+    var isFloating: Bool
+
+    func shown(at time: Double) -> CGRect {
+      motion?.offset(at: time).applied(to: frame) ?? frame
+    }
+  }
+
+  /// Calls `body` with each window's laid-out global frame at `time`, tiles then floating
+  /// windows: with the view and workspace stack where they are at `time`, or where they settle
+  /// when `settled`.
+  private func forEachWindow(
+    at time: Double, settled: Bool, _ body: (_ display: Int, _ workspace: Int, Placed) -> Void
   ) {
     for (d, display) in displays.enumerated() {
       let area = display.area(gaps: options.gaps)
       let top = settled ? Double(display.activeWorkspace) : display.renderIndex(at: time)
       let origin = display.spec.frame.origin
       for (w, workspace) in display.workspaces.enumerated() {
-        let dy = (Double(w) - top) * display.workspaceStride
+        let dx = origin.x
+        let dy = origin.y + (Double(w) - top) * display.workspaceStride
         let offset = settled ? workspace.view.target : workspace.view.current(at: time)
-        for var laidOut in workspace.laidOutTiles(area, viewOffset: offset) {
-          laidOut.frame = laidOut.frame.offsetBy(dx: origin.x, dy: origin.y + dy)
-          body(d, w, laidOut)
+        for laidOut in workspace.laidOutTiles(area, viewOffset: offset) {
+          let placed = Placed(
+            window: laidOut.tile.window, frame: laidOut.frame.offsetBy(dx: dx, dy: dy),
+            motion: laidOut.tile.motion, isBackgroundTab: laidOut.isBackgroundTab,
+            isFloating: false)
+          body(d, w, placed)
+        }
+        for float in workspace.floating {
+          let placed = Placed(
+            window: float.window, frame: float.frame.offsetBy(dx: dx, dy: dy),
+            motion: float.motion, isBackgroundTab: false, isFloating: true)
+          body(d, w, placed)
         }
       }
     }
@@ -355,10 +437,8 @@ public struct Layout: Equatable, Sendable {
 
   private func shownFrames(at time: Double) -> [WindowID: CGRect] {
     var frames: [WindowID: CGRect] = [:]
-    forEachTile(at: time, settled: false) { _, _, laidOut in
-      let tile = laidOut.tile
-      frames[tile.window] =
-        tile.motion?.offset(at: time).applied(to: laidOut.frame) ?? laidOut.frame
+    forEachWindow(at: time, settled: false) { _, _, placed in
+      frames[placed.window] = placed.shown(at: time)
     }
     return frames
   }
@@ -367,22 +447,26 @@ public struct Layout: Equatable, Sendable {
   /// animates resizes of under 10 points straight to the new size, mod.rs:93-94).
   private mutating func keepContinuous(from before: [WindowID: CGRect], at now: Double) {
     var laidOut: [WindowID: CGRect] = [:]
-    forEachTile(at: now, settled: false) { _, _, tile in laidOut[tile.tile.window] = tile.frame }
+    forEachWindow(at: now, settled: false) { _, _, placed in laidOut[placed.window] = placed.frame }
+    func motion(_ window: WindowID, _ previous: FrameMotion?) -> FrameMotion? {
+      guard let old = before[window], let frame = laidOut[window] else { return previous }
+      var delta = FrameDelta(from: frame, to: old)
+      if abs(delta.width) < 10 { delta.width = 0 }
+      if abs(delta.height) < 10 { delta.height = 0 }
+      if delta.isNegligible && previous == nil { return nil }
+      return FrameMotion(offset: delta, previous: previous, at: now, parameters: options.motion)
+    }
     for d in displays.indices {
       for w in displays[d].workspaces.indices {
         for c in displays[d].workspaces[w].columns.indices {
           for t in displays[d].workspaces[w].columns[c].tiles.indices {
             let tile = displays[d].workspaces[w].columns[c].tiles[t]
-            guard let old = before[tile.window], let frame = laidOut[tile.window] else { continue }
-            var delta = FrameDelta(from: frame, to: old)
-            if abs(delta.width) < 10 { delta.width = 0 }
-            if abs(delta.height) < 10 { delta.height = 0 }
-            displays[d].workspaces[w].columns[c].tiles[t].motion =
-              delta.isNegligible && tile.motion == nil
-              ? nil
-              : FrameMotion(
-                offset: delta, previous: tile.motion, at: now, parameters: options.motion)
+            displays[d].workspaces[w].columns[c].tiles[t].motion = motion(tile.window, tile.motion)
           }
+        }
+        for f in displays[d].workspaces[w].floating.indices {
+          let float = displays[d].workspaces[w].floating[f]
+          displays[d].workspaces[w].floating[f].motion = motion(float.window, float.motion)
         }
       }
     }
@@ -391,29 +475,26 @@ public struct Layout: Equatable, Sendable {
   /// Every window's place at `time`.
   public func placements(at time: Double) -> [Placement] {
     var targets: [WindowID: CGRect] = [:]
-    forEachTile(at: time, settled: true) { _, _, laidOut in
-      targets[laidOut.tile.window] = laidOut.frame
-    }
+    forEachWindow(at: time, settled: true) { _, _, placed in targets[placed.window] = placed.frame }
     var result: [Placement] = []
-    forEachTile(at: time, settled: false) { d, w, laidOut in
+    forEachWindow(at: time, settled: false) { d, w, placed in
       let display = displays[d]
-      let tile = laidOut.tile
-      let shown = tile.motion?.offset(at: time).applied(to: laidOut.frame) ?? laidOut.frame
-      let target = targets[tile.window] ?? laidOut.frame
+      let shown = placed.shown(at: time)
+      let target = targets[placed.window] ?? placed.frame
       func onScreen(_ rect: CGRect) -> Bool {
         let overlap = rect.intersection(display.spec.frame)
-        return !laidOut.isBackgroundTab && !overlap.isNull && overlap.width >= 1
+        return !placed.isBackgroundTab && !overlap.isNull && overlap.width >= 1
           && overlap.height >= 1
       }
       result.append(
         Placement(
-          window: tile.window, display: display.id, workspace: display.workspaces[w].id,
+          window: placed.window, display: display.id, workspace: display.workspaces[w].id,
           frame: shown, target: target, isVisible: onScreen(shown),
-          isTargetVisible: w == display.activeWorkspace && onScreen(target)))
+          isTargetVisible: w == display.activeWorkspace && onScreen(target),
+          isFloating: placed.isFloating))
     }
     return result
   }
-
 }
 
 extension Display {
