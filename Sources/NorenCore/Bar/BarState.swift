@@ -72,6 +72,8 @@ public struct BarState: Equatable, Sendable {
         if tiled.contains(workspace.name) { busy.insert(screen) }
       }
       if workspace.isFocused { focusedScreen = screen }
+      // The special workspace's windows show over the others when they show at all
+      guard workspace.name != SpecialWorkspace.name else { continue }
       if workspace.isVisible || used.contains(workspace.name) {
         chips[screen, default: []].append(workspace.name)
       }

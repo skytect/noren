@@ -7,9 +7,12 @@ protocol Part: AnyObject {
   func start()
   /// Follows `event`; `.connected` first, and again each time AeroSpace comes back.
   func handle(_ event: AeroSpaceEvent)
+  /// Follows a request from the `noren` command; most parts take none.
+  func handle(_ request: Request)
 }
 
 extension Part {
   func start() {}
   func handle(_ event: AeroSpaceEvent) {}
+  func handle(_ request: Request) {}
 }

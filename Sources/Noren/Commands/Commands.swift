@@ -10,9 +10,13 @@
 //                               Displays settings), marking the current one
 //   noren display-mode W H      changes to that size, in points (the sharpest mode of that size,
 //                               at the highest refresh rate), and keeps it across restarts
+//   noren special [send]        shows or hides the special workspace over the focused one; with
+//                               send, puts the focused window in it or takes it back out
+//   noren pin                   pins the focused window to every workspace, or unpins it
 //   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
 //                               way ARROW (left, right, up, down) points, by POINTS (20)
 import Foundation
+import NorenCore
 
 enum Commands {
   static let usage = """
@@ -21,6 +25,8 @@ enum Commands {
            noren lock [check]
            noren display-mode [WIDTH HEIGHT]
            noren resize left|right|up|down [POINTS]
+           noren special [send]
+           noren pin
     """
 
   /// Runs the command `name` with `arguments`, and returns its exit status.
@@ -30,8 +36,18 @@ enum Commands {
     case "lock": Lock.run(arguments)
     case "display-mode": DisplayModeCommand.run(arguments)
     case "resize": Resize.run(arguments)
+    case "special", "pin": post([name] + arguments)
     default: fail(usage, status: 2)
     }
+  }
+
+  /// Hands the request `words` make to the running app
+  private static func post(_ words: [String]) -> Int32 {
+    guard Request(arguments: words) != nil else { return fail(usage, status: 2) }
+    DistributedNotificationCenter.default().postNotificationName(
+      .init(Request.notification), object: words.joined(separator: " "), userInfo: nil,
+      deliverImmediately: true)
+    return 0
   }
 
   /// Prints `message` on stderr and returns `status`.

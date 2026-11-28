@@ -93,6 +93,10 @@ alt-cmd-shift-l = ['move-node-to-workspace next', 'workspace next']
 alt-enter = 'exec-and-forget open -n -a Terminal'
 alt-e = '''exec-and-forget osascript -e 'tell application "Finder" to make new Finder window to home' -e 'tell application "Finder" to activate' '''
 alt-backslash = 'exec-and-forget noren lock'
+# The special workspace, over whichever is focused, and pinning a window to every workspace
+alt-backtick = 'exec-and-forget noren special'
+alt-shift-backtick = 'exec-and-forget noren special send'
+alt-shift-p = 'exec-and-forget noren pin'
 
 alt-shift-semicolon = 'mode service'
 

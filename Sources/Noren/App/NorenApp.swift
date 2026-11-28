@@ -36,6 +36,15 @@ final class NorenApp {
     parts = makeParts(config: config, aeroSpace: aeroSpace)
     for part in parts { part.start() }
     log.info("started \(self.parts.count) parts")
+    DistributedNotificationCenter.default().addObserver(
+      forName: .init(Request.notification), object: nil, queue: .main
+    ) { [unowned self] notification in
+      let words = (notification.object as? String)?.split(separator: " ").map(String.init) ?? []
+      MainActor.assumeIsolated {
+        guard let request = Request(arguments: words) else { return }
+        for part in parts { part.handle(request) }
+      }
+    }
     Task {
       for await event in aeroSpace.events() {
         for part in parts { part.handle(event) }

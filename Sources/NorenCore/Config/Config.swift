@@ -18,6 +18,8 @@ public struct Config: Equatable, Sendable {
   public var restore = PartConfig()
   public var layers = PartConfig()
   public var cursors = PartConfig()
+  public var special = PartConfig()
+  public var sticky = StickyConfig()
   public var focusRules: [FocusRule] = []
 
   public init() {}
@@ -32,6 +34,15 @@ public struct DragConfig: Equatable, Sendable {
 
   public var enable = true
   public var modifier = Modifier.alt
+
+  public init() {}
+}
+
+/// Windows pinned to every workspace.
+public struct StickyConfig: Equatable, Sendable {
+  public var enable = true
+  /// Bundle ids of apps whose windows are pinned as they open
+  public var apps: [String] = []
 
   public init() {}
 }

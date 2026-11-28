@@ -38,6 +38,18 @@ import Testing
     #expect(state().chips == [0: ["1", "2", "3"], 1: ["4"]])
   }
 
+  @Test func `the special workspace has no chip, windows or not`() {
+    let state = BarState(
+      workspaces: workspaces + [
+        ListedWorkspace(name: "special", monitorId: 1, isVisible: false, isFocused: false)
+      ],
+      used: used.union(["special"]),
+      windows: windows + [Self.window(on: "special", layout: "floating", pid: 40, bundleId: nil)],
+      focused: nil)
+
+    #expect(state.chips == [0: ["1", "2", "3"], 1: ["4"]])
+  }
+
   @Test func `a screen is busy only when its workspace has a tiled window`() {
     #expect(state().busyScreens == [1])
   }

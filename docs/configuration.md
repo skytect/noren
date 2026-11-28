@@ -31,6 +31,8 @@ Each part has `enable` (default `true`).
 | `[displays]` | Where the screens sit, and the wallpaper |
 | `[restore]` | Apps and their windows brought back after a restart |
 | `[layers]` | Floating windows kept above tiled ones; a fullscreen window covers them (needs the [Dock payload](dock.md)) |
+| `[special]` | The special workspace, as Hyprland's scratchpad: `noren special` shows its windows over the focused workspace, `noren special send` puts the focused window in it or takes it out |
+| `[sticky]` | Windows pinned to every workspace, floating: `noren pin` pins the focused one or unpins it |
 | `[cursors]` | noren's cursors in every app: glass in the border's blue to purple. Turned off, the system's come back |
 
 ## `[bar]`
@@ -59,6 +61,12 @@ Each part has `enable` (default `true`).
 | `opacity` | `1` | From 0 to 1 |
 | `color` | the system accent colour | At the top-left corner |
 | `color-end` | `color` | At the bottom-right corner, blended from `color` |
+
+## `[sticky]`
+
+| Key | Default | |
+| --- | --- | --- |
+| `apps` | `[]` | Bundle ids of apps whose windows are pinned as they open, such as `["com.apple.PIPAgent"]` |
 
 ## `[drag]`
 

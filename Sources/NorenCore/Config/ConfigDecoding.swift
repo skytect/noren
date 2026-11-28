@@ -34,7 +34,7 @@ extension Config {
 extension Config: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
     case bar, status, strip, stay, pointer, border, drag, dwindle, appear, displays, restore, layers
-    case cursors
+    case cursors, special, sticky
     case focusRules = "focusRule"
   }
 
@@ -54,6 +54,8 @@ extension Config: Decodable {
     restore = try container.value(.restore, default: restore)
     layers = try container.value(.layers, default: layers)
     cursors = try container.value(.cursors, default: cursors)
+    special = try container.value(.special, default: special)
+    sticky = try container.value(.sticky, default: sticky)
     focusRules = try container.value(.focusRules, default: focusRules)
   }
 }
@@ -72,6 +74,19 @@ extension DragConfig: Decodable {
 }
 
 extension DragConfig.Modifier: Decodable {}
+
+extension StickyConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case enable, apps
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    enable = try container.value(.enable, default: enable)
+    apps = try container.value(.apps, default: apps)
+  }
+}
 
 extension PartConfig: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
