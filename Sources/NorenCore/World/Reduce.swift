@@ -254,13 +254,7 @@ extension Model {
 
   /// The workspace `window` is tiled in or floats over
   public func workspace(of window: WindowID) -> WorkspaceID? {
-    if let float = floating.first(where: { $0.window == window }) { return float.workspace }
-    for display in layout.displays {
-      for workspace in display.workspaces where workspace.windows.contains(window) {
-        return workspace.id
-      }
-    }
-    return nil
+    floating.first { $0.window == window }?.workspace ?? layout.workspace(of: window)
   }
 
   /// Whether `workspace` is the one its display shows
@@ -270,7 +264,7 @@ extension Model {
   }
 
   public func isTiled(_ window: WindowID) -> Bool {
-    layout.displays.contains { $0.workspaces.contains { $0.windows.contains(window) } }
+    layout.workspace(of: window) != nil
   }
 
   public func isFloating(_ window: WindowID) -> Bool {
