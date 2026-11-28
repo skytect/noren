@@ -137,12 +137,13 @@ final class Drag: Part {
       if let tap { CGEvent.tapEnable(tap: tap.port, enable: true) }
       return true
     case .leftMouseDown:
-      let waited = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) - Double(event.timestamp)
-      let began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+      // An event's timestamp is in mach_absolute_time ticks (24 MHz on Apple silicon), not ns
+      let began = mach_absolute_time()
+      let waited = Self.milliseconds(began - min(event.timestamp, began))
       defer {
-        let took = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began) / 1e6
+        let took = Self.milliseconds(mach_absolute_time() - began)
         log.notice(
-          "press waited \(waited / 1e6, format: .fixed(precision: 1)) ms, took \(took, format: .fixed(precision: 1)) ms"
+          "press waited \(waited, format: .fixed(precision: 1)) ms, took \(took, format: .fixed(precision: 1)) ms"
         )
       }
       endDrag()
@@ -185,6 +186,17 @@ final class Drag: Part {
     default:
       return true
     }
+  }
+
+  private static let timebase = {
+    var info = mach_timebase_info_data_t()
+    mach_timebase_info(&info)
+    return info
+  }()
+
+  /// `ticks` of mach_absolute_time in milliseconds
+  private static func milliseconds(_ ticks: UInt64) -> Double {
+    Double(ticks) * Double(timebase.numer) / Double(timebase.denom) / 1e6
   }
 
   /// Ends the drag going on, if one is
