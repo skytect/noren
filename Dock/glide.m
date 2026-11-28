@@ -571,6 +571,9 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
       move->live = !gShots[key];
       return YES;
     case NORFrameLeave: {
+      // Off to a corner: closed there, it must not fade out where it was
+      NORShot *left = gShots[key];
+      if (left) left->current = NO;
       // A window still coming in leaves from where its cover is, the real one maybe not there yet
       NORGlide *glide = gGlides[key];
       CGRect shown = glide && !glide->live ? CGRectMake(glide->now[0], glide->now[1], glide->now[2],
