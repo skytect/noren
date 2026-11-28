@@ -37,8 +37,15 @@ public struct TouchSwipe: Equatable, Sendable {
       }
       return []
     case .armed(let fingers, let device, let x, let y):
-      guard frame.device == device, frame.fingers == fingers else {
-        phase = frame.fingers == 0 ? .idle : .spent
+      guard frame.device == device else { return [] }
+      guard frame.fingers == fingers else {
+        // Fingers land one after another: a fourth after three is a four-finger touch, timed
+        // from when it lands
+        if frame.fingers == 3 || frame.fingers == 4 {
+          phase = .armed(fingers: frame.fingers, device: device, x: frame.x, y: frame.y)
+        } else {
+          phase = frame.fingers == 0 ? .idle : .spent
+        }
         return []
       }
       let dx = frame.x - x

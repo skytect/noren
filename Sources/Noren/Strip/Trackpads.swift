@@ -1,13 +1,19 @@
 // Raw frames from every trackpad, through the private MultitouchSupport framework: a CGEvent tap
 // no longer carries a gesture's fingers on recent macOS. Reading them needs Input Monitoring.
 //
+// MultitouchSupport lists touchscreens too (a display's digitizer: HID usage page 13, usage 4,
+// Touch Screen); a finger on the screen is no swipe, so they are left out. Each frame carries the
+// time it came in, on the clock CACurrentMediaTime reads, which the engine's springs run on.
+//
 // The frames stop after sleep, a screen lock, or the trackpad settings being applied again, so the
 // trackpads are attached afresh then. Whatever applies the settings can say so by posting the
 // Darwin notification `local.noren.reattach-trackpads` (`notifyutil -p
 // local.noren.reattach-trackpads`).
 import AppKit
+import IOKit
 import NorenCore
 import NorenPrivate
+import QuartzCore
 import notify
 import os
 
@@ -18,6 +24,7 @@ private struct MultitouchSupport {
   let unregister: MTUnregisterContactFrameCallbackFunction
   let start: MTDeviceStartFunction
   let stop: MTDeviceStopFunction
+  let service: MTDeviceGetServiceFunction
 
   struct Missing: Error, CustomStringConvertible {
     let description: String
@@ -40,7 +47,8 @@ private struct MultitouchSupport {
       unregister: try function(
         "MTUnregisterContactFrameCallback", as: MTUnregisterContactFrameCallbackFunction.self),
       start: try function("MTDeviceStart", as: MTDeviceStartFunction.self),
-      stop: try function("MTDeviceStop", as: MTDeviceStopFunction.self))
+      stop: try function("MTDeviceStop", as: MTDeviceStopFunction.self),
+      service: try function("MTDeviceGetService", as: MTDeviceGetServiceFunction.self))
   }
 }
 
@@ -100,13 +108,39 @@ final class Trackpads {
       multitouch.stop(device)
     }
     devices = multitouch.createList()?.takeRetainedValue()
-    let present = Self.deviceRefs(devices)
+    let present = Self.deviceRefs(devices).filter { !isTouchscreen($0) }
     for device in present {
       multitouch.register(device, receiveContacts)
       multitouch.start(device, 0)
     }
     attached()
     log.info("listening to \(present.count) trackpad(s)")
+  }
+
+  /// Whether `device` is a screen's digitizer: the nearest of its IOKit ancestors that names a HID
+  /// usage says Digitizer, Touch Screen
+  private func isTouchscreen(_ device: MTDeviceRef) -> Bool {
+    var entry = multitouch.service(device)
+    IOObjectRetain(entry)
+    defer { IOObjectRelease(entry) }
+    while entry != 0 {
+      let page =
+        IORegistryEntryCreateCFProperty(entry, "PrimaryUsagePage" as CFString, nil, 0)?
+        .takeRetainedValue() as? Int
+      if let page {
+        let usage =
+          IORegistryEntryCreateCFProperty(entry, "PrimaryUsage" as CFString, nil, 0)?
+          .takeRetainedValue() as? Int
+        return page == 0x0D && usage == 0x04
+      }
+      var parent: io_registry_entry_t = 0
+      guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS else {
+        return false
+      }
+      IOObjectRelease(entry)
+      entry = parent
+    }
+    return false
   }
 
   private static func deviceRefs(_ devices: CFArray?) -> [MTDeviceRef] {
@@ -132,7 +166,8 @@ private nonisolated func receiveContacts(
       state: Int($0.state), x: Double($0.normalized.position.x),
       y: Double($0.normalized.position.y))
   }
-  let frame = TouchFrame(device: Int(bitPattern: device), time: timestamp, contacts: contacts)
+  let frame = TouchFrame(
+    device: Int(bitPattern: device), time: CACurrentMediaTime(), contacts: contacts)
   DispatchQueue.main.async {
     MainActor.assumeIsolated { Trackpads.deliver(frame) }
   }

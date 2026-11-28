@@ -28,6 +28,26 @@ import Testing
     #expect(gestures.map(\.rounded) == [.workspaceBegan, .workspaceMoved(delta: 60, time: 0.01)])
   }
 
+  @Test func `a fourth finger landing after three makes a four-finger touch`() {
+    var swipe = TouchSwipe()
+
+    let gestures =
+      swipe.follow(frame(3)) + swipe.follow(frame(4, y: 0.52))
+      + swipe.follow(frame(4, y: 0.52 + TouchSwipe.overviewTravel, t: 0.1))
+
+    #expect(gestures == [.overview])
+  }
+
+  @Test func `another trackpad's frames leave an armed touch be`() {
+    var swipe = TouchSwipe()
+
+    let gestures =
+      swipe.follow(frame(3)) + swipe.follow(TouchFrame(device: 2, fingers: 0, x: 0, y: 0, time: 0))
+      + swipe.follow(frame(3, x: 0.40, t: 0.01))
+
+    #expect(gestures.first == .viewBegan)
+  }
+
   @Test func `a small wobble takes no direction`() {
     var swipe = TouchSwipe()
 

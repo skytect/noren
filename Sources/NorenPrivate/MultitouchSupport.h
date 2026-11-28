@@ -48,5 +48,7 @@ typedef void (*MTUnregisterContactFrameCallbackFunction)(MTDeviceRef device,
                                                          MTContactCallback callback);
 typedef void (*MTDeviceStartFunction)(MTDeviceRef device, int mode);
 typedef void (*MTDeviceStopFunction)(MTDeviceRef device);
+// The device's IOKit service, which says what kind of device it is
+typedef unsigned int (*MTDeviceGetServiceFunction)(MTDeviceRef device);
 
 #endif
