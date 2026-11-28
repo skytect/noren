@@ -65,8 +65,9 @@ let
   # as windows just opened; it now answers once every window is in the model.
   # And tile-sizes (noren's own): list-windows tells each tiled window's place in its workspace's
   # tree with the rects the last layout gave it and the containers above it, and the size its app
-  # took when last asked for one, read back as it is set; a layout-changed event goes out when a
-  # visible workspace's tiles change or an app keeps a window larger than asked. noren turns a
+  # settled at when last asked for one (a size larger than asked counts once a read 0.3 s later
+  # agrees, as an app may still be on its way from its old size); a layout-changed event goes out
+  # when a visible workspace's tiles change or an app keeps a window larger than asked. noren turns a
   # container whose windows cannot all fit into an accordion, and back (Overflow.swift).
   patches = [
     ./native-tabs-only.patch
@@ -189,6 +190,17 @@ stdenv.mkDerivation (finalAttrs: {
     installShellCompletion --fish completions/aerospace.fish
     installShellCompletion --zsh completions/_aerospace
     runHook postInstall
+  '';
+
+  # noren's tests of its patches, in a debug build as upstream runs them (`@testable import`); Swift Testing
+  # without XCTest, which nixpkgs does not have on macOS
+  doCheck = true;
+  checkPhase = ''
+    runHook preCheck
+    local flagsArray=(-j "$NIX_BUILD_CORES" -c debug --disable-xctest)
+    concatTo flagsArray swiftpmFlags swiftpmFlagsArray
+    TERM=dumb swift test --disable-sandbox "''${flagsArray[@]}" --filter NorenSizeReadsTest
+    runHook postCheck
   '';
 
   doInstallCheck = true;
