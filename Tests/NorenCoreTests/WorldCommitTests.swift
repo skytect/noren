@@ -88,6 +88,22 @@ import Testing
     #expect(theirs == [WindowOp(window: 1, origin: origin)])
   }
 
+  @Test func `a window noren does not place is shown once, where its app has it`() {
+    var model = world(size: .zero)
+    _ = model.reduce(
+      .windowAppeared(
+        WindowFacts(
+          id: 2, pid: 1, bundleID: nil, appName: "A", title: "", kind: .ignore,
+          frame: CGRect(x: 5, y: 5, width: 50, height: 50))), at: 1, config: config)
+    var committer = Committer()
+
+    let first = committer.ops(for: model.shown(at: 1), in: model, at: 1).filter { $0.window == 2 }
+    let second = committer.ops(for: model.shown(at: 2), in: model, at: 2).filter { $0.window == 2 }
+
+    #expect(first == [WindowOp(window: 2, visible: true)])
+    #expect(second.isEmpty)
+  }
+
   @Test func `a hidden window is hidden once, and again only after its app changes its tags`() {
     var model = world(size: .zero)
     var committer = Committer()
