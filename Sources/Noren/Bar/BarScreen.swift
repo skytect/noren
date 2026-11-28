@@ -100,8 +100,10 @@ final class BarScreen {
   }
 
   /// Paints the screen's wallpaper as it is now. It changes under noren: the displays part sets it
-  /// after the bar has started, System Settings sets it at any time, and a dynamic wallpaper
-  /// changes frame with the time of day.
+  /// after the bar has started, and a still of a new frame at each change of a wallpaper that
+  /// changes with the time of day; System Settings sets it at any time. For a wallpaper file with
+  /// a schedule, set in System Settings, it paints the frame of the time, as macOS shows it with
+  /// Dynamic chosen there.
   private func showCurrentWallpaper() {
     let url = NSWorkspace.shared.desktopImageURL(for: screen)
     let wallpaperFile = Wallpaper.read(url)
@@ -109,12 +111,11 @@ final class BarScreen {
     nextFrame?.invalidate()
     nextFrame = nil
     if let schedule = wallpaperFile?.schedule {
-      let midnight = Calendar.current.startOfDay(for: Date())
-      let now = Date().timeIntervalSince(midnight) / 86400
-      frame = schedule.frame(at: now)
-      let due = midnight.addingTimeInterval(schedule.nextChange(after: now) * 86400)
+      let now = Date()
+      frame = schedule.frame(at: now, in: .current)
       nextFrame = Timer.scheduledTimer(
-        withTimeInterval: due.timeIntervalSinceNow, repeats: false
+        withTimeInterval: schedule.nextChange(after: now, in: .current).timeIntervalSinceNow,
+        repeats: false
       ) { [weak self] _ in
         MainActor.assumeIsolated { self?.showCurrentWallpaper() }
       }
@@ -165,11 +166,7 @@ private final class Wallpaper {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
     self.url = url
     self.source = source
-    schedule = CGImageSourceCopyMetadataAtIndex(source, 0, nil)
-      .flatMap {
-        CGImageMetadataCopyStringValueWithPath($0, nil, "apple_desktop:h24" as CFString)
-      }
-      .flatMap { WallpaperSchedule(h24: $0 as String) }
+    schedule = WallpaperSchedule(source: source)
   }
 
   static func read(_ url: URL?) -> Wallpaper? {
