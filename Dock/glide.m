@@ -21,6 +21,12 @@
 // the screen pans, as Spaces do. The windows leaving slide off it by its width, the way the switch
 // goes, and the ones coming slide in from the other side, all on the same spring; a cover shows its
 // window where it belongs while the app is still being asked to move it, which may take a moment.
+// The windows panning across a screen are one strip: each is as far from its target across, and
+// as fast, as the others, and critically damped springs alike so follow one path. A switch while
+// one pans goes on with the strip rather than starting anew: every window in it is aimed a screen's
+// width on from its target (or, for one coming back, at its frame), keeping where it is and its
+// speed, and the windows coming in join the strip there, next to the ones going. So steps pressed
+// quickly pan as one, and a step back turns the strip round from its speed.
 // A window hidden in a corner cannot be captured (the window server gives the sliver on screen), so
 // each window's latest capture is kept (gShots, the kShotsKept latest), and a window panning in
 // shows the one taken as it last left or moved. One with none, none being kept since the Dock
@@ -138,6 +144,8 @@ static SLSSetWindowClipShapeFunction gSetClip;
   CGRect aimedFrom;   // the real window's frame when the cover was last aimed
   BOOL realAimed;     // aimed at where the real window really is, after settling
   NORFrameKind kind;  // gliding, sliding in or sliding out
+  // The screen it shows on, or slides off
+  CGDirectDisplayID display;
   BOOL live;          // panning in itself, through its transform, with no cover (cover is 0)
   BOOL arrived;       // a live one: its app has it where it goes, and the pan is under way
   CGRect start;       // a live one: where its pan starts
@@ -210,15 +218,22 @@ static void KeepShot(uint32_t window, CGImageRef image, CGRect frame, BOOL curre
   }
 }
 
-// How far a window at `frame` slides: its screen's width
-static double SlideDistance(CGRect frame) {
+// The screen under the middle of `frame`, or the main one
+static CGDirectDisplayID DisplayOf(CGRect frame) {
   CGDirectDisplayID display;
   uint32_t count = 0;
   CGPoint centre = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
   if (CGGetDisplaysWithPoint(centre, 1, &display, &count) != kCGErrorSuccess || count == 0) {
     display = CGMainDisplayID();
   }
-  return CGDisplayBounds(display).size.width;
+  return display;
+}
+
+// How far a window slides across `display`, the way a switch goes: the screen's width, or the main
+// one's once that screen is gone, so a window still leaves it
+static double SlideDistance(CGDirectDisplayID display, int direction) {
+  double width = CGDisplayBounds(display).size.width;
+  return direction * (width > 0 ? width : CGDisplayBounds(CGMainDisplayID()).size.width);
 }
 
 // Whether at least half of `frame` is on a screen
@@ -298,19 +313,42 @@ static void SetTarget(NORGlide *glide, CGRect frame) {
   glide->target[3] = frame.size.height;
 }
 
-// Aims `glide` at `frame`. A glide `starting` sets off at the speed that has it ease out from its
-// first frame (a critically damped spring at rest would ease in, which reads as a delay); one under
-// way keeps its speed.
+// Sets `glide` off for its target, if it has all but stopped, at the speed that has it ease out
+// from where it is (a critically damped spring at rest would ease in, which reads as a delay); one
+// moving keeps its speed. `starting`, it sets off so whatever its speed.
+static void SetOff(NORGlide *glide, BOOL starting) {
+  BOOL resting = YES;
+  for (int i = 0; i < 4; i++) resting = resting && fabs(glide->speed[i]) < kSettledSpeed;
+  if (!starting && !resting) return;
+  double omega = 2 * M_PI / NOR_GLIDE_RESPONSE;
+  for (int i = 0; i < 4; i++) glide->speed[i] = -omega * (glide->now[i] - glide->target[i]);
+}
+
+// Aims `glide` at `frame`, setting it off (SetOff)
 static void Aim(NORGlide *glide, CGRect frame, BOOL starting) {
   SetTarget(glide, frame);
-  if (starting) {
-    double omega = 2 * M_PI / NOR_GLIDE_RESPONSE;
-    for (int i = 0; i < 4; i++) glide->speed[i] = -omega * (glide->now[i] - glide->target[i]);
-  }
+  SetOff(glide, starting);
   CGRect real;
   glide->aimedFrom = gGetBounds(gConnection, glide->window, &real) == kCGErrorSuccess ? real : frame;
   glide->realAimed = NO;
   glide->aimedAt = mach_absolute_time();
+}
+
+// Whether `glide` is in the strip panning across its screen: sliding in or out, and moving
+static BOOL Panning(NORGlide *glide) {
+  return glide->kind != NORFrameTile && !glide->closing && (!glide->live || glide->arrived);
+}
+
+// The strip panning across `display`: how far its windows are from their targets across, and how
+// fast they go; NO when none pans there
+static BOOL Pan(CGDirectDisplayID display, double *offset, double *speed) {
+  for (NORGlide *glide in gGlides.objectEnumerator) {
+    if (!Panning(glide) || glide->display != display) continue;
+    *offset = glide->now[0] - glide->target[0];
+    *speed = glide->speed[0];
+    return YES;
+  }
+  return NO;
 }
 
 uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int subLevel,
@@ -506,6 +544,7 @@ static void Tick(void) {
   double dt = MIN(Seconds(gLastTick, now), 4 * kFrame);
   gLastTick = now;
   NSMutableArray<NORGlide *> *finished = [NSMutableArray array];
+  NSMutableArray<NORGlide *> *arriving = [NSMutableArray array];
   CFTypeRef transaction = gTransactionCreate(gConnection);
   if (!transaction) return;
   for (NORGlide *glide in gGlides.allValues) {
@@ -536,15 +575,13 @@ static void Tick(void) {
     if (glide->live && !glide->arrived) {
       // There once its top-left is: an app may round the size it is given
       if (fabs(real.origin.x - aimed.origin.x) <= 1 && fabs(real.origin.y - aimed.origin.y) <= 1) {
-        // Shown at the side, from where the pan sets off at speed
-        glide->arrived = YES;
+        // At the side, from where the pan sets off at speed; shown once the others have stepped
         glide->now[0] = glide->start.origin.x;
         glide->now[1] = glide->start.origin.y;
         glide->now[2] = real.size.width;
         glide->now[3] = real.size.height;
         Aim(glide, real, YES);
-        gSetTransform(transaction, glide->window, 0, 0, Showing(real, glide->start));
-        gSetSystemAlpha(transaction, glide->window, 1);
+        [arriving addObject:glide];
       } else if (elapsed > kArrival) {
         [finished addObject:glide];
       }
@@ -565,14 +602,30 @@ static void Tick(void) {
       continue;
     }
     gSetTransform(transaction, glide->cover, 0, 0, Cropping(glide, shown.size, shown));
+    // Not into a corner: a window hidden there meanwhile (moved to another workspace, with no
+    // switch to pan) has its cover go where it was aimed
     if (settled && moved && glide->kind != NORFrameLeave && !glide->realAimed &&
-        !Close(real, aimed) && elapsed < kLongest) {
+        !Close(real, aimed) && OnScreen(real) && elapsed < kLongest) {
       glide->realAimed = YES;
       SetTarget(glide, real);
     } else if ((settled && (moved || (glide->kind != NORFrameEnter && elapsed > kMoveWait))) ||
                elapsed > kLongest) {
       [finished addObject:glide];
     }
+  }
+  // A window arriving joins the strip panning across its screen, if one does, where it is now
+  for (NORGlide *glide in arriving) {
+    double offset, speed;
+    if (Pan(glide->display, &offset, &speed)) {
+      glide->now[0] = glide->target[0] + offset;
+      glide->speed[0] = speed;
+    }
+    glide->arrived = YES;
+    CGRect real =
+        CGRectMake(glide->target[0], glide->target[1], glide->target[2], glide->target[3]);
+    CGRect shown = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
+    gSetTransform(transaction, glide->window, 0, 0, Showing(real, shown));
+    gSetSystemAlpha(transaction, glide->window, 1);
   }
   gCommit(transaction, 0);
   CFRelease(transaction);
@@ -596,13 +649,17 @@ static void StartTicking(void) {
   dispatch_resume(ticker);
 }
 
-// A window to cover: where its cover starts, where it goes, and how
+// A window to cover: where its cover starts, where it goes, and how; a move `carried` on sets off
+// across at `speed`, as the glide it goes on from
 typedef struct {
   uint32_t window;
   CGRect from;
   CGRect to;
   NORFrameKind kind;
+  CGDirectDisplayID display;
   BOOL live;
+  BOOL carried;
+  double speed;
 } Move;
 
 // The move for `frame`, if it moves with motion; `targets` takes the frame a window on screen gets
@@ -617,7 +674,11 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
   CGRect to = CGRectMake(frame->x, frame->y, frame->width, frame->height);
   if (to.size.width <= 0 || to.size.height <= 0) to.size = bounds.size;
   if (frame->kind != NORFrameLeave) targets[key] = [NSValue valueWithRect:to];
-  *move = (Move){.window = frame->window, .from = bounds, .to = to, .kind = frame->kind};
+  *move = (Move){.window = frame->window,
+                 .from = bounds,
+                 .to = to,
+                 .kind = frame->kind,
+                 .display = DisplayOf(to)};
   switch (frame->kind) {
     case NORFrameTile: {
       NSValue *last = gTargets[key];
@@ -626,20 +687,27 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
     }
     case NORFrameEnter:
       if (frame->direction == 0 || !OnScreen(to)) return NO;
-      move->from = CGRectOffset(to, frame->direction * SlideDistance(to), 0);
+      move->from = CGRectOffset(to, SlideDistance(move->display, frame->direction), 0);
       move->live = !gShots[key];
       return YES;
     case NORFrameLeave: {
       // Off to a corner: closed there, it must not fade out where it was
       NORShot *left = gShots[key];
       if (left) left->current = NO;
-      // A window still coming in leaves from where its cover is, the real one maybe not there yet
+      if (frame->direction == 0) return NO;
+      // A window still moving, maybe coming in, leaves for a screen's width on from where it was
+      // going, wherever its cover or the real window is now: it keeps its place in the strip
       NORGlide *glide = gGlides[key];
-      CGRect shown = glide && !glide->live ? CGRectMake(glide->now[0], glide->now[1], glide->now[2],
-                                        glide->now[3])
-                           : bounds;
-      if (frame->direction == 0 || !OnScreen(shown)) return NO;
-      move->to = CGRectOffset(shown, -frame->direction * SlideDistance(shown), 0);
+      if (glide && !glide->closing && (!glide->live || glide->arrived)) {
+        CGRect going =
+            CGRectMake(glide->target[0], glide->target[1], glide->target[2], glide->target[3]);
+        move->display = glide->display;
+        move->to = CGRectOffset(going, -SlideDistance(glide->display, frame->direction), 0);
+        return YES;
+      }
+      if (!OnScreen(bounds)) return NO;
+      move->display = DisplayOf(bounds);
+      move->to = CGRectOffset(bounds, -SlideDistance(move->display, frame->direction), 0);
       return YES;
     }
   }
@@ -656,6 +724,10 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   size_t captures = 0;
   // A window named twice is moved once, by its last frame
   NSMutableSet<NSNumber *> *seen = [NSMutableSet setWithCapacity:count];
+  // The windows aimed anew, and the screens that pan, the way `direction` goes
+  NSMutableSet<NSNumber *> *aimed = [NSMutableSet setWithCapacity:count];
+  NSMutableSet<NSNumber *> *panning = [NSMutableSet set];
+  int direction = 0;
   for (NSUInteger i = count; i-- > 0;) {
     if ([seen containsObject:@(frames[i].window)]) continue;
     [seen addObject:@(frames[i].window)];
@@ -663,18 +735,28 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     if (!Plan(&frames[i], targets, &move) || !moves || [skip containsObject:@(move.window)]) {
       continue;
     }
-    NORGlide *glide = gGlides[@(move.window)];
-    if (glide && glide->live) {
-      // A live pan has no cover to go on with: the window is shown, and moves anew
-      Finish(glide);
-      glide = nil;
+    [aimed addObject:@(move.window)];
+    if (move.kind != NORFrameTile) {
+      [panning addObject:@(move.display)];
+      direction = frames[i].direction;
     }
-    if (glide) {
+    NORGlide *glide = gGlides[@(move.window)];
+    if (glide && !glide->live) {
       // Under way: on from where its cover is
       glide->kind = move.kind;
+      glide->display = move.display;
       Aim(glide, move.to, NO);
       continue;
     }
+    // A live pan has no cover to go on with: one goes up (planned), from where the window shows
+    // and as fast once it pans, or its window just shows. Until then it is aimed as its cover will
+    // be, for the strip it is in
+    if (glide && glide->arrived) {
+      move.from = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
+      move.carried = YES;
+      move.speed = glide->speed[0];
+    }
+    if (glide) SetTarget(glide, move.to);
     planned[captures++] = move;
   }
   gTargets = targets;
@@ -682,6 +764,26 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     NORShot *shot = gShots[key];
     if (shot && !Close(shot->given, to.rectValue)) shot->current = NO;
   }];
+  // The windows still sliding out of each strip that pans, those of a workspace passed through and
+  // already in their corner, go along with it, a screen's width on; aimed afresh, they are not cut
+  // short for having moved for long
+  for (NORGlide *glide in gGlides.objectEnumerator) {
+    if (glide->kind != NORFrameLeave || !Panning(glide) ||
+        [aimed containsObject:@(glide->window)] || ![panning containsObject:@(glide->display)]) {
+      continue;
+    }
+    glide->target[0] -= SlideDistance(glide->display, direction);
+    SetOff(glide, NO);
+    glide->aimedAt = mach_absolute_time();
+  }
+  // The windows coming in join the strip where it is, if one pans across their screen
+  for (size_t i = 0; i < captures; i++) {
+    double offset, speed;
+    if (planned[i].kind != NORFrameEnter || !Pan(planned[i].display, &offset, &speed)) continue;
+    planned[i].from.origin.x = planned[i].to.origin.x + offset;
+    planned[i].carried = YES;
+    planned[i].speed = speed;
+  }
 
   // A capture takes tens of milliseconds for a large window: all at once
   CGImageRef *images = calloc(MAX(captures, 1), sizeof(CGImageRef));
@@ -694,28 +796,37 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     if (!images[i] && !planned[i].live) images[i] = Capture(planned[i].window);
   });
   NSMutableArray<NORGlide *> *started = [NSMutableArray arrayWithCapacity:captures];
+  // The windows of live pans a new glide takes on from, to show through their own transform
+  // again as the new glide hides them, so they do not flash where they belong first
+  NSMutableArray<NSNumber *> *unpanned = [NSMutableArray array];
   for (size_t i = 0; i < captures; i++) {
-    NORGlide *glide;
+    NSNumber *key = @(planned[i].window);
+    // Only a live pan is under way for a planned window: the others were aimed anew
+    NORGlide *under = gGlides[key];
+    NORGlide *glide = nil;
     if (planned[i].live) {
       glide = [NORGlide new];
       glide->window = planned[i].window;
       glide->live = YES;
       glide->start = planned[i].from;
-    } else {
-      if (!images[i]) continue;
+    } else if (images[i]) {
       if (planned[i].kind != NORFrameEnter) {
         // Of where the window was: it is moving
         KeepShot(planned[i].window, images[i], planned[i].from, NO);
       }
       glide = Cover(planned[i].window, planned[i].from, images[i], planned[i].to.size);
       CGImageRelease(images[i]);
-      if (!glide) continue;
     }
-    NORGlide *under = gGlides[@(planned[i].window)];
-    if (under) Finish(under);
+    if (!glide) {
+      if (under) Finish(under);
+      continue;
+    }
+    if (under) [unpanned addObject:key];
     glide->kind = planned[i].kind;
+    glide->display = planned[i].display;
     Aim(glide, planned[i].to, YES);
-    gGlides[@(planned[i].window)] = glide;
+    if (planned[i].carried) glide->speed[0] = planned[i].speed;
+    gGlides[key] = glide;
     [started addObject:glide];
   }
   free(images);
@@ -724,6 +835,12 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
 
   CFTypeRef transaction = gTransactionCreate(gConnection);
   if (!transaction) return;
+  for (NSNumber *window in unpanned) {
+    CGRect real;
+    if (gGetBounds(gConnection, window.unsignedIntValue, &real) == kCGErrorSuccess) {
+      gSetTransform(transaction, window.unsignedIntValue, 0, 0, Showing(real, real));
+    }
+  }
   for (NORGlide *glide in started) {
     if (!glide->live) gOrderGroup(transaction, glide->cover, 1, glide->window);
     gSetSystemAlpha(transaction, glide->window, 0);
