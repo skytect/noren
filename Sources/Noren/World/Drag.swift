@@ -62,8 +62,8 @@ final class Drag: Part {
       MainActor.assumeIsolated { grantMayHaveChanged() }
     }
     RunLoop.main.add(timer, forMode: .common)
-    world.onRevision { [unowned self] model in
-      hint.show(model.layout.insertHint(at: CACurrentMediaTime())?.frame)
+    // Each frame: the hint moves with the view while a held edge scrolls it
+    world.onFrame { [unowned self] model, now in hint.show(model.layout.insertHint(at: now)?.frame)
     }
   }
 
@@ -201,9 +201,13 @@ final class Drag: Part {
 /// Where a dragged window would land: a tinted, rounded panel that lets clicks through.
 private final class InsertHintPanel {
   private var panel: NSPanel?
+  /// The frame last shown, nil while hidden
+  private var shown: CGRect?
 
   /// Shows the hint at `frame` (global, top-left), or hides it for nil.
   func show(_ frame: CGRect?) {
+    guard frame != shown else { return }
+    shown = frame
     guard let frame, let main = NSScreen.screens.first else {
       panel?.orderOut(nil)
       return

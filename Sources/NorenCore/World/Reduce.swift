@@ -76,6 +76,7 @@ extension Model {
               newColumnWidth: config.newColumnWidths[$0.id.raw] ?? config.newColumnWidth,
               namedWorkspaces: config.namedWorkspaces)
           }), at: now)
+      placeStrays(now: now)
     case .command(let command): effects += perform(command, now: now, quitApps: config.quitApps)
     case .gesture(let gesture): track(gesture, now: now)
     }
@@ -124,6 +125,21 @@ extension Model {
     case .tile: layout.apply(.open(facts.id, on: usual), at: now)
     case .float: layout.apply(.open(facts.id, float: facts.frame.size, on: usual), at: now)
     case .ignore: break
+    }
+  }
+
+  /// Places every tiled or floating window the Layout has not: one that appeared before any
+  /// display was known would otherwise stay hidden for good.
+  private mutating func placeStrays(now: Double) {
+    let swallowed = Set(windows.values.compactMap(\.swallowed))
+    for window in windows.values.sorted(by: { $0.id < $1.id })
+    where !window.special && !swallowed.contains(window.id) && !isPlaced(window.id) {
+      switch window.kind {
+      case .tile: layout.apply(.open(window.id), at: now)
+      case .float:
+        layout.apply(.open(window.id, float: window.actual?.size ?? .zero), at: now)
+      case .ignore, nil: break
+      }
     }
   }
 

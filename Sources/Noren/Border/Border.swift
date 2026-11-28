@@ -46,8 +46,6 @@ final class Border: Part {
   /// How long a window's frame must hold, after a move the pointer did not make, before the ring
   /// comes back over it: as long as the payload's glide takes
   private static let settle: TimeInterval = NOR_GLIDE_RESPONSE
-  /// How long after Drag's last move the window counts as moved by the pointer
-  private static let dragMoveHold: TimeInterval = 0.1
   /// How far, in points, a window's edge must go to count as moved: an app answering a frame it
   /// already has may nudge its window by a point
   private static let moveSlack: CGFloat = 2
@@ -71,9 +69,6 @@ final class Border: Part {
   private var lastFrame: CGRect?
   /// When the focused window last moved without the pointer moving it
   private var movedAt = Date.distantPast
-  /// Until when Drag counts as moving the window: it takes the mouse from every other app, so
-  /// macOS reads the button as up
-  private var draggedUntil = Date.distantPast
 
   /// `isHeld` tells whether the Dock payload holds a new window hidden, or it is still fading in.
   init(
@@ -138,14 +133,6 @@ final class Border: Part {
     tick()
   }
 
-  /// Follows the window every frame for a moment, a window the pointer moves, without fitting the
-  /// ring now if it already is. Called by Drag for each move of a window it drags: it takes those
-  /// mouse events from every other app, the global monitor below included.
-  func dragged() {
-    draggedUntil = Date(timeIntervalSinceNow: Self.dragMoveHold)
-    follow()
-  }
-
   /// Follows the window every frame for a moment, without fitting the ring now if it already is.
   func follow() {
     followUntil = Date(timeIntervalSinceNow: Self.followAfterEvent)
@@ -191,7 +178,9 @@ final class Border: Part {
     let moved = lastFrame.map { Self.differs($0, frame) } ?? false
     lastFrame = frame
     let now = Date()
-    let byPointer = NSEvent.pressedMouseButtons != 0 || draggedUntil > now
+    // A key-held drag takes the button from macOS, which then reads it as up: the World says
+    let byPointer =
+      NSEvent.pressedMouseButtons != 0 || world.model.layout.movingWindow == WindowID(target)
     if moved, !byPointer, glides {
       movedAt = now
       ring.leave()

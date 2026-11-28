@@ -8,8 +8,11 @@
 // and a connection's ask replaces its last, so the Dock's own connection is not asked.
 //
 // The payload keeps the engine's state only while it runs. The line turns its engine path on
-// (NORMessageEngine) as it first reaches it, and again after the Dock restarts; each time the World
-// hears `dockReady` and sends every window anew, and `dockGone` while the payload is not there.
+// (NORMessageEngine) as it first reaches it, and again when the payload says it is loaded into a
+// restarted Dock (NORMessageHello) or a message fails; each time the World hears `dockReady` and
+// sends every window anew, and `dockGone` while the payload is not there. Without the hello, a
+// noren with nothing to send would never learn of the new Dock, which would then not know which
+// windows it is to show again when noren quits.
 //
 // Only one part may hold noren's port for the payload's messages: this one in the niri mode, Appear
 // in the AeroSpace mode. This one opens it as it is made.
@@ -52,9 +55,14 @@ final class DockLink {
     let port = CFMessagePortCreateLocal(
       nil, NOR_APP_PORT as CFString,
       { _, message, data, info in
-        guard message == NORMessage.facts.rawValue, let data, let info else { return nil }
+        guard let info else { return nil }
         let link = Unmanaged<DockLink>.fromOpaque(info).takeUnretainedValue()
-        MainActor.assumeIsolated { link.received(data as Data) }
+        switch (message, data) {
+        case (NORMessage.hello.rawValue, _): link.sender.reconnect()
+        case (NORMessage.facts.rawValue, let data?):
+          MainActor.assumeIsolated { link.received(data as Data) }
+        default: break
+        }
         return nil
       }, &context, nil)
     guard let port, let source = CFMessagePortCreateRunLoopSource(nil, port, 0) else {
@@ -168,6 +176,16 @@ nonisolated private final class FrameSender: @unchecked Sendable {
 
   func connect() {
     queue.async { [self] in _ = engine() }
+  }
+
+  /// Turns the engine path on afresh, in a payload that has just loaded: `reached` hears true
+  /// even if the last payload was reached.
+  func reconnect() {
+    queue.async { [self] in
+      port = nil
+      ready = nil
+      _ = engine()
+    }
   }
 
   func send(_ ops: [NOROp]) {

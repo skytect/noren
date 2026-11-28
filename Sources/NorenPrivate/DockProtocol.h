@@ -31,6 +31,7 @@ typedef CF_ENUM(SInt32, NORMessage) {
   NORMessageEngine = 10,  // noren to payload: noren's engine places windows, until its pid ends
   NORMessageCommit = 11,  // noren to payload: one display frame's window changes, applied together
   NORMessageFacts = 12,   // payload to noren, with the engine on: what the window server said
+  NORMessageHello = 13,   // payload to noren: loaded into a Dock, its engine path off until turned on
 };
 
 // The window to dim the others under (0: none, and nothing is dimmed), how dark (0 to 1), and
