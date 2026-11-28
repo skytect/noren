@@ -20,13 +20,12 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
       : nil
   }
   let shade = focus.flatMap { config.dim.enable ? Shade(config: config.dim, focus: $0) : nil }
-  let overview = config.overview.enable ? Overview(aeroSpace: aeroSpace) : nil
 
   if config.bar.enable {
     parts.append(Bar(config: config.bar, showsStatus: config.status.enable, world: world))
   }
   if config.strip.enable {
-    parts.append(Strip(aeroSpace: aeroSpace, swipedVertically: { overview?.swiped(up: $0) }))
+    parts.append(Gestures(world: world))
   }
   if config.stay.enable {
     parts.append(Stay(config: config.stay, aeroSpace: aeroSpace))
@@ -78,9 +77,6 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
   }
   if config.hints.enable {
     parts.append(Hints(world: world))
-  }
-  if let overview {
-    parts.append(overview)
   }
   if config.special.enable {
     parts.append(Special(world: world))
