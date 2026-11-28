@@ -116,6 +116,16 @@ public struct Display: Equatable, Sendable, Codable {
         parameters: options.workspaceMotion, precision: 0.001))
   }
 
+  /// Moves the shown workspace `step` places up or down the stack, still shown. A trailing empty
+  /// workspace it leaves or takes is put back after the change (Layout.changing).
+  mutating func moveActiveWorkspace(by step: Int) {
+    let target = activeWorkspace + step
+    guard step != 0, workspaces.indices.contains(target) else { return }
+    workspaces.insert(workspaces.remove(at: activeWorkspace), at: target)
+    activeWorkspace = target
+    switching = .still
+  }
+
   // MARK: The workspace swipe (niri monitor.rs:1864-2106)
 
   mutating func beginWorkspaceGesture(now: Double) {
