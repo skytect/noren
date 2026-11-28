@@ -3,11 +3,13 @@
 // app. It logs every click, scroll, hover, move and occlusion change it gets, and takes commands on
 // port local.noren.spikeapp (see `run`).
 //
-// Usage: spike-app COUNT [anim]     anim: every window redraws at 60 Hz, for the CPU spike
+// Usage: spike-app COUNT [anim] [titled]   anim: every window redraws at 60 Hz, for the CPU spike
 import AppKit
 
 let count = Int(CommandLine.arguments[1]) ?? 2
 let animates = CommandLine.arguments.contains("anim")
+/// Titled windows, which AppKit keeps on a screen, rather than borderless ones
+let titled = CommandLine.arguments.contains("titled")
 let started = Date()
 
 func log(_ text: String) {
@@ -68,7 +70,7 @@ for index in 0..<count {
     x: visible.maxX - size.width * CGFloat(slot % 8 + 1) - 8,
     y: visible.minY + 8 + size.height * CGFloat(slot / 8))
   let window = SpikeWindow(
-    contentRect: NSRect(origin: origin, size: size), styleMask: [.borderless], backing: .buffered,
+    contentRect: NSRect(origin: origin, size: size), styleMask: titled ? [.titled, .closable, .resizable] : [.borderless], backing: .buffered,
     defer: false)
   window.title = "noren-spike \(index)"
   window.isReleasedWhenClosed = false
