@@ -66,6 +66,9 @@ func makeParts(config: Config, world: World) -> [any Part] {
   if !config.swallow.terminals.isEmpty {
     parts.append(Swallow(config: config.swallow, world: world))
   }
+  if config.overview.enable {
+    parts.append(StackOverview(world: world))
+  }
   if config.hints.enable {
     parts.append(Hints(world: world))
   }
