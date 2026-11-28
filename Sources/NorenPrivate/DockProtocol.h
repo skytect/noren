@@ -34,8 +34,8 @@ typedef struct {
 // How a window gets the frame AeroSpace gives it
 typedef CF_ENUM(uint16_t, NORFrameKind) {
   NORFrameTile = 0,   // laid out where it is shown: it glides there
-  NORFrameEnter = 1,  // back from a corner on a workspace switch: it slides in
-  NORFrameLeave = 2,  // hidden in a corner on a workspace switch: it slides out
+  NORFrameEnter = 1,  // back from a corner on a workspace switch: it pans in
+  NORFrameLeave = 2,  // hidden in a corner on a workspace switch: it pans out
 };
 
 // A window and the frame AeroSpace is about to give it, in the same coordinates as NORMove's. A

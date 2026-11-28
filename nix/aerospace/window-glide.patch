@@ -13,21 +13,21 @@ index 807de64..80ec24f 100644
              case .tilingContainer(let container):
 diff --git a/Sources/AppBundle/layout/norenGlide.swift b/Sources/AppBundle/layout/norenGlide.swift
 new file mode 100644
-index 0000000..b80b2fc
+index 0000000..f566eee
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenGlide.swift
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,116 @@
 +import AppKit
 +import Common
 +
 +/// noren's Dock payload moves windows with motion (Dock/glide.m in noren). While AeroSpace lays out
-+/// its workspaces, the frames it gives windows are gathered instead of set; once the layout is done
-+/// the payload is told the new frames and covers each window that moves with a still image of
-+/// itself, and only then are the frames set, in the order they were given. A window re-tiled glides
-+/// to its new frame; on a workspace switch, the windows hidden in a corner slide out and the ones
-+/// coming back slide in, the way the workspaces' order goes. Without the payload, the frames are
-+/// set as before. Nothing is told while a mouse button is down: a window the mouse drags or
-+/// resizes, and the ones making room for it, follow the pointer at once.
++/// its visible workspaces, the frames it gives windows are gathered instead of set; once that is
++/// done, before the other workspaces' windows are hidden in a corner, the payload is told the new
++/// frames and the windows about to be hidden, and covers each window that moves with a still image
++/// of itself; only then are the frames set, in the order they were given. A window re-tiled glides
++/// to its new frame; on a workspace switch, the screen pans, the way the workspaces' order goes.
++/// Without the payload, the frames are set as before. Nothing is told while a mouse button is down:
++/// a window the mouse drags or resizes, and the ones making room for it, follow the pointer at once.
 +@MainActor
 +enum NorenGlide {
 +    /// How a window gets its frame, as noren's NORFrame kind
@@ -49,20 +49,27 @@ index 0000000..b80b2fc
 +
 +    private static var layouts = 0
 +    private static var frames: [Frame] = []
-+    /// Windows coming back from a corner in the layout under way
++    /// Windows coming back from a corner in the layout under way, and windows about to go to one
 +    private static var entering: Set<ObjectIdentifier> = []
++    private static var leaving: [Window] = []
 +    /// The focused workspace at the last layout, to tell which way a switch goes
 +    private static var lastWorkspace: String?
 +
-+    static func beginLayout() {
++    /// Runs `body`, a layout of the visible workspaces, gathering the frames it gives; then tells
++    /// the payload of them and of the windows `leaving` for a corner, and sets them
++    static func layout(leaving: [Window], _ body: () async throws -> Void) async throws {
 +        layouts += 1
++        self.leaving += leaving
++        defer { endLayout() }
++        try await body()
 +    }
 +
-+    static func endLayout() {
++    private static func endLayout() {
 +        layouts -= 1
 +        if layouts > 0 { return }
-+        let gathered = frames
++        let gathered = frames + leaving.map { ($0, nil, nil, Kind.leave) }
 +        frames = []
++        leaving = []
 +        entering = []
 +        let workspace = globalFocus.workspace.name
 +        let previous = lastWorkspace
@@ -70,7 +77,7 @@ index 0000000..b80b2fc
 +        if !isLeftMouseButtonDown {
 +            tellPayload(gathered, direction: direction(from: previous, to: workspace))
 +        }
-+        for frame in gathered {
++        for frame in gathered where frame.kind != .leave {
 +            frame.window.setAxFrame(frame.topLeft, frame.size)
 +        }
 +    }
@@ -80,14 +87,13 @@ index 0000000..b80b2fc
 +        if layouts > 0 { entering.insert(ObjectIdentifier(window)) }
 +    }
 +
-+    /// Sets `window`'s frame, or gathers it while a layout is under way. `hiding` for a window
-+    /// going to a corner.
-+    static func setFrame(_ window: Window, _ topLeft: Point?, _ size: CGSize?, hiding: Bool = false) {
++    /// Sets `window`'s frame, or gathers it while a layout is under way
++    static func setFrame(_ window: Window, _ topLeft: Point?, _ size: CGSize?) {
 +        guard layouts > 0 else {
 +            window.setAxFrame(topLeft, size)
 +            return
 +        }
-+        let kind: Kind = hiding ? .leave : entering.contains(ObjectIdentifier(window)) ? .enter : .tile
++        let kind: Kind = entering.contains(ObjectIdentifier(window)) ? .enter : .tile
 +        frames.removeAll { $0.window === window }
 +        frames.append((window, topLeft, size, kind))
 +    }
@@ -104,7 +110,7 @@ index 0000000..b80b2fc
 +    private static func tellPayload(_ gathered: [Frame], direction: Int16) {
 +        var data = Data()
 +        for frame in gathered {
-+            guard let topLeft = frame.topLeft,
++            guard frame.topLeft != nil || frame.kind == .leave,
 +                  frame.size != nil || frame.kind != .tile,
 +                  let window = frame.window as? MacWindow,
 +                  let native = window.macApp.nativeWindowId(of: window.windowId) else { continue }
@@ -113,6 +119,7 @@ index 0000000..b80b2fc
 +            withUnsafeBytes(of: native) { data.append(contentsOf: $0) }
 +            withUnsafeBytes(of: frame.kind.rawValue) { data.append(contentsOf: $0) }
 +            withUnsafeBytes(of: slides ? direction : 0) { data.append(contentsOf: $0) }
++            let topLeft = frame.topLeft ?? Point(x: 0, y: 0)
 +            let size = frame.size ?? .zero
 +            for value in [topLeft.x, topLeft.y, size.width, size.height] {
 +                withUnsafeBytes(of: Double(value)) { data.append(contentsOf: $0) }
@@ -127,31 +134,33 @@ index 0000000..b80b2fc
 +    }
 +}
 diff --git a/Sources/AppBundle/layout/refresh.swift b/Sources/AppBundle/layout/refresh.swift
-index db57757..f16eaab 100644
+index db57757..5706663 100644
 --- a/Sources/AppBundle/layout/refresh.swift
 +++ b/Sources/AppBundle/layout/refresh.swift
-@@ -152,6 +152,8 @@ enum OptimalHideCorner {
- 
- @MainActor
- private func layoutWorkspaces() async throws {
-+    NorenGlide.beginLayout()
-+    defer { NorenGlide.endLayout() }
-     if !TrayMenuModel.shared.isEnabled {
-         for workspace in Workspace.all {
-             workspace.allLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
-diff --git a/Sources/AppBundle/tree/MacWindow.swift b/Sources/AppBundle/tree/MacWindow.swift
-index 0353f1a..d3256a8 100644
---- a/Sources/AppBundle/tree/MacWindow.swift
-+++ b/Sources/AppBundle/tree/MacWindow.swift
-@@ -171,7 +171,7 @@ final class MacWindow: Window {
-                 let onePixelOffset = macApp.appId == .zoom ? .zero : Point(x: 1, y: 1)
-                 p = nodeMonitorInfo.visibleRect.bottomRightCorner - onePixelOffset
-         }
--        setAxFrame(p, nil)
-+        NorenGlide.setFrame(self, p, nil, hiding: true)
+@@ -186,10 +186,15 @@ private func layoutWorkspaces() async throws {
      }
  
-     @MainActor
+     // to reduce flicker, first unhide visible workspaces, then hide invisible ones
+-    for monitor in monitors {
+-        let workspace = monitor.visibleWorkspace
+-        workspace.allLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
+-        try await workspace.layoutWorkspace()
++    // noren: the windows about to be hidden go to its Dock payload with the visible workspaces' new
++    // frames, and those are set before the hiding begins (NorenGlide)
++    let leaving = Workspace.all.filter { !$0.isVisible }.flatMap(\.allLeafWindowsRecursive).filter { !$0.isHiddenInCorner }
++    try await NorenGlide.layout(leaving: leaving) {
++        for monitor in monitors {
++            let workspace = monitor.visibleWorkspace
++            workspace.allLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
++            try await workspace.layoutWorkspace()
++        }
+     }
+     for workspace in Workspace.all where !workspace.isVisible {
+         let corner = monitorToOptimalHideCorner[workspace.workspaceMonitorInfo.rect.topLeftCorner] ?? .bottomRightCorner
+diff --git a/Sources/AppBundle/tree/MacWindow.swift b/Sources/AppBundle/tree/MacWindow.swift
+index 0353f1a..1930063 100644
+--- a/Sources/AppBundle/tree/MacWindow.swift
++++ b/Sources/AppBundle/tree/MacWindow.swift
 @@ -179,6 +179,7 @@ final class MacWindow: Window {
          guard let prevUnhiddenProportionalPositionInsideWorkspaceRect else { return }
          guard let nodeWorkspace else { return } // hiding only makes sense for workspace windows

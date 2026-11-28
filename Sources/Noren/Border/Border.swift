@@ -48,11 +48,16 @@ final class Border: Part {
   private static let settle: TimeInterval = NOR_GLIDE_RESPONSE
   /// How long after Drag's last move the window counts as moved by the pointer
   private static let dragMoveHold: TimeInterval = 0.1
+  /// How far, in points, a window's edge must go to count as moved: an app answering a frame it
+  /// already has may nudge its window by a point
+  private static let moveSlack: CGFloat = 2
 
   private let log = Logger(subsystem: "local.noren", category: "border")
   private let config: BorderConfig
   private let aeroSpace: AeroSpaceClient
   private let isHeld: (CGWindowID) -> Bool
+  /// Whether windows glide under the Dock payload's covers (Motion): only then does the ring wait
+  private let glides: Bool
   private let ring: Ring
   /// The focused window, nil when none is or it fills its monitor
   private var target: CGWindowID?
@@ -76,9 +81,11 @@ final class Border: Part {
 
   /// `isHeld` tells whether the Dock payload holds a new window hidden, or it is still fading in.
   init(
-    config: BorderConfig, aeroSpace: AeroSpaceClient, isHeld: @escaping (CGWindowID) -> Bool
+    config: BorderConfig, glides: Bool, aeroSpace: AeroSpaceClient,
+    isHeld: @escaping (CGWindowID) -> Bool
   ) {
     self.config = config
+    self.glides = glides
     self.aeroSpace = aeroSpace
     self.isHeld = isHeld
     ring = Ring(width: config.width)
@@ -108,9 +115,11 @@ final class Border: Part {
   func handle(_ event: AeroSpaceEvent) {
     switch event {
     case .focusedWorkspaceChanged:
-      // The workspace's windows slide in (Dock/glide.m): the ring waits for them
-      movedAt = Date()
-      ring.leave()
+      // The workspace's windows pan in (Dock/glide.m): the ring waits for them
+      if glides {
+        movedAt = Date()
+        ring.leave()
+      }
       readFocusedWindow()
     // A binding may have made the window fill its monitor, or float it
     case .connected, .focusChanged, .bindingTriggered:
@@ -220,11 +229,11 @@ final class Border: Part {
       lastFrame = nil
       return
     }
-    let moved = lastFrame.map { $0 != frame } ?? false
+    let moved = lastFrame.map { Self.differs($0, frame) } ?? false
     lastFrame = frame
     let now = Date()
     let byPointer = NSEvent.pressedMouseButtons != 0 || draggedUntil > now
-    if moved, !byPointer {
+    if moved, !byPointer, glides {
       movedAt = now
       ring.leave()
       // Followed until it holds still
@@ -237,6 +246,12 @@ final class Border: Part {
     ring.show(
       frame: frame, corners: CornerRadii.of(target, frame: frame),
       below: SkyLight.shared?.isBelow(target) ?? false)
+  }
+
+  /// Whether an edge of `a` and `b` is more than `moveSlack` apart
+  private static func differs(_ a: CGRect, _ b: CGRect) -> Bool {
+    abs(a.minX - b.minX) > moveSlack || abs(a.minY - b.minY) > moveSlack
+      || abs(a.maxX - b.maxX) > moveSlack || abs(a.maxY - b.maxY) > moveSlack
   }
 
   /// The window server's description of `window`, nil if it is gone.
