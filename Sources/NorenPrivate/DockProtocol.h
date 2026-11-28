@@ -28,9 +28,10 @@ typedef CF_ENUM(SInt32, NORMessage) {
   NORMessageLayout = 7,   // AeroSpace to payload: these windows are about to get these frames
   NORMessageShade = 8,    // noren to payload: dim the windows under this one
   NORMessagePlace = 9,    // noren to payload: show these at once when where AeroSpace put them
-  NORMessageEngine = 10,  // noren to payload: noren's engine places windows, until its pid ends
+  NORMessageEngine = 10,  // noren to payload: noren's engine places windows, until its pid ends (0: stops now)
   NORMessageCommit = 11,  // noren to payload: one display frame's window changes, applied together
   NORMessageFacts = 12,   // payload to noren, with the engine on: what the window server said
+  NORMessageHello = 13,   // payload to noren: loaded into a Dock, its engine path off until turned on
 };
 
 // The window to dim the others under (0: none, and nothing is dimmed), how dark (0 to 1), and

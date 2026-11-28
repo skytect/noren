@@ -71,8 +71,6 @@ public struct WindowFact: Equatable, Sendable {
     case resized = 4
     /// Became the frontmost window
     case front = 5
-    /// Its app changed its ignore-events tag: Hide re-asserts it if the window is hidden
-    case tagsChanged = 6
   }
 
   public var window: WindowID

@@ -108,19 +108,29 @@ static void Restore(void) {
   [gAlpha removeAllObjects];
 }
 
+// noren's engine is off: every window it changed shows as it is. Runs on gQueue.
+static void Ended(void) {
+  if (gNorenExit) dispatch_source_cancel(gNorenExit);
+  gNorenExit = nil;
+  gNoren = 0;
+  [gFacts setLength:0];
+  Restore();
+}
+
 void NOREngineFollow(pid_t pid) {
-  if (pid <= 0 || (pid == gNoren && gNorenExit)) return;
+  if (pid <= 0) {
+    NSLog(@"noren: noren (%d) stops its engine; the windows it changed show as they are", gNoren);
+    Ended();
+    return;
+  }
+  if (pid == gNoren && gNorenExit) return;
   if (gNorenExit) dispatch_source_cancel(gNorenExit);
   gNoren = pid;
   gNorenExit =
       dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, gQueue);
   dispatch_source_set_event_handler(gNorenExit, ^{
     NSLog(@"noren: noren (%d) ended; the windows its engine changed show as they are", gNoren);
-    dispatch_source_cancel(gNorenExit);
-    gNorenExit = nil;
-    gNoren = 0;
-    [gFacts setLength:0];
-    Restore();
+    Ended();
   });
   dispatch_resume(gNorenExit);
   NSLog(@"noren: noren's engine (%d) places windows", pid);

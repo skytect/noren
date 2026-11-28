@@ -412,6 +412,12 @@ __attribute__((constructor)) static void NORDockPayloadStart(void) {
   if (gPort) {
     CFMessagePortSetDispatchQueue(gPort, gQueue);
     gHides = YES;
+    // A Dock that restarted forgot what the engine applied: noren sends it all again
+    if (gEngine) {
+      dispatch_async(gQueue, ^{
+        TellNoren(NORMessageHello, 0);
+      });
+    }
   } else {
     NSLog(@"noren: could not open %@; new windows show as they open", @NOR_DOCK_PORT);
   }

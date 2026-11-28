@@ -16,8 +16,9 @@ void NOREngineStart(int connection, dispatch_queue_t queue, BOOL covers);
 // Whether noren's engine places windows now
 BOOL NOREngineOn(void);
 
-// NORMessageEngine: noren's engine, in process `pid`, places windows until that process ends.
-// Then every window it hid, moved through a transform or covered is shown as it is.
+// NORMessageEngine: noren's engine, in process `pid`, places windows until that process ends, or
+// until a pid of 0 says it stops. Then every window it hid, moved through a transform or covered
+// is shown as it is.
 void NOREngineFollow(pid_t pid);
 
 // NORMessageCommit: applies `ops`, an array of NOROp, in one transaction. Returns the windows it

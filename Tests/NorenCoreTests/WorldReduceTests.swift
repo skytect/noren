@@ -124,6 +124,20 @@ import Testing
     #expect(effects.contains(.focus(1)))
   }
 
+  @Test func `a window found before any display is known is placed once one is`() {
+    var model = Model(config: config)
+    _ = model.reduce(appear(1), at: 1, config: config)
+    let frame = CGRect(x: 0, y: 0, width: 1200, height: 800)
+
+    _ = model.reduce(
+      .displays([DisplayFacts(id: DisplayID("built-in"), number: 1, frame: frame, workArea: frame)]
+      ),
+      at: 2, config: config)
+
+    #expect(model.isTiled(1))
+    #expect(model.shown(at: 2)[1]?.visible == true)
+  }
+
   @Test func `an app quitting takes all its windows`() {
     var model = world()
     _ = model.reduce(appear(1, pid: 7), at: 1, config: config)

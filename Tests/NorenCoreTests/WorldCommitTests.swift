@@ -104,18 +104,15 @@ import Testing
     #expect(second.isEmpty)
   }
 
-  @Test func `a hidden window is hidden once, and again only after its app changes its tags`() {
+  @Test func `a hidden window is hidden once`() {
     var model = world(size: .zero)
     var committer = Committer()
     _ = model.reduce(.command(.moveToSpecial(1)), at: 1, config: config)
 
     let first = committer.ops(for: model.shown(at: 1), in: model, at: 1)
     let second = committer.ops(for: model.shown(at: 2), in: model, at: 2)
-    committer.observe(WindowFact(window: 1, kind: .tagsChanged, frame: .zero))
-    let reasserted = committer.ops(for: model.shown(at: 3), in: model, at: 3)
 
     #expect(first == [WindowOp(window: 1, visible: false)])
     #expect(second.isEmpty)
-    #expect(reasserted == [WindowOp(window: 1, visible: false)])
   }
 }

@@ -78,16 +78,12 @@ public struct Committer: Equatable, Sendable {
     applied = [:]
   }
 
-  /// Follows a window-server fact about what the Dock set. A window someone else moved (its app,
-  /// a title-bar drag) is moved again by the next frame to where it is shown; one whose app
-  /// changed its ignore-events tag has its hiding asserted afresh. A move the Dock made itself
-  /// reports the origin it was sent, and changes nothing.
+  /// Follows a window-server fact about what the Dock set: a window someone else moved (its app,
+  /// a title-bar drag) is moved again by the next frame to where it is shown. A move the Dock
+  /// made itself reports the origin it was sent, and changes nothing.
   public mutating func observe(_ fact: WindowFact) {
-    switch fact.kind {
-    case .moved where applied[fact.window]?.origin != fact.frame.origin:
+    if fact.kind == .moved, applied[fact.window]?.origin != fact.frame.origin {
       applied[fact.window]?.origin = nil
-    case .tagsChanged: applied[fact.window] = nil
-    default: break
     }
   }
 
