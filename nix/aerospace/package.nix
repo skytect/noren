@@ -48,6 +48,9 @@ let
   # And fast-queries (noren's own; https://github.com/nikitabobko/AeroSpace/issues/104): list-* and
   # config answer from the model as it is, without the refresh session every other command runs, so
   # noren's queries after each event no longer hold up the next key's command.
+  # And lazy-unbind-stack (noren's own): each unbind named its whole call stack, for one crash
+  # message; every refresh rebinds each workspace with a monitor assigned, so a quick second key
+  # waited on those names. The return addresses are kept, and named only for the message.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
@@ -55,6 +58,7 @@ let
     ./external-drag.patch
     ./window-glide.patch
     ./fast-queries.patch
+    ./lazy-unbind-stack.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),

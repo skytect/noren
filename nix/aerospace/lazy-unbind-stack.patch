@@ -1,0 +1,65 @@
+diff --git a/Sources/AppBundle/tree/TreeNode.swift b/Sources/AppBundle/tree/TreeNode.swift
+index 6a59140..e3c6b53 100644
+--- a/Sources/AppBundle/tree/TreeNode.swift
++++ b/Sources/AppBundle/tree/TreeNode.swift
+@@ -18,7 +18,9 @@ open class TreeNode: Equatable, AeroAny {
+     // - move-mouse command
+     // - focus-follows-mouse
+     var lastAppliedLayoutPhysicalRect: Rect? = nil // with real inner gaps
+-    final var unboundStacktrace: String? = nil
++    /// Where it was last unbound, as return addresses: named only when a crash reports it, since
++    /// naming them on every unbind made each refresh slow
++    final var unboundCallStack: [NSNumber]? = nil
+     var isBound: Bool { parent != nil } // todo drop, once https://github.com/nikitabobko/AeroSpace/issues/1215 is fixed
+ 
+     @MainActor
+@@ -92,7 +94,7 @@ open class TreeNode: Equatable, AeroAny {
+         }
+         newParent._children.insert(self, at: index != INDEX_BIND_LAST ? index : newParent._children.count)
+         _parent = newParent
+-        unboundStacktrace = nil
++        unboundCallStack = nil
+         // todo consider disabling automatic mru propogation
+         // 1. "floating windows" in FocusCommand break the MRU because of that :(
+         // 2. Misbehaved apps that abuse real window as popups https://github.com/nikitabobko/AeroSpace/issues/106 (the
+@@ -107,7 +109,7 @@ open class TreeNode: Equatable, AeroAny {
+         let index = _parent._children.remove(element: self) ?? dieT("Can't find child in its parent")
+         check(_parent._mruChildren.remove(self))
+         self._parent = nil
+-        unboundStacktrace = getStringStacktrace()
++        unboundCallStack = Thread.callStackReturnAddresses
+ 
+         return BindingData(parent: _parent, adaptiveWeight: adaptiveWeight, index: index)
+     }
+@@ -130,7 +132,7 @@ open class TreeNode: Equatable, AeroAny {
+ 
+     @discardableResult
+     func unbindFromParent() -> BindingData {
+-        unbindIfBound() ?? dieT("\(self) is already unbound. The stacktrace where it was unbound:\n\(unboundStacktrace.prettyDescription)")
++        unbindIfBound() ?? dieT("\(self) is already unbound. The stacktrace where it was unbound:\n\(unboundCallStack.map(describeCallStack).prettyDescription)")
+     }
+ 
+     nonisolated public static func == (lhs: TreeNode, rhs: TreeNode) -> Bool {
+diff --git a/Sources/Common/util/commonUtil.swift b/Sources/Common/util/commonUtil.swift
+index dfd3140..15086f2 100644
+--- a/Sources/Common/util/commonUtil.swift
++++ b/Sources/Common/util/commonUtil.swift
+@@ -112,6 +112,18 @@ public func throwT<T, E: Error>(_ error: E) throws(E) -> T { throw error }
+ 
+ public func getStringStacktrace() -> String { Thread.callStackSymbols.joined(separator: "\n") }
+ 
++/// Names the return addresses `Thread.callStackReturnAddresses` gave, one a line
++public func describeCallStack(_ addresses: [NSNumber]) -> String {
++    addresses.map { address in
++        var info = Dl_info()
++        let pointer = UnsafeRawPointer(bitPattern: address.uintValue)
++        guard let pointer, dladdr(pointer, &info) != 0, let name = info.dli_sname else {
++            return String(format: "0x%lx", address.uintValue)
++        }
++        return String(cString: name)
++    }.joined(separator: "\n")
++}
++
+ @inlinable public func die(_ message: String = "", fileId: MyFileId = #myFileId) -> Never {
+     dieT(message, fileId: fileId)
+ }
