@@ -93,6 +93,18 @@ import Testing
     }
   }
 
+  @Test func `dimming is off unless turned on, and takes its opacity`() throws {
+    #expect(try Config(toml: "").dim.enable == false)
+    let dim = try Config(toml: "[dim]\nenable = true\nopacity = 0.3").dim
+    #expect(dim.enable && dim.opacity == 0.3)
+  }
+
+  @Test func `a dim opacity below 0 is refused`() {
+    #expect(throws: ConfigError("dim.opacity: must be from 0 to 1")) {
+      try Config(toml: "[dim]\nopacity = -0.1")
+    }
+  }
+
   @Test func `a TOML syntax error gives its line`() throws {
     let error = try #require(throws: ConfigError.self) {
       try Config(toml: "[bar]\nheight = = 3")

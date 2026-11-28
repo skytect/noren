@@ -20,4 +20,16 @@ void NORGlideLayout(NSData *frames, NSSet<NSNumber *> *skip);
 // 0 to its own size at 1, eased out. Without motion it stays its own size.
 void NORGlideGrow(uint32_t window, double progress);
 
+// A window of the Dock's at `frame`, in the window server's global coordinates, at `level` and
+// `subLevel`, drawn through *context at `resolution` pixels a point; clicks go through it to what
+// is under it, and it has no shadow. 0 when the window server makes none.
+uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int subLevel,
+                              CGContextRef *context);
+
+// Puts `drawn` just under `window`, at its level and sublevel; with `window` 0, off the screen.
+void NORDrawnWindowOrderUnder(uint32_t drawn, uint32_t window);
+
+// Takes `drawn` off the screen and lets it and its context go.
+void NORDrawnWindowRelease(uint32_t drawn, CGContextRef context);
+
 #endif

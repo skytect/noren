@@ -11,14 +11,14 @@ import os
 final class Layers: Part {
   private let log = Logger(subsystem: "local.noren", category: "layers")
   private let aeroSpace: AeroSpaceClient
-  /// Has the border look at its window again: its ring goes where its window went
-  private let wakeBorder: () -> Void
+  /// Tells the parts that follow the focused window that windows went to other levels
+  private let relayered: () -> Void
   /// The latest look; each waits for the one before
   private var looking: Task<Void, Never>?
 
-  init(aeroSpace: AeroSpaceClient, wakeBorder: @escaping () -> Void) {
+  init(aeroSpace: AeroSpaceClient, relayered: @escaping () -> Void) {
     self.aeroSpace = aeroSpace
-    self.wakeBorder = wakeBorder
+    self.relayered = relayered
   }
 
   func handle(_ event: AeroSpaceEvent) {
@@ -45,6 +45,6 @@ final class Layers: Part {
     guard !layers.isEmpty else { return }
     _ = await DockPayload.send(.below, layers.below)
     _ = await DockPayload.send(.normal, layers.normal)
-    wakeBorder()
+    relayered()
   }
 }

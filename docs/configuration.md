@@ -15,7 +15,7 @@ Colours are `"RRGGBB"` or `"#RRGGBB"`.
 
 ## Parts
 
-Each part has `enable` (default `true`).
+Each part has `enable` (default `true`, but `[dim]`'s).
 
 | Table | Part |
 | --- | --- |
@@ -34,6 +34,7 @@ Each part has `enable` (default `true`).
 | `[special]` | The special workspace, as Hyprland's scratchpad: `noren special` shows its windows over the focused workspace, `noren special send` puts the focused window in it or takes it out |
 | `[sticky]` | Windows pinned to every workspace, floating: `noren pin` pins the focused one or unpins it |
 | `[motion]` | Windows gliding to where AeroSpace puts them, the screen panning on a workspace switch, and growing in as they appear (needs the [Dock payload](dock.md)). Turned off, or with Reduce Motion on, they move at once |
+| `[dim]` | The windows under the focused one shown darker (needs the [Dock payload](dock.md)). Off unless `enable = true` |
 | `[duplicates]` | A notice when an app starts while another copy of it, from another place, is running |
 | `[cursors]` | noren's cursors in every app: glass in the border's blue to purple. Turned off, the system's come back |
 
@@ -63,6 +64,13 @@ Each part has `enable` (default `true`).
 | `opacity` | `1` | From 0 to 1 |
 | `color` | the system accent colour | At the top-left corner |
 | `color-end` | `color` | At the bottom-right corner, blended from `color` |
+
+## `[dim]`
+
+| Key | Default | |
+| --- | --- | --- |
+| `enable` | `false` | |
+| `opacity` | `0.15` | How dark, from 0 to 1 |
 
 ## `[sticky]`
 

@@ -240,38 +240,70 @@ static void Aim(NORGlide *glide, CGRect frame, BOOL starting) {
   glide->aimedAt = mach_absolute_time();
 }
 
-// A cover for `window`, at `frame`, showing `image`, at the window's level; nil when the window
-// server makes none
-static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image) {
+uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int subLevel,
+                              CGContextRef *context) {
   CFTypeRef region = NULL;
-  if (gNewRegion(&frame, &region) != kCGErrorSuccess || !region) return nil;
+  if (gNewRegion(&frame, &region) != kCGErrorSuccess || !region) return 0;
   CFTypeRef empty = gEmptyRegion();
   uint64_t tags = kCoverTag;
-  uint32_t cover = 0;
-  gNewWindow(gConnection, 2, region, empty, 13 | (1 << 18), &tags, 0, 0, 64, &cover, NULL);
+  uint32_t drawn = 0;
+  gNewWindow(gConnection, 2, region, empty, 13 | (1 << 18), &tags, 0, 0, 64, &drawn, NULL);
   CFRelease(region);
-  if (!cover) {
+  if (!drawn) {
     if (empty) CFRelease(empty);
-    return nil;
+    return 0;
   }
   // Clicks go through to whatever is under it
   if (empty) {
-    gSetEventShape(gConnection, cover, empty);
+    gSetEventShape(gConnection, drawn, empty);
     CFRelease(empty);
   }
   uint64_t noShadow = kNoShadowTag;
-  gSetTags(gConnection, cover, &noShadow, 64);
-  gSetOpacity(gConnection, cover, false);
-  gSetResolution(gConnection, cover, (double)CGImageGetWidth(image) / frame.size.width);
+  gSetTags(gConnection, drawn, &noShadow, 64);
+  gSetOpacity(gConnection, drawn, false);
+  gSetResolution(gConnection, drawn, resolution);
+  gSetLevel(gConnection, drawn, level);
+  gSetSubLevel(gConnection, drawn, subLevel);
+  *context = gContextCreate(gConnection, drawn, NULL);
+  if (!*context) {
+    gReleaseWindow(gConnection, drawn);
+    return 0;
+  }
+  return drawn;
+}
+
+void NORDrawnWindowOrderUnder(uint32_t drawn, uint32_t window) {
+  if (!window) {
+    gOrderWindow(gConnection, drawn, 0, 0);
+    return;
+  }
+  int level = 0;
+  if (gGetLevel(gConnection, window, &level) != kCGErrorSuccess) {
+    gOrderWindow(gConnection, drawn, 0, 0);
+    return;
+  }
+  gSetLevel(gConnection, drawn, level);
+  gSetSubLevel(gConnection, drawn, gGetSubLevel(gConnection, window));
+  gOrderWindow(gConnection, drawn, -1, window);
+}
+
+void NORDrawnWindowRelease(uint32_t drawn, CGContextRef context) {
+  // Ordered out before it is let go: letting go alone may leave it on screen
+  gOrderWindow(gConnection, drawn, 0, 0);
+  if (context) CGContextRelease(context);
+  gReleaseWindow(gConnection, drawn);
+}
+
+// A cover for `window`, at `frame`, showing `image`, at the window's level; nil when the window
+// server makes none
+static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image) {
   int level = 0;
   gGetLevel(gConnection, window, &level);
-  gSetLevel(gConnection, cover, level);
-  gSetSubLevel(gConnection, cover, gGetSubLevel(gConnection, window));
-  CGContextRef context = gContextCreate(gConnection, cover, NULL);
-  if (!context) {
-    gReleaseWindow(gConnection, cover);
-    return nil;
-  }
+  CGContextRef context = NULL;
+  uint32_t cover =
+      NORDrawnWindowCreate(frame, (double)CGImageGetWidth(image) / frame.size.width, level,
+                           gGetSubLevel(gConnection, window), &context);
+  if (!cover) return nil;
   CGRect local = {CGPointZero, frame.size};
   CGContextClearRect(context, local);
   CGContextDrawImage(context, local, image);
@@ -313,17 +345,15 @@ static void Finish(NORGlide *glide) {
     CFRelease(transaction);
   }
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(linger * NSEC_PER_SEC)), gQueue, ^{
-    // Ordered out before it is let go: letting go alone may leave it on screen
+    // Out of its window's group first, then out and let go
     CFTypeRef out = gTransactionCreate(gConnection);
     if (out) {
       gOrderGroup(out, glide->cover, 0, glide->window);
       gCommit(out, 0);
       CFRelease(out);
     }
-    gOrderWindow(gConnection, glide->cover, 0, 0);
-    CGContextRelease(glide->context);
+    NORDrawnWindowRelease(glide->cover, glide->context);
     glide->context = NULL;
-    gReleaseWindow(gConnection, glide->cover);
   });
 }
 
@@ -585,7 +615,8 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gOrderGroup = dlsym(skyLight, "SLSTransactionOrderWindowGroup");
   gSetSystemAlpha = dlsym(skyLight, "SLSTransactionSetWindowSystemAlpha");
   if (!gGetBounds || !gGetLevel || !gGetSubLevel || !gCapture || !gNewRegion || !gEmptyRegion ||
-      !gNewWindow || !gReleaseWindow || !gOrderWindow || !gSetEventShape || !gSetTags || !gSetOpacity || !gSetResolution ||
+      !gNewWindow || !gReleaseWindow || !gOrderWindow || !gSetEventShape || !gSetTags ||
+      !gSetOpacity || !gSetResolution ||
       !gSetLevel || !gSetSubLevel || !gContextCreate || !gTransactionCreate || !gCommit ||
       !gSetTransform || !gOrderGroup || !gSetSystemAlpha) {
     return NO;

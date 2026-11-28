@@ -34,6 +34,7 @@
 
 #import "DockProtocol.h"
 #import "glide.h"
+#import "shade.h"
 
 // The window server's notification of a new window
 static const uint32_t kWindowCreated = 1325;
@@ -277,6 +278,13 @@ static CFDataRef Received(CFMessagePortRef port, SInt32 message, CFDataRef data,
     Move(move);
     return NULL;
   }
+  if (message == NORMessageShade) {
+    if (CFDataGetLength(data) < (CFIndex)sizeof(NORShade)) return NULL;
+    NORShade shade;
+    memcpy(&shade, CFDataGetBytePtr(data), sizeof shade);
+    NORShadeUnder(shade);
+    return NULL;
+  }
   NSData *bytes = (__bridge NSData *)data;
   if (message == NORMessageLayout) {
     // Windows hidden as they open, or fading in, show where they are
@@ -339,8 +347,10 @@ __attribute__((constructor)) static void NORDockPayloadStart(void) {
   gQueue = dispatch_queue_create("noren.dock", DISPATCH_QUEUE_SERIAL);
   gHeld = [NSMutableDictionary dictionary];
   gFades = [NSMutableDictionary dictionary];
-  if (!NORGlideStart(skyLight, gConnection, gQueue)) {
-    NSLog(@"noren: SkyLight calls not found; windows move without motion");
+  if (NORGlideStart(skyLight, gConnection, gQueue)) {
+    NORShadeStart(gQueue);
+  } else {
+    NSLog(@"noren: SkyLight calls not found; windows move without motion, and none is dimmed");
   }
 
   gPort = CFMessagePortCreateLocal(NULL, CFSTR(NOR_DOCK_PORT), Received, NULL, NULL);

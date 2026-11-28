@@ -19,6 +19,7 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
       config: config.border, glides: config.motion.enable, aeroSpace: aeroSpace,
       isHeld: { appear?.holds($0) ?? false })
     : nil
+  let shade = config.dim.enable ? Shade(config: config.dim, aeroSpace: aeroSpace) : nil
 
   if config.bar.enable {
     parts.append(
@@ -38,6 +39,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   if let border {
     parts.append(border)
   }
+  if let shade {
+    parts.append(shade)
+  }
   if config.dwindle.enable {
     parts.append(Dwindle(aeroSpace: aeroSpace, show: { appear?.show($0, fade: $1) }))
   }
@@ -48,7 +52,13 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
     parts.append(Restore(aeroSpace: aeroSpace))
   }
   if config.layers.enable {
-    parts.append(Layers(aeroSpace: aeroSpace, wakeBorder: { border?.wake() }))
+    parts.append(
+      Layers(
+        aeroSpace: aeroSpace,
+        relayered: {
+          border?.wake()
+          shade?.refresh()
+        }))
   }
   if config.drag.enable {
     parts.append(Drag(config: config.drag, aeroSpace: aeroSpace, moved: { border?.dragged() }))

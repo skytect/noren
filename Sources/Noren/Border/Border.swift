@@ -159,26 +159,8 @@ final class Border: Part {
   private func readFocusedWindow() {
     following = Task { [previous = following] in
       await previous?.value
-      retarget(await focusedWindow())
+      retarget(await aeroSpace.focusedWindow(log: log))
     }
-  }
-
-  /// The focused window, nil when none is or it fills its monitor
-  private func focusedWindow() async -> CGWindowID? {
-    let window: ListedWindow?
-    do {
-      window = try await aeroSpace.run(
-        ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self
-      ).first
-    } catch AeroSpaceError.noWindowFocused {
-      return nil
-    } catch {
-      log.error("could not read the focused window: \(error, privacy: .public)")
-      return nil
-    }
-    guard let window, !window.isFullscreen else { return nil }
-    return window.nativeId
   }
 
   private func retarget(_ window: CGWindowID?) {

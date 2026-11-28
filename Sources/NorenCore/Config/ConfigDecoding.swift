@@ -34,7 +34,7 @@ extension Config {
 extension Config: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
     case bar, status, strip, stay, pointer, border, drag, dwindle, appear, displays, restore, layers
-    case cursors, motion, duplicates, special, sticky
+    case cursors, motion, duplicates, dim, special, sticky
     case focusRules = "focusRule"
   }
 
@@ -56,6 +56,7 @@ extension Config: Decodable {
     cursors = try container.value(.cursors, default: cursors)
     motion = try container.value(.motion, default: motion)
     duplicates = try container.value(.duplicates, default: duplicates)
+    dim = try container.value(.dim, default: dim)
     special = try container.value(.special, default: special)
     sticky = try container.value(.sticky, default: sticky)
     focusRules = try container.value(.focusRules, default: focusRules)
@@ -161,6 +162,23 @@ extension BorderConfig: Decodable {
       throw DecodingError.dataCorruptedError(
         forKey: .width, in: container, debugDescription: "must be more than 0")
     }
+    guard (0...1).contains(opacity) else {
+      throw DecodingError.dataCorruptedError(
+        forKey: .opacity, in: container, debugDescription: "must be from 0 to 1")
+    }
+  }
+}
+
+extension DimConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case enable, opacity
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    enable = try container.value(.enable, default: enable)
+    opacity = try container.value(.opacity, default: opacity)
     guard (0...1).contains(opacity) else {
       throw DecodingError.dataCorruptedError(
         forKey: .opacity, in: container, debugDescription: "must be from 0 to 1")

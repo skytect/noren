@@ -1,7 +1,7 @@
 // What the noren app, its bundled AeroSpace and its Dock payload (Dock/payload.m) say to each other
 // about windows, over two CFMessagePorts in the user's session. A message's data is an array of
-// uint32_t window server ids (CGWindowID), but NORMessageMove's, one NORMove, and NORMessageLayout's,
-// an array of NORFrame. Only AeroSpace waits for a reply, to NORMessageLayout.
+// uint32_t window server ids (CGWindowID), but NORMessageMove's, one NORMove, NORMessageLayout's,
+// an array of NORFrame, and NORMessageShade's, one NORShade. Only AeroSpace waits for a reply, to NORMessageLayout.
 #ifndef NOREN_DOCK_PROTOCOL_H
 #define NOREN_DOCK_PROTOCOL_H
 
@@ -21,7 +21,16 @@ typedef CF_ENUM(SInt32, NORMessage) {
   NORMessageBelow = 5,   // noren to payload: put these under the other windows
   NORMessageNormal = 6,  // noren to payload: bring these back among the others
   NORMessageLayout = 7,  // AeroSpace to payload: these windows are about to get these frames
+  NORMessageShade = 8,   // noren to payload: dim the windows under this one
 };
+
+// The window to dim the others under (0: none, and nothing is dimmed), how dark (0 to 1), and
+// noren's pid: the dimming goes when noren does
+typedef struct {
+  uint32_t window;
+  float opacity;
+  int32_t pid;
+} NORShade;
 
 // A window to move, and where its top-left corner goes, in the window server's global coordinates
 // (the main screen's top-left corner at 0, y down)

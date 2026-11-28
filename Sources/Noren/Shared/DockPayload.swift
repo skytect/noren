@@ -1,5 +1,5 @@
 // The Dock payload's port (Dock/payload.m, NorenPrivate/DockProtocol.h): noren's messages about
-// windows, each an array of window server ids. Drag sends its moves itself, on its own queue.
+// windows, most an array of window server ids. Drag sends its moves itself, on its own queue.
 import CoreGraphics
 import Foundation
 import NorenPrivate
@@ -13,8 +13,20 @@ enum DockPayload {
   @concurrent
   nonisolated static func send(_ message: NORMessage, _ windows: [CGWindowID]) async -> Bool {
     guard !windows.isEmpty else { return true }
+    return await send(message, windows.withUnsafeBytes { Data($0) })
+  }
+
+  /// Hands the payload `message` with `value`'s bytes as its data, as `send(_:_:)` does windows.
+  @concurrent
+  nonisolated static func send<Value: BitwiseCopyable>(_ message: NORMessage, value: Value) async
+    -> Bool
+  {
+    await send(message, withUnsafeBytes(of: value) { Data($0) })
+  }
+
+  @concurrent
+  private nonisolated static func send(_ message: NORMessage, _ data: Data) async -> Bool {
     guard let port = CFMessagePortCreateRemote(nil, NOR_DOCK_PORT as CFString) else { return false }
-    let data = windows.withUnsafeBytes { Data($0) }
     return CFMessagePortSendRequest(port, message.rawValue, data as CFData, timeout, 0, nil, nil)
       == kCFMessagePortSuccess
   }

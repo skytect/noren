@@ -20,6 +20,7 @@ public struct Config: Equatable, Sendable {
   public var cursors = PartConfig()
   public var motion = PartConfig()
   public var duplicates = PartConfig()
+  public var dim = DimConfig()
   public var special = PartConfig()
   public var sticky = StickyConfig()
   public var focusRules: [FocusRule] = []
@@ -36,6 +37,15 @@ public struct DragConfig: Equatable, Sendable {
 
   public var enable = true
   public var modifier = Modifier.alt
+
+  public init() {}
+}
+
+/// The windows under the focused one shown darker. Off unless turned on.
+public struct DimConfig: Equatable, Sendable {
+  public var enable = false
+  /// How dark, from 0 (not at all) to 1 (black)
+  public var opacity = 0.15
 
   public init() {}
 }
