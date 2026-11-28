@@ -57,7 +57,7 @@ inputs ──► World (main actor) ──reduce──► Model' + [Effect] ─�
 | Column layout, workspaces, focus and navigation, snap, springs, gesture tracker | engine | `NorenCore/Layout` | `Layout`, `LayoutCommand`, `Placement` |
 | Dock commit and facts | dock | `Dock/`, `NorenPrivate/DockProtocol.h`, `Noren/Shared/DockLink.swift` | sends a `Frame`; turns facts into `Event.observed` |
 | Window discovery, classification, AX sizes and focus, keys | windows | `NorenCore/Windows`, `NorenCore/Keys`, `Noren/Windows` | emits `windowAppeared`/`appFocused`/...; performs `Effect`s; keys emit `Command`s |
-| Bar, border, dim, special, sticky, hints, restore, swallow, focus rules on the model | flash | the parts' own files | read `Model`; send `Command`s |
+| Bar, border, dim, special, sticky, hints, restore, swallow, focus rules, pointer, layers on the model | flash | the parts' own files | read `Model`; send `Command`s |
 
 ### The engine (NorenCore/Layout)
 
@@ -118,9 +118,9 @@ to the dock helper, with the gestures.
 | Swallow | migrated | an opened tile from a `[swallow]` terminal swallows the tile before it (`setSwallowed`) |
 | Hints | migrated | letters on the visible placements (`WindowHints.windows(in:at:)`); typing one sends `focusWindow` |
 | Restore | migrated | snapshots the model; restored windows go to their workspaces with the quiet `moveWindowToWorkspace` |
-| Pointer | migrated (niri, `World/Pointer.swift`) | the pointer goes to where the newly focused window settles, unless it is outside the work areas (on the bar, where a click picked the workspace: main's "stay"). Focus moving to an empty workspace no longer moves it to that display |
-| FocusRules | migrated | follows `focusedWindow`; `aerospace mode NAME` in a rule sets the World's mode, anything else runs as a program |
-| Drag | migrated (niri, `World/Drag.swift`) | the key and the left button: the Layout's interactive move; the key and the right button: the nearest edges. Main's drag of a gap with no key held is not carried over yet |
+| Pointer | migrated (`World/Pointer.swift`, `PointerFollower`) | the pointer goes to where the newly focused window settles, or to the display of an empty workspace focus moves to; it stays when outside the work areas (on the bar, where a click picked the workspace: main's "stay") |
+| FocusRules | migrated | follows `focusedWindow`; a rule command running noren with an action (`noren mode passthrough`) goes to the World at once, anything else runs as a program |
+| Drag | migrated (engine, `World/Drag.swift`) | the key and the left button: the Layout's interactive move; the key and the right button: the nearest edges; a gap pressed with no key: the edge of the tile beside it (`GapHit` on the placements) |
 | Placement (was in Dwindle) | migrated, into `reduce` | `Layout.open(on:)` at open; see above |
 | Cursors | works unchanged | system cursors; no window state |
 | LowBattery | works unchanged | IOKit power sources |
@@ -131,7 +131,7 @@ to the dock helper, with the gestures.
 | Stay | dropped by plan | dynamic workspaces: there is no empty workspace to stay on |
 | Dwindle (+ DwindleNesting) | dropped by plan | columns replace nesting; its placement moved into `reduce` |
 | Overflow (+ TileFit, TileSpill) | dropped by plan | columns scroll; an app's least size is the Layout's |
-| Layers | migrated (niri, `World/Layers.swift`) | floating windows kept above tiled ones, on the World |
+| Layers | migrated (`World/Layers.swift`) | floating windows kept above tiled ones, on the World |
 | Appear | dropped | the World holds new windows hidden until placed and sized |
 | GapResize, EdgeResize, `noren resize` | dropped by plan | Drag's edge resize on the Layout; keys resize columns |
 

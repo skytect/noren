@@ -103,13 +103,15 @@ focused window, as AeroSpace's `close` does.
 | --- | --- | --- |
 | `modifier` | `"alt"` | The key held: `"alt"`, `"ctrl"` or `"cmd"` |
 
-A drag with the key held moves the window under the pointer, in any app. It needs noren allowed Accessibility,
-which it asks for when it starts. With the [Dock payload](dock.md) the window moves as smoothly as
-one dragged by its title bar; without it, through Accessibility, which a busy app answers late.
-A click with the key held over a window no longer reaches the app (with Ctrl: no right-click).
+A drag with the key held moves the window under the pointer, in any app, as niri's does: a tiled
+window leaves its place once dragged a little way and lands where it is let go, as a new column
+in a gap, in a column, or floating. With the right button it drags the window's nearest edges. It
+needs noren allowed Accessibility, which it asks for when it starts. A click with the key held
+over a window no longer reaches the app (with Ctrl: no right-click).
 
-Dragging the gap between two tiled windows, with no key held, resizes them; where gaps cross, both
-ways. Over a gap the pointer turns into a resize arrow.
+Dragging the gap between two tiled windows, with no key held, resizes the column left of it, or
+the window above it; where gaps cross, both ways when one window has both edges. Over a gap the
+pointer turns into a resize arrow.
 
 ## `[displays]`
 

@@ -4,6 +4,12 @@
 // window server moves itself, is followed the same way, so it lands in the columns too. An insert
 // hint shows where a moved window would land.
 //
+// A left press with no key held that lands on no window, in the gap between tiles on screen
+// (GapHit), drags the edge of the column left of it or the tile above it, as Hyprland's
+// resize_on_border does. Over a gap the pointer is a resize arrow. Only the app under the pointer
+// may set the cursor, the desktop here, unless the window server lets noren's connection set it in
+// the background (SkyLight's SetsCursorInBackground, which other window managers set for the same).
+//
 // A press with the modifier never reaches the app under it (with Ctrl: no right-click). The window
 // is never moved here: the World places it under the pointer and the Dock moves it, as every
 // window.
@@ -40,6 +46,10 @@ final class Drag: Part {
   /// nil while there is no tap
   private var tap: (port: CFMachPort, source: CFRunLoopSource)?
   private var held: Held?
+  /// The gap being dragged, for its cursor; nil while none is
+  private var gap: GapHit?
+  /// Whether noren set the cursor, and so must give it back
+  private var cursorSet = false
   private let hint = InsertHintPanel()
 
   init(config: DragConfig, world: World) {
@@ -53,6 +63,10 @@ final class Drag: Part {
   }
 
   func start() {
+    SkyLight.shared?.setCursorInBackground()
+    NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [unowned self] _ in
+      hover(at: CGEvent(source: nil)?.location ?? .zero)
+    }
     // Asks once (the system prompt); the later looks take no options: an empty dictionary there
     // crashed in AXIsProcessTrustedWithOptions. The key is kAXTrustedCheckOptionPrompt's value:
     // Swift 6 reads that C global as shared mutable state.
@@ -125,8 +139,25 @@ final class Drag: Part {
       return true
     case .leftMouseDown, .rightMouseDown:
       end()
-      guard let window = window(at: point) else { return true }
       let keys = event.flags.intersection([.maskControl, .maskAlternate, .maskCommand])
+      if type == .leftMouseDown, keys.isEmpty, window(at: point) == nil,
+        let hit = gap(at: point)
+      {
+        // The column left of the gap, else the tile above it; at a crossing both, when one tile
+        // has both edges
+        let (tile, edges): (WindowID, ResizeEdges) =
+          if let width = hit.width {
+            (width, hit.height == width ? [.right, .bottom] : .right)
+          } else {
+            (hit.height!, .bottom)
+          }
+        held = .resizing(at: point)
+        gap = hit
+        showCursor(for: hit)
+        world.handle(.gesture(.resizeBegan(tile, edges: edges)))
+        return false
+      }
+      guard let window = window(at: point) else { return true }
       guard keys == modifier else {
         if type == .leftMouseDown, let origin = world.model.windows[window]?.actual?.origin {
           held = .pressed(window, at: point, origin: origin)
@@ -159,6 +190,7 @@ final class Drag: Part {
       case .resizing(let start):
         let delta = CGSize(width: point.x - start.x, height: point.y - start.y)
         world.handle(.gesture(.resizeTracked(by: delta, time: now)))
+        if let gap { showCursor(for: gap) }
         return false
       case nil:
         return true
@@ -185,6 +217,39 @@ final class Drag: Part {
     case .pressed, nil: break
     }
     held = nil
+    if gap != nil {
+      gap = nil
+      hover(at: CGEvent(source: nil)?.location ?? .zero)
+    }
+  }
+
+  /// The gap at `point` between the tiles on screen, if a press there resizes
+  private func gap(at point: CGPoint) -> GapHit? {
+    let layout = world.model.layout
+    let tiles = layout.placements(at: CACurrentMediaTime()).filter {
+      $0.isVisible && !$0.isFloating
+    }.map { GapHit.Tile(id: $0.window, frame: $0.frame) }
+    return GapHit(at: point, among: tiles, screens: layout.displays.map(\.spec.frame))
+  }
+
+  /// Shows the resize arrow over a gap, and gives the cursor back once off it
+  private func hover(at point: CGPoint) {
+    guard held == nil else { return }
+    if let hit = gap(at: point), window(at: point) == nil {
+      showCursor(for: hit)
+    } else if cursorSet {
+      cursorSet = false
+      NSCursor.arrow.set()
+    }
+  }
+
+  private func showCursor(for hit: GapHit) {
+    cursorSet = true
+    switch (hit.width, hit.height) {
+    case (.some, .some): NSCursor.frameResize(position: .bottomRight, directions: .all).set()
+    case (.some, nil): NSCursor.columnResize.set()
+    default: NSCursor.rowResize.set()
+    }
   }
 
   /// The placed window a click at `point` (global) goes to. Asked of the window server's own hit
