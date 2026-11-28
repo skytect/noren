@@ -18,8 +18,6 @@ public enum Request: Equatable, Sendable {
   /// Goes to the next workspace with windows on the focused screen, or the one before; carrying
   /// the focused window along, and then also to the first empty workspace after the last used one
   case stepWorkspace(forward: Bool, carrying: Bool)
-  /// Changes the key bindings to those of a mode in noren.toml's [keys]
-  case keyMode(String)
 
   /// The distributed notification a request travels as, its words as the object
   public static let notification = "local.noren.request"
@@ -36,7 +34,6 @@ public enum Request: Equatable, Sendable {
     case ["workspace", "prev"]: self = .stepWorkspace(forward: false, carrying: false)
     case ["workspace", "next", "move"]: self = .stepWorkspace(forward: true, carrying: true)
     case ["workspace", "prev", "move"]: self = .stepWorkspace(forward: false, carrying: true)
-    case _ where arguments.count == 2 && arguments[0] == "mode": self = .keyMode(arguments[1])
     default: return nil
     }
   }
@@ -51,7 +48,6 @@ public enum Request: Equatable, Sendable {
     case .toggleOverview: ["overview"]
     case .stepWorkspace(let forward, let carrying):
       ["workspace", forward ? "next" : "prev"] + (carrying ? ["move"] : [])
-    case .keyMode(let mode): ["mode", mode]
     }
   }
 }

@@ -1,7 +1,7 @@
 // One app's windows through Accessibility, on a thread of the app's own: every call into an app
 // blocks until the app answers, so a slow or hung app holds up only its own thread, never the
-// main one nor another app's. The thread runs the app's AXObserver and does every call the layout
-// makes into the app: reading new windows, setting sizes and focusing.
+// main one nor another app's. The thread runs the app's AXObserver and does every call the World
+// makes into the app: reading new windows and their titles, setting sizes, focusing and closing.
 //
 // The thread per app, the notifications it follows and the order sizes are set in are
 // AeroSpace's (Sources/AppBundle/tree/MacApp.swift at 4dd2692, MIT, Copyright (c) 2023 Nikita
@@ -20,10 +20,11 @@ nonisolated final class AppWindows: @unchecked Sendable {
   private static let log = Logger(subsystem: "local.noren", category: "windows-ax")
   let pid: pid_t
   private let bundleID: String?
+  private let appName: String
   private let policy: WindowTraits.Policy
   private let rules: WindowRules
   /// Where the events go, from the app's thread
-  private let sink: @Sendable (AppWindowEvent) -> Void
+  private let sink: @Sendable (Event) -> Void
 
   private struct Shared {
     /// The thread's run loop, once it runs
@@ -50,18 +51,17 @@ nonisolated final class AppWindows: @unchecked Sendable {
   ]
   /// The notifications on each window
   private static let windowNotifications = [
-    kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification,
-    kAXWindowDeminiaturizedNotification,
+    kAXUIElementDestroyedNotification, kAXTitleChangedNotification,
   ]
   private static let enhancedUserInterface = "AXEnhancedUserInterface"
 
-  /// Starts following `app`'s windows; each one it has open now is reported as opened.
+  /// Starts following `app`'s windows; each one it has open now is reported as it appears.
   init(
-    _ app: NSRunningApplication, rules: WindowRules,
-    sink: @escaping @Sendable (AppWindowEvent) -> Void
+    _ app: NSRunningApplication, rules: WindowRules, sink: @escaping @Sendable (Event) -> Void
   ) {
     pid = app.processIdentifier
     bundleID = app.bundleIdentifier
+    appName = app.localizedName ?? app.bundleIdentifier ?? "\(app.processIdentifier)"
     policy =
       switch app.activationPolicy {
       case .regular: .regular
@@ -91,8 +91,13 @@ nonisolated final class AppWindows: @unchecked Sendable {
     perform { [self] in refresh() }
   }
 
-  /// Gives `window` `size`, unless a later size for it comes first; then reports the size it took
-  /// as `.sized` with `generation`.
+  /// Reports the app's focused window as focused: the app was just activated.
+  func reportFocus() {
+    perform { [self] in focusChanged() }
+  }
+
+  /// Gives `window` `size`, unless a later size for it comes first; a window that stays bigger is
+  /// reported as refusing it.
   func setSize(_ size: CGSize, of window: CGWindowID, generation: UInt64) {
     let drains = shared.withLock { shared in
       let idle = shared.sizes.isEmpty
@@ -114,6 +119,17 @@ nonisolated final class AppWindows: @unchecked Sendable {
       if handoff != nil { raise(element) }
       KeyWindow.make(window, of: pid, releasing: handoff)
       if handoff == nil { raise(element) }
+    }
+  }
+
+  /// Closes `window` as its close button does.
+  func close(_ window: CGWindowID) {
+    perform { [self] in
+      guard let element = elements[window],
+        let button = Self.element(element, kAXCloseButtonAttribute)
+      else { return }
+      Self.log.debug("close \(window)")
+      AXUIElementPerformAction(button, kAXPressAction as CFString)
     }
   }
 
@@ -177,18 +193,32 @@ nonisolated final class AppWindows: @unchecked Sendable {
     CFRunLoopWakeUp(runLoop.value)
   }
 
+  /// The window server tells the World of a window closing; Accessibility only lets go of it.
   private func notified(_ notification: String, _ element: AXUIElement) {
     switch notification {
     case kAXUIElementDestroyedNotification:
       guard let window = id(of: element) else { return }
       elements[window] = nil
-      sink(.closed(window))
-    case kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification:
-      guard let window = id(of: element) else { return }
-      sink(.minimized(window, notification == kAXWindowMiniaturizedNotification))
+    case kAXTitleChangedNotification:
+      guard let window = id(of: element), let title: String = Self.value(element, kAXTitleAttribute)
+      else { return }
+      sink(.windowRetitled(window, title))
+    case kAXFocusedWindowChangedNotification:
+      refresh()
+      // Only the frontmost app's focus is the person's; a background app changing its own focused
+      // window must not move the view
+      if NSRunningApplication(processIdentifier: pid)?.isActive == true { focusChanged() }
     default:
       refresh()
     }
+  }
+
+  /// Reports the app's focused window, if noren follows it.
+  private func focusChanged() {
+    guard let app, let window = Self.windowID(Self.element(app, kAXFocusedWindowAttribute)),
+      elements[window] != nil
+    else { return }
+    sink(.appFocused(window))
   }
 
   /// The window `element` is, among those seen; a destroyed window's element can no longer say
@@ -215,10 +245,10 @@ nonisolated final class AppWindows: @unchecked Sendable {
       elements[window] = element
       let traits = traits(of: element, window, isAppFocusedWindow: window == focused)
       sink(
-        .opened(
-          OpenedWindow(
-            id: window, pid: pid, bundleID: bundleID, kind: traits.kind(rules: rules),
-            frame: Self.frame(of: element), title: traits.title)))
+        .windowAppeared(
+          WindowFacts(
+            id: window, pid: pid, bundleID: bundleID, appName: appName, title: traits.title ?? "",
+            kind: traits.kind(rules: rules), frame: Self.frame(of: element))))
     }
   }
 
@@ -240,7 +270,8 @@ nonisolated final class AppWindows: @unchecked Sendable {
       isMain: Self.value(element, kAXMainAttribute), isAppFocusedWindow: isAppFocusedWindow)
   }
 
-  /// Sets every size waiting, latest first won, each reported back with the size the window took.
+  /// Sets every size waiting, the latest asked for each window, and reports a window that stays
+  /// bigger than asked as refusing it, with the size it kept as its least.
   /// Chromium, Firefox and Electron animate each frame change while their
   /// AXEnhancedUserInterface is on, so it is off meanwhile (yabai 3fe4c77).
   private func applySizes() {
@@ -255,7 +286,11 @@ nonisolated final class AppWindows: @unchecked Sendable {
       guard let value = AXValueCreate(.cgSize, &size) else { continue }
       Self.log.debug("size \(window) \(ask.size.width)x\(ask.size.height) #\(ask.generation)")
       AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
-      sink(.sized(window, generation: ask.generation, size: Self.frame(of: element).size))
+      let kept = Self.frame(of: element).size
+      // A point either way is rounding, not refusal
+      if kept.width > ask.size.width + 1 || kept.height > ask.size.height + 1 {
+        sink(.sizeRefused(window, minimum: kept))
+      }
     }
     if enhanced {
       AXUIElementSetAttributeValue(app, Self.enhancedUserInterface as CFString, kCFBooleanTrue)

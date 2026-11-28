@@ -1,0 +1,135 @@
+// From the model to the Dock, once per display frame: where each window is seen and whether it
+// shows (`shown`), then only what changed since the Dock last applied it (`Committer`). The Dock
+// applies one Frame as one window-server transaction, so everything in it lands together.
+import CoreGraphics
+
+/// How one window is seen at a time.
+public struct Shown: Equatable, Sendable {
+  /// Where it is seen; nil for a window noren does not place (a floating one stays where it is)
+  public var frame: CGRect?
+  public var visible: Bool
+
+  public init(frame: CGRect?, visible: Bool) {
+    self.frame = frame
+    self.visible = visible
+  }
+}
+
+extension Model {
+  /// Every window noren shows or hides, at `now`: tiled ones where the Layout has them, floating
+  /// ones over their workspace (sticky ones over any), special ones centred on the focused display
+  /// while the special workspace is shown, and the rest (a swallowed terminal, a special window
+  /// put away) hidden. Windows classified `ignore` are left out: noren never touches them.
+  public func shown(at now: Double) -> [WindowID: Shown] {
+    var result: [WindowID: Shown] = [:]
+    for placement in layout.placements(at: now) {
+      result[placement.window] = Shown(frame: placement.frame, visible: placement.isVisible)
+    }
+    for float in floating {
+      let sticky = windows[float.window]?.sticky ?? false
+      result[float.window] = Shown(frame: nil, visible: sticky || isShown(float.workspace))
+    }
+    let specialArea = layout.displays.first { specialShown.contains($0.id) }?.spec.workArea
+    for window in windows.values where window.kind != .ignore && result[window.id] == nil {
+      guard window.special, let area = specialArea, let size = window.actual?.size else {
+        result[window.id] = Shown(frame: nil, visible: false)
+        continue
+      }
+      let origin = CGPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2)
+      result[window.id] = Shown(frame: CGRect(origin: origin, size: size), visible: true)
+    }
+    return result
+  }
+}
+
+/// What the Dock has applied to each window, and the ops that bring it to what is shown now.
+public struct Committer: Equatable, Sendable {
+  /// What the Dock last applied to one window
+  public struct Applied: Equatable, Sendable {
+    public var origin: CGPoint?
+    public var visible: Bool?
+    public var covered = false
+    public var presented: CGRect?
+  }
+
+  /// A new window shows once its app has it at the size asked, or this long after it appeared
+  public static let revealLimit = 0.3
+  /// Sizes this close count as equal: apps round to whole points, terminals to cells
+  public static let sizeSlack = 2.0
+
+  public private(set) var applied: [WindowID: Applied] = [:]
+  /// When each window not yet shown was first seen
+  private var waiting: [WindowID: Double] = [:]
+
+  public init() {}
+
+  /// Nothing waits on time: no window held back for its size
+  public var isIdle: Bool { waiting.isEmpty }
+
+  /// Forgets everything applied, as when the payload comes back into a new Dock: the next frame
+  /// sends it all again.
+  public mutating func reset() {
+    applied = [:]
+  }
+
+  /// Forgets what was applied to `window`, so the next frame sends it again: its app changed what
+  /// the Dock set (its ignore-events tag), and the hiding is asserted afresh.
+  public mutating func forget(_ window: WindowID) {
+    applied[window] = nil
+  }
+
+  /// The ops that bring the Dock from what it applied to `shown`, given each window's `actual`
+  /// frame in `model`.
+  public mutating func ops(for shown: [WindowID: Shown], in model: Model, at now: Double)
+    -> [WindowOp]
+  {
+    var ops: [WindowOp] = []
+    for (id, want) in shown.sorted(by: { $0.key < $1.key }) {
+      var had = applied[id] ?? Applied()
+      var op = WindowOp(window: id)
+      if !want.visible {
+        if had.visible != false { op.visible = false }
+        if had.covered { op.covered = false }
+        had.visible = false
+        had.covered = false
+      } else {
+        let actual = model.windows[id]?.actual
+        let sized = want.frame.map { frame in
+          actual.map { Self.sameSize($0.size, frame.size) } ?? false
+        }
+        if let frame = want.frame {
+          if had.origin != frame.origin {
+            op.origin = frame.origin
+            had.origin = frame.origin
+          }
+          // Shown through a cover while its app resizes it, but only once it has been shown
+          let covers = sized == false && had.visible == true
+          if covers != had.covered { op.covered = covers }
+          if covers, had.presented != frame { op.presented = frame }
+          had.covered = covers
+          had.presented = covers ? frame : nil
+        }
+        if had.visible != true {
+          let since = waiting[id] ?? now
+          waiting[id] = since
+          if sized != false || now - since >= Self.revealLimit {
+            op.visible = true
+            had.visible = true
+            waiting[id] = nil
+          }
+        }
+      }
+      applied[id] = had
+      if op != WindowOp(window: id) { ops.append(op) }
+    }
+    for id in applied.keys where shown[id] == nil {
+      applied[id] = nil
+      waiting[id] = nil
+    }
+    return ops
+  }
+
+  private static func sameSize(_ a: CGSize, _ b: CGSize) -> Bool {
+    abs(a.width - b.width) <= sizeSlack && abs(a.height - b.height) <= sizeSlack
+  }
+}

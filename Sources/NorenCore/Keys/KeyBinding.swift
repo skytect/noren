@@ -34,8 +34,6 @@ public struct KeyBinding: Equatable, Sendable {
 public struct KeysConfig: Equatable, Sendable {
   public var modes: [String: [KeyBinding]]
 
-  public static let mainMode = "main"
-
   public init(modes: [String: [KeyBinding]] = [:]) {
     self.modes = modes
   }

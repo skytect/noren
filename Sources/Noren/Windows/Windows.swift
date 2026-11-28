@@ -1,6 +1,7 @@
-// Every app's windows, for the layout that places them without AeroSpace: one AppWindows per app
-// on its own thread, made as apps start and dropped as they quit, and their events handed on in
-// order on the main actor. The layout calls back in to size and focus windows.
+// Every app's windows, for the World that places them: one AppWindows per app on its own thread,
+// made as apps start and dropped as they quit, their events handed to the World in order on the
+// main actor, and the World's effects (sizes, focus, closing) handed to the app that has the
+// window.
 //
 // Regular apps are followed from the start. An accessory app (a menu bar app) is followed once
 // it is activated, as only then does it show windows a person works in (AeroSpace does the same).
@@ -8,26 +9,29 @@ import AppKit
 import NorenCore
 import os
 
-final class Windows {
+final class Windows: Part {
   private let log = Logger(subsystem: "local.noren", category: "windows")
   private let rules: WindowRules
-  private let handle: (AppWindowEvent) -> Void
+  private let world: World
   private var apps: [pid_t: AppWindows] = [:]
-  /// Which app each window is of, for sizing and focusing it
-  private var owners: [CGWindowID: pid_t] = [:]
+  /// Which app each window is of, for its effects
+  private var owners: [WindowID: pid_t] = [:]
   private var observers: [any NSObjectProtocol] = []
   private var mouseUp: Any?
 
-  /// Follows every app's windows, handing each event to `handle` on the main actor in the order
-  /// the app gave them.
-  init(rules: WindowRules, handle: @escaping (AppWindowEvent) -> Void) {
+  init(rules: WindowRules, world: World) {
     self.rules = rules
-    self.handle = handle
+    self.world = world
   }
 
   func start() {
+    world.perform = { [unowned self] effect in perform(effect) }
+    // A window the World no longer has (closed, or never placed) takes no more effects
+    world.onRevision { [unowned self] model in
+      owners = owners.filter { model.windows[$0.key] != nil }
+    }
     guard AXIsProcessTrusted() else {
-      log.error("no Accessibility permission: windows cannot be followed")
+      Problems.report("noren has no Accessibility permission, so it cannot place windows")
       return
     }
     let center = NSWorkspace.shared.notificationCenter
@@ -42,7 +46,7 @@ final class Windows {
         forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
       ) { [weak self] note in
         let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-        MainActor.assumeIsolated { app.map { self?.follow($0, activated: true) } }
+        MainActor.assumeIsolated { app.map { self?.activated($0) } }
       },
       center.addObserver(
         forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
@@ -62,19 +66,30 @@ final class Windows {
     for app in NSWorkspace.shared.runningApplications { follow(app) }
   }
 
-  /// Gives `window` `size`, the latest asked winning; `generation` comes back with `.sized`.
-  func setSize(_ size: CGSize, of window: CGWindowID, generation: UInt64) {
-    guard let pid = owners[window] else { return }
-    apps[pid]?.setSize(size, of: window, generation: generation)
+  private func perform(_ effect: Effect) {
+    switch effect {
+    case .setSize(let window, let size, let generation):
+      app(of: window)?.setSize(size, of: window, generation: generation)
+    case .focus(let window):
+      guard let pid = owners[window], let app = apps[pid] else { return }
+      // The app's key window, when the app is frontmost already, is let go of first
+      let isFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+      let previous = world.model.focusedWindow.flatMap {
+        isFrontmost && owners[$0] == pid ? $0 : nil
+      }
+      app.focus(window, previous: previous)
+    case .close(let window):
+      app(of: window)?.close(window)
+    }
   }
 
-  /// Makes `window` the key window, its app frontmost and the window in front of the app's others.
-  /// `current` is the key window now, if the layout knows it.
-  func focus(_ window: CGWindowID, current: CGWindowID?) {
-    guard let pid = owners[window], let app = apps[pid] else { return }
-    let isFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-    let previous = current.flatMap { isFrontmost && owners[$0] == pid ? $0 : nil }
-    app.focus(window, previous: previous)
+  private func app(of window: WindowID) -> AppWindows? {
+    owners[window].flatMap { apps[$0] }
+  }
+
+  private func activated(_ app: NSRunningApplication) {
+    follow(app, activated: true)
+    apps[app.processIdentifier]?.reportFocus()
   }
 
   private func follow(_ app: NSRunningApplication, activated: Bool = false) {
@@ -84,7 +99,7 @@ final class Windows {
     else { return }
     apps[pid] = AppWindows(app, rules: rules) { [weak self] event in
       DispatchQueue.main.async {
-        MainActor.assumeIsolated { self?.received(event) }
+        MainActor.assumeIsolated { self?.received(event, from: pid) }
       }
     }
   }
@@ -93,25 +108,18 @@ final class Windows {
     guard let app = apps.removeValue(forKey: pid) else { return }
     app.stop()
     owners = owners.filter { $0.value != pid }
-    handle(.quit(pid: pid))
+    world.handle(.appTerminated(pid: pid))
   }
 
-  private func received(_ event: AppWindowEvent) {
-    switch event {
-    case .opened(let window):
-      // An event from an app already forgotten is dropped
-      guard apps[window.pid] != nil else { return }
-      owners[window.id] = window.pid
+  private func received(_ event: Event, from pid: pid_t) {
+    // An app already forgotten has nothing more to say
+    guard apps[pid] != nil else { return }
+    if case .windowAppeared(let facts) = event {
+      owners[facts.id] = pid
       log.info(
-        "opened \(window.id) of \(window.bundleID ?? "?", privacy: .public): \(String(describing: window.kind), privacy: .public)"
+        "appeared \(facts.id) of \(facts.bundleID ?? "?", privacy: .public): \(String(describing: facts.kind), privacy: .public)"
       )
-    case .closed(let window):
-      guard owners.removeValue(forKey: window) != nil else { return }
-    case .minimized(let window, _), .sized(let window, _, _):
-      guard owners[window] != nil else { return }
-    case .quit:
-      break
     }
-    handle(event)
+    world.handle(event)
   }
 }

@@ -1,8 +1,9 @@
 // noren.toml's [keys] as global hotkeys: each chord of the current mode is registered with the
 // system (Carbon's RegisterEventHotKey, as AeroSpace's HotKey dependency does), so a press goes to
-// noren and not to the app in front. A press runs its binding: a request to this app's parts, a
-// `noren` command that runs on its own (lock, close, ...) as a process of this same program, or a
-// program. `noren mode NAME` changes the mode; a chord another app holds is reported once.
+// noren and not to the app in front. A press runs its binding: one of niri's actions goes straight
+// to the World; any other `noren` command does what it does on the command line, run as a process
+// of this same program; a program runs as it is. The World's mode (`noren mode NAME`) picks the
+// bindings; a chord another app holds is reported.
 import AppKit
 import Carbon.HIToolbox
 import NorenCore
@@ -11,8 +12,9 @@ import os
 final class HotKeys: Part {
   private let log = Logger(subsystem: "local.noren", category: "keys")
   private let keys: KeysConfig
-  private let dispatch: (Request) -> Void
-  private var mode = KeysConfig.mainMode
+  private let world: World
+  /// The mode whose chords are registered, nil before the first
+  private var mode: String?
   /// The current mode's bindings, by the id each was registered with
   private var bound: [UInt32: KeyBinding] = [:]
   private var registered: [EventHotKeyRef] = []
@@ -23,10 +25,10 @@ final class HotKeys: Part {
   /// "nren": the signature noren's hotkeys are registered with
   private static let signature: OSType = 0x6e72_656e
 
-  /// Binds `keys`, handing a binding's request to `dispatch`.
-  init(keys: KeysConfig, dispatch: @escaping (Request) -> Void) {
+  /// Binds `keys`, sending their actions to `world`.
+  init(keys: KeysConfig, world: World) {
     self.keys = keys
-    self.dispatch = dispatch
+    self.world = world
   }
 
   func start() {
@@ -50,16 +52,14 @@ final class HotKeys: Part {
       Problems.report("noren cannot take global keys (Carbon error \(status)); [keys] is off")
       return
     }
-    bind(KeysConfig.mainMode)
-  }
-
-  func handle(_ request: Request) {
-    guard case .keyMode(let mode) = request else { return }
-    guard keys.modes[mode] != nil else {
-      Problems.report("noren mode \(mode): [keys] has no mode \(mode)")
-      return
+    world.onRevision { [unowned self] model in
+      guard model.mode != mode else { return }
+      guard keys.modes[model.mode] != nil else {
+        Problems.report("noren mode \(model.mode): [keys] has no mode \(model.mode)")
+        return
+      }
+      bind(model.mode)
     }
-    bind(mode)
   }
 
   /// Registers `mode`'s chords in place of the current mode's.
@@ -89,8 +89,8 @@ final class HotKeys: Part {
     guard let binding = bound[id] else { return }
     switch binding.action {
     case .command(let words):
-      if let request = Request(arguments: words) {
-        dispatch(request)
+      if let command = Command(action: words) {
+        world.send(command)
       } else if let executable = Bundle.main.executablePath {
         start([executable] + words)
       }
@@ -117,13 +117,13 @@ final class HotKeys: Part {
     }
   }
 
-  /// Reports, once at start and in one message, the bindings whose command is neither a request
-  /// nor a command; those keys do nothing
+  /// Reports, once at start and in one message, the bindings whose command noren does not have;
+  /// those keys do nothing
   private func reportUnknownCommands() {
     let unknown = keys.modes.sorted { $0.key < $1.key }.flatMap { mode, bindings in
       bindings.compactMap { binding -> String? in
-        guard case .command(let words) = binding.action, Request(arguments: words) == nil,
-          !Commands.runsAlone(words[0])
+        guard case .command(let words) = binding.action, Command(action: words) == nil,
+          Request(arguments: words) == nil, !Commands.runsAlone(words[0])
         else { return nil }
         return "\(mode) \(binding.chord) (\(words.joined(separator: " ")))"
       }

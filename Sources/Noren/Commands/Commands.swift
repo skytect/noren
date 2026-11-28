@@ -25,6 +25,8 @@
 //   noren keys                  the key bindings, as a cheat sheet: noren.toml's [keys], or
 //                               without them the running AeroSpace's
 //   noren mode NAME             changes the key bindings to those of mode NAME in [keys]
+//   noren ACTION [ARGS]         one of niri's actions, by its name, as [keys] binds them:
+//                               focus-column-left, move-column-to-workspace 2, ...
 //   noren close                 closes the focused window; an app in [close] quit-apps quits
 //                               instead when that was its last window
 //   noren wallpaper make OUT.heic HH:MM=IMAGE...  a dynamic wallpaper, each image shown from its
@@ -47,6 +49,7 @@ enum Commands {
            noren workspace next|prev [move]
            noren keys
            noren mode NAME
+           noren ACTION [ARGS]
            noren close
            noren wallpaper make OUT.heic HH:MM=IMAGE...
     """
@@ -69,9 +72,11 @@ enum Commands {
     commands[name] != nil
   }
 
-  /// Hands the request `words` make to the running app
+  /// Hands the command or request `words` make to the running app
   private static func post(_ words: [String]) -> Int32 {
-    guard Request(arguments: words) != nil else { return fail(usage, status: 2) }
+    guard Command(action: words) != nil || Request(arguments: words) != nil else {
+      return fail(usage, status: 2)
+    }
     DistributedNotificationCenter.default().postNotificationName(
       .init(Request.notification), object: words.joined(separator: " "), userInfo: nil,
       deliverImmediately: true)

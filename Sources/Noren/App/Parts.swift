@@ -2,20 +2,13 @@ import CoreGraphics
 import NorenCore
 
 /// The parts `config` turns on, in the order they start and are handed each event: the
-/// Objective-C noren's order, with Appear last (see below). `dispatch` hands a request to every
-/// part, as the `noren` command's do.
-func makeParts(
-  config: Config, aeroSpace: AeroSpaceClient, dispatch: @escaping (Request) -> Void
-) -> [any Part] {
+/// Objective-C noren's order, with Appear last (see below).
+func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any Part] {
   var parts: [any Part] = []
+  // First: the windows the World places
+  parts.append(Windows(rules: config.windows, world: world))
   if !config.keys.modes.isEmpty {
-    parts.append(HotKeys(keys: config.keys, dispatch: dispatch))
-  }
-  // First: the AeroSpace the rest follow
-  if let aeroSpace = BundledAeroSpace() {
-    parts.append(aeroSpace)
-    // Its patches take a finger on a touchscreen for a press
-    parts.append(Touchscreen())
+    parts.append(HotKeys(keys: config.keys, world: world))
   }
   // Parts that reach one another do so through closures over these, so any of them can be off
   // Made last, below

@@ -1,0 +1,445 @@
+// The scrolling layout of every display, after niri's `Layout` (niri 0e0d706c src/layout/mod.rs):
+// displays, each with a vertical stack of dynamic workspaces, each a strip of columns of tiles.
+// It is a pure value. Commands change it at a time; it answers, for any time, where each window is
+// shown and where it will settle. Nothing here touches a window.
+//
+// Motion has one rule. A command never makes a window jump: after it, each window's shown frame is
+// where it was, and from there it glides to its new place on a spring that keeps any speed it had.
+// The view and the workspace stack move on their own springs, and every window moves with them.
+// That one rule stands in for niri's per-operation `animate_move_*_from` offsets.
+
+import CoreGraphics
+
+/// A direction for focus and moves.
+public enum Direction: Equatable, Sendable {
+  case left, right, up, down
+}
+
+/// Everything that changes the layout, apart from the fingers moving during a swipe.
+public enum LayoutCommand: Equatable, Sendable {
+  /// The connected displays, their geometry and per-display settings. Workspaces of a display
+  /// that left move to the first display, and go back when it returns.
+  case setDisplays([DisplaySpec])
+  /// A new tiled window, as a column right of focus on the focused display, focused.
+  case open(WindowID)
+  case close(WindowID)
+  /// Focus `window` wherever it is, as when an app is activated.
+  case activate(WindowID)
+  /// Left and right between columns; up and down within a column, then to the workspace above or
+  /// below.
+  case focus(Direction)
+  /// Left and right move the column; up and down move the window within its column, then to the
+  /// workspace above or below, which focus follows.
+  case move(Direction)
+  /// The focused window into the column on that side, or out of its column into a new one there.
+  case consumeOrExpel(Direction)
+  case cycleWidth(forward: Bool)
+  case setWidth(ColumnWidth)
+  case setHeight(TileHeight)
+  case toggleTabbed
+  case toggleFullscreen
+  case centreColumn
+  /// Show workspace `index` (from the top) of the focused display.
+  case focusWorkspace(Int)
+  case focusNamedWorkspace(String)
+  /// Move the focused window to workspace `index` of the focused display, and follow it.
+  case moveToWorkspace(Int)
+  case focusDisplay(Direction)
+  /// Move the focused window to the display that way, and follow it.
+  case moveToDisplay(Direction)
+  case beginViewGesture
+  case endViewGesture
+  case beginWorkspaceGesture
+  case endWorkspaceGesture
+}
+
+/// Where one window is.
+public struct Placement: Equatable, Sendable {
+  public let window: WindowID
+  public let display: DisplayID
+  public let workspace: WorkspaceID
+  /// Where it is shown at the time asked, in global window-server coordinates.
+  public let frame: CGRect
+  /// Where it comes to rest.
+  public let target: CGRect
+  /// Whether it is on screen at the time asked: on its display and not a background tab.
+  public let isVisible: Bool
+  /// Whether it is on screen once everything settles.
+  public let isTargetVisible: Bool
+}
+
+public struct Layout: Equatable, Sendable {
+  public private(set) var displays: [Display] = []
+  public private(set) var focusedDisplay = 0
+  public var options: LayoutOptions
+  private var lastWorkspaceID: UInt64 = 0
+
+  public init(displays specs: [DisplaySpec], options: LayoutOptions = LayoutOptions()) {
+    self.options = options
+    apply(.setDisplays(specs), at: 0)
+  }
+
+  /// The focused window, if the focused workspace has any.
+  public var focusedWindow: WindowID? {
+    guard !displays.isEmpty else { return nil }
+    let display = focusedDisplayValue
+    return display.workspaces[display.activeWorkspace].activeWindow
+  }
+
+  private var focusedDisplayValue: Display { displays[focusedDisplay] }
+
+  // MARK: Commands
+
+  public mutating func apply(_ command: LayoutCommand, at now: Double) {
+    let before = shownFrames(at: now)
+    perform(command, now: now)
+    for index in displays.indices {
+      if displays[index].needsTrailingEmpty {
+        let id = makeWorkspaceID()
+        displays[index].workspaces.append(Workspace(id: id, display: displays[index].id))
+      }
+      displays[index].removeEmptyWorkspaces()
+    }
+    keepContinuous(from: before, at: now)
+  }
+
+  /// Follows the fingers of a view swipe: `delta` in touchpad travel, positive moving the view
+  /// right (so content moves left).
+  public mutating func trackView(delta: Double, at time: Double) {
+    guard !displays.isEmpty else { return }
+    let area = displays[focusedDisplay].area(gaps: options.gaps)
+    let index = displays[focusedDisplay].activeWorkspace
+    displays[focusedDisplay].workspaces[index].trackView(delta: delta, at: time, area)
+  }
+
+  /// Follows the fingers of a workspace swipe: `delta` in touchpad travel, positive moving to
+  /// the workspace below.
+  public mutating func trackWorkspaces(delta: Double, at time: Double) {
+    guard !displays.isEmpty else { return }
+    displays[focusedDisplay].trackWorkspaces(delta: delta, at: time)
+  }
+
+  /// Drops motion that has finished by `now` and the workspaces it left empty. Call once a frame;
+  /// it changes nothing on screen.
+  public mutating func advance(to now: Double) {
+    for index in displays.indices {
+      displays[index].settle(at: now)
+      displays[index].removeEmptyWorkspaces()
+    }
+  }
+
+  public func isSettled(at now: Double) -> Bool { displays.allSatisfy { $0.isSettled(at: now) } }
+
+  private mutating func makeWorkspaceID() -> WorkspaceID {
+    lastWorkspaceID += 1
+    return WorkspaceID(lastWorkspaceID)
+  }
+
+  private func context(_ display: Int, _ now: Double) -> LayoutContext {
+    LayoutContext(area: displays[display].area(gaps: options.gaps), options: options, now: now)
+  }
+
+  /// Runs `body` on the focused display's focused workspace.
+  private mutating func withFocusedWorkspace(
+    _ now: Double, _ body: (inout Workspace, LayoutContext) -> Void
+  ) {
+    guard !displays.isEmpty else { return }
+    let context = context(focusedDisplay, now)
+    let index = displays[focusedDisplay].activeWorkspace
+    body(&displays[focusedDisplay].workspaces[index], context)
+  }
+
+  private func locate(_ window: WindowID) -> (display: Int, workspace: Int)? {
+    for (d, display) in displays.enumerated() {
+      for (w, workspace) in display.workspaces.enumerated()
+      where workspace.columnIndex(of: window) != nil {
+        return (d, w)
+      }
+    }
+    return nil
+  }
+
+  private mutating func perform(_ command: LayoutCommand, now: Double) {
+    switch command {
+    case .setDisplays(let specs): setDisplays(specs)
+    case .open(let window):
+      guard !displays.isEmpty, locate(window) == nil else { return }
+      let width = displays[focusedDisplay].spec.newColumnWidth
+      let presets = options.presetWidths
+      withFocusedWorkspace(now) { workspace, context in
+        workspace.addColumn(
+          Column(tile: Tile(window: window), width: width, presets: presets), activate: true,
+          context)
+      }
+    case .close(let window):
+      guard let (d, w) = locate(window) else { return }
+      _ = displays[d].workspaces[w].removeWindow(window, context(d, now))
+    case .activate(let window):
+      guard let (d, w) = locate(window) else { return }
+      focusedDisplay = d
+      displays[d].activateWorkspace(w, now: now, options: options)
+      displays[d].workspaces[w].activate(window, context(d, now))
+    case .focus(let direction): focus(direction, now: now)
+    case .move(let direction): move(direction, now: now)
+    case .consumeOrExpel(let direction):
+      guard direction == .left || direction == .right else { return }
+      withFocusedWorkspace(now) { $0.consumeOrExpel(left: direction == .left, $1) }
+    case .cycleWidth(let forward):
+      withFocusedWorkspace(now) { $0.cycleWidth(forward: forward, $1) }
+    case .setWidth(let width): withFocusedWorkspace(now) { $0.setWidth(width, $1) }
+    case .setHeight(let height): withFocusedWorkspace(now) { $0.setHeight(height, $1) }
+    case .toggleTabbed: withFocusedWorkspace(now) { workspace, _ in workspace.toggleTabbed() }
+    case .toggleFullscreen: withFocusedWorkspace(now) { $0.toggleFullscreen($1) }
+    case .centreColumn: withFocusedWorkspace(now) { $0.centreColumn($1) }
+    case .focusWorkspace(let index):
+      guard !displays.isEmpty else { return }
+      displays[focusedDisplay].activateWorkspace(index, now: now, options: options)
+    case .focusNamedWorkspace(let name):
+      for (d, display) in displays.enumerated() {
+        guard let w = display.workspaces.firstIndex(where: { $0.name == name }) else { continue }
+        focusedDisplay = d
+        displays[d].activateWorkspace(w, now: now, options: options)
+        return
+      }
+    case .moveToWorkspace(let index): moveFocusedWindow(toWorkspace: index, now: now)
+    case .focusDisplay(let direction):
+      if let target = display(toward: direction) { focusedDisplay = target }
+    case .moveToDisplay(let direction): moveFocusedWindow(toDisplay: direction, now: now)
+    case .beginViewGesture: withFocusedWorkspace(now) { $0.beginViewGesture($1) }
+    case .endViewGesture: withFocusedWorkspace(now) { $0.endViewGesture($1) }
+    case .beginWorkspaceGesture:
+      guard !displays.isEmpty else { return }
+      displays[focusedDisplay].beginWorkspaceGesture(now: now)
+    case .endWorkspaceGesture:
+      guard !displays.isEmpty else { return }
+      displays[focusedDisplay].endWorkspaceGesture(now: now, options: options)
+    }
+  }
+
+  /// niri `focus_left`/`_right` and `focus_window_or_workspace_down`/`_up` (monitor.rs:813-823).
+  private mutating func focus(_ direction: Direction, now: Double) {
+    guard !displays.isEmpty else { return }
+    let display = focusedDisplay
+    let active = displays[display].activeWorkspace
+    let context = context(display, now)
+    switch direction {
+    case .left: _ = displays[display].workspaces[active].focusColumn(by: -1, context)
+    case .right: _ = displays[display].workspaces[active].focusColumn(by: 1, context)
+    case .up, .down:
+      let step = direction == .up ? -1 : 1
+      if !displays[display].workspaces[active].focusTile(by: step) {
+        displays[display].activateWorkspace(active + step, now: now, options: options)
+      }
+    }
+  }
+
+  /// niri `move_column_left`/`_right` and `move_down_or_to_workspace_down`/`_up`
+  /// (monitor.rs:801-811).
+  private mutating func move(_ direction: Direction, now: Double) {
+    guard !displays.isEmpty else { return }
+    let display = focusedDisplay
+    let active = displays[display].activeWorkspace
+    let context = context(display, now)
+    switch direction {
+    case .left: _ = displays[display].workspaces[active].moveColumn(by: -1, context)
+    case .right: _ = displays[display].workspaces[active].moveColumn(by: 1, context)
+    case .up, .down:
+      let step = direction == .up ? -1 : 1
+      if !displays[display].workspaces[active].moveTile(by: step) {
+        moveFocusedWindow(toWorkspace: active + step, now: now)
+      }
+    }
+  }
+
+  /// niri `move_to_workspace` (monitor.rs:835-922), always following the window.
+  private mutating func moveFocusedWindow(toWorkspace target: Int, now: Double) {
+    guard !displays.isEmpty else { return }
+    let d = focusedDisplay
+    let source = displays[d].activeWorkspace
+    let target = min(max(target, 0), displays[d].workspaces.count - 1)
+    guard target != source, let window = displays[d].workspaces[source].activeWindow,
+      let (tile, width) = displays[d].workspaces[source].removeWindow(window, context(d, now))
+    else { return }
+    let column = Column(tile: tile, width: width, presets: options.presetWidths)
+    displays[d].workspaces[target].addColumn(column, activate: true, context(d, now))
+    displays[d].activateWorkspace(target, now: now, options: options)
+  }
+
+  private mutating func moveFocusedWindow(toDisplay direction: Direction, now: Double) {
+    guard let target = display(toward: direction) else { return }
+    let d = focusedDisplay
+    let source = displays[d].activeWorkspace
+    guard let window = displays[d].workspaces[source].activeWindow,
+      let (tile, width) = displays[d].workspaces[source].removeWindow(window, context(d, now))
+    else { return }
+    let column = Column(tile: tile, width: width, presets: options.presetWidths)
+    let workspace = displays[target].activeWorkspace
+    displays[target].workspaces[workspace].addColumn(column, activate: true, context(target, now))
+    focusedDisplay = target
+  }
+
+  /// The nearest display whose centre lies that way from the focused display's centre.
+  private func display(toward direction: Direction) -> Int? {
+    guard !displays.isEmpty else { return nil }
+    let from = focusedDisplayValue.spec.frame
+    let candidates = displays.indices.filter { index in
+      let frame = displays[index].spec.frame
+      switch direction {
+      case .left: return frame.midX < from.minX
+      case .right: return frame.midX > from.maxX
+      case .up: return frame.midY < from.minY
+      case .down: return frame.midY > from.maxY
+      }
+    }
+    func distance(_ index: Int) -> Double {
+      let frame = displays[index].spec.frame
+      return hypot(frame.midX - from.midX, frame.midY - from.midY)
+    }
+    return candidates.min { distance($0) < distance($1) }
+  }
+
+  // MARK: Displays coming and going (niri mod.rs:759-940)
+
+  private mutating func setDisplays(_ specs: [DisplaySpec]) {
+    guard !specs.isEmpty else { return }
+    let focusedID = displays.isEmpty ? nil : focusedDisplayValue.id
+    let wanted = Set(specs.map(\.id))
+    var orphans = displays.filter { !wanted.contains($0.id) }.flatMap {
+      $0.workspaces.filter { !$0.isEmpty || $0.name != nil }
+    }
+    var present = displays.filter { wanted.contains($0.id) }
+    for spec in specs {
+      if let index = present.firstIndex(where: { $0.id == spec.id }) {
+        present[index].spec = spec
+        continue
+      }
+      var homecoming = orphans.filter { $0.originalDisplay == spec.id }
+      orphans.removeAll { $0.originalDisplay == spec.id }
+      for index in present.indices {
+        homecoming += present[index].takeWorkspaces { $0.originalDisplay == spec.id }
+      }
+      let existing = Set((present.flatMap(\.workspaces) + orphans + homecoming).compactMap(\.name))
+      var named: [Workspace] = []
+      for name in spec.namedWorkspaces where !existing.contains(name) {
+        named.append(Workspace(id: makeWorkspaceID(), name: name, display: spec.id))
+      }
+      present.append(Display(spec: spec, workspaces: named + homecoming))
+    }
+    displays = specs.compactMap { spec in present.first { $0.id == spec.id } }
+    if !orphans.isEmpty { displays[0].adopt(orphans) }
+    focusedDisplay = displays.firstIndex { $0.id == focusedID } ?? 0
+  }
+
+  // MARK: Where windows are
+
+  /// Calls `body` with each tile's laid-out global frame at `time`, before its own motion: with
+  /// the view and workspace stack where they are at `time`, or where they settle when `settled`.
+  private func forEachTile(
+    at time: Double, settled: Bool,
+    _ body: (_ display: Int, _ workspace: Int, _ laidOut: Workspace.LaidOutTile) -> Void
+  ) {
+    for (d, display) in displays.enumerated() {
+      let area = display.area(gaps: options.gaps)
+      let top = settled ? Double(display.activeWorkspace) : display.renderIndex(at: time)
+      let origin = display.spec.frame.origin
+      for (w, workspace) in display.workspaces.enumerated() {
+        let dy = (Double(w) - top) * display.workspaceStride
+        let offset = settled ? workspace.view.target : workspace.view.current(at: time)
+        for var laidOut in workspace.laidOutTiles(area, viewOffset: offset) {
+          laidOut.frame = laidOut.frame.offsetBy(dx: origin.x, dy: origin.y + dy)
+          body(d, w, laidOut)
+        }
+      }
+    }
+  }
+
+  private func shownFrames(at time: Double) -> [WindowID: CGRect] {
+    var frames: [WindowID: CGRect] = [:]
+    forEachTile(at: time, settled: false) { _, _, laidOut in
+      let tile = laidOut.tile
+      frames[tile.window] =
+        tile.motion?.offset(at: time).applied(to: laidOut.frame) ?? laidOut.frame
+    }
+    return frames
+  }
+
+  /// Gives each window that was already shown the motion that starts it where it was (niri
+  /// animates resizes of under 10 points straight to the new size, mod.rs:93-94).
+  private mutating func keepContinuous(from before: [WindowID: CGRect], at now: Double) {
+    var laidOut: [WindowID: CGRect] = [:]
+    forEachTile(at: now, settled: false) { _, _, tile in laidOut[tile.tile.window] = tile.frame }
+    for d in displays.indices {
+      for w in displays[d].workspaces.indices {
+        for c in displays[d].workspaces[w].columns.indices {
+          for t in displays[d].workspaces[w].columns[c].tiles.indices {
+            let tile = displays[d].workspaces[w].columns[c].tiles[t]
+            guard let old = before[tile.window], let frame = laidOut[tile.window] else { continue }
+            var delta = FrameDelta(from: frame, to: old)
+            if abs(delta.width) < 10 { delta.width = 0 }
+            if abs(delta.height) < 10 { delta.height = 0 }
+            displays[d].workspaces[w].columns[c].tiles[t].motion =
+              delta.isNegligible && tile.motion == nil
+              ? nil
+              : FrameMotion(
+                offset: delta, previous: tile.motion, at: now, parameters: options.motion)
+          }
+        }
+      }
+    }
+  }
+
+  /// Every window's place at `time`.
+  public func placements(at time: Double) -> [Placement] {
+    var targets: [WindowID: CGRect] = [:]
+    forEachTile(at: time, settled: true) { _, _, laidOut in
+      targets[laidOut.tile.window] = laidOut.frame
+    }
+    var result: [Placement] = []
+    forEachTile(at: time, settled: false) { d, w, laidOut in
+      let display = displays[d]
+      let tile = laidOut.tile
+      let shown = tile.motion?.offset(at: time).applied(to: laidOut.frame) ?? laidOut.frame
+      let target = targets[tile.window] ?? laidOut.frame
+      func onScreen(_ rect: CGRect) -> Bool {
+        let overlap = rect.intersection(display.spec.frame)
+        return !laidOut.isBackgroundTab && !overlap.isNull && overlap.width >= 1
+          && overlap.height >= 1
+      }
+      result.append(
+        Placement(
+          window: tile.window, display: display.id, workspace: display.workspaces[w].id,
+          frame: shown, target: target, isVisible: onScreen(shown),
+          isTargetVisible: w == display.activeWorkspace && onScreen(target)))
+    }
+    return result
+  }
+
+}
+
+extension Display {
+  /// Removes and returns the workspaces matching `predicate`, keeping focus on the one it was on
+  /// or its nearest neighbour above.
+  mutating func takeWorkspaces(where predicate: (Workspace) -> Bool) -> [Workspace] {
+    let taken = workspaces.filter(predicate)
+    guard !taken.isEmpty else { return [] }
+    let focusedID = workspaces[activeWorkspace].id
+    let focusedIndex = activeWorkspace
+    workspaces.removeAll(where: predicate)
+    switching = .still
+    activeWorkspace = index(of: focusedID) ?? max(min(focusedIndex, workspaces.count) - 1, 0)
+    return taken
+  }
+
+  /// Takes in workspaces from a display that left, above the empty one at the bottom (niri
+  /// `append_workspaces`, monitor.rs:764-799).
+  mutating func adopt(_ incoming: [Workspace]) {
+    let emptyFocused = activeWorkspace == workspaces.count - 1
+    if let last = workspaces.last, last.isEmpty && last.name == nil {
+      workspaces.insert(contentsOf: incoming, at: workspaces.count - 1)
+    } else {
+      workspaces += incoming
+    }
+    if emptyFocused { activeWorkspace = workspaces.count - 1 }
+    switching = .still
+  }
+}

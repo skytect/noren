@@ -35,14 +35,20 @@
 // sheets and popups, stay at the normal level, as yabai keeps them (window_manager_set_window_layer
 // in src/window_manager.c), so they still show over the floating windows.
 //
+// With noren's engine on (NORMessageEngine, engine.m), noren places every window itself: a new
+// document window is still hidden as it is made, and clicks go through it, but noren hears of it
+// as a fact, not as NORMessageHeld, and shows it with the frame it commits for it. The hold's
+// deadline still shows it at the latest.
+//
 // Needs System Integrity Protection partly off: see docs/dock.md.
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
-#import <dlfcn.h>
 
 #import "DockProtocol.h"
+#import "engine.h"
 #import "glide.h"
 #import "shade.h"
+#import "skylight.h"
 
 // The window server's notifications of a new window and of one gone
 static const uint32_t kWindowCreated = 1325;
@@ -62,45 +68,9 @@ static const NSTimeInterval kSendTimeout = 0.1;
 // How often the windows on screen are looked at for ones without the tag
 static const int64_t kSweepInterval = 2 * NSEC_PER_SEC;
 
-typedef void (*NotifyProc)(uint32_t, void *, size_t, void *);
-typedef int (*SLSMainConnectionIDFunction)(void);
-typedef CGError (*SLSRegisterNotifyProcFunction)(NotifyProc, uint32_t, void *);
-typedef CGError (*SLSGetWindowOwnerFunction)(int, uint32_t, int *);
-typedef CGError (*SLSSetWindowTagsFunction)(int, uint32_t, uint64_t *, int);
-typedef CFTypeRef (*SLSWindowQueryWindowsFunction)(int, CFArrayRef, uint32_t);
-typedef CFTypeRef (*SLSWindowQueryResultCopyWindowsFunction)(CFTypeRef);
-typedef bool (*SLSWindowIteratorAdvanceFunction)(CFTypeRef);
-typedef int (*SLSWindowIteratorGetLevelFunction)(CFTypeRef);
-typedef uint64_t (*SLSWindowIteratorGetTagsFunction)(CFTypeRef);
-typedef uint32_t (*SLSWindowIteratorGetParentIDFunction)(CFTypeRef);
-typedef CFTypeRef (*SLSTransactionCreateFunction)(int);
-typedef CGError (*SLSTransactionSetWindowSystemAlphaFunction)(CFTypeRef, uint32_t, float);
-typedef CGError (*SLSTransactionCommitFunction)(CFTypeRef, int);
-typedef CGError (*SLSMoveWindowWithGroupFunction)(int, uint32_t, CGPoint *);
-typedef void (*SLSReassociateWindowsSpacesByGeometryFunction)(int, CFArrayRef);
-typedef CGError (*SLSSetWindowSubLevelFunction)(int, uint32_t, int);
-typedef CFArrayRef (*SLSCopyAssociatedWindowsFunction)(int, uint32_t);
-typedef uint32_t (*SLSWindowIteratorGetWindowIDFunction)(CFTypeRef);
-
-static SLSGetWindowOwnerFunction gGetWindowOwner;
-static SLSSetWindowTagsFunction gSetWindowTags;
-static SLSWindowQueryWindowsFunction gQueryWindows;
-static SLSWindowQueryResultCopyWindowsFunction gCopyWindows;
-static SLSWindowIteratorAdvanceFunction gAdvance;
-static SLSWindowIteratorGetLevelFunction gGetLevel;
-static SLSWindowIteratorGetTagsFunction gGetTags;
-static SLSWindowIteratorGetParentIDFunction gGetParentID;
-static SLSTransactionCreateFunction gTransactionCreate;
-static SLSTransactionSetWindowSystemAlphaFunction gSetSystemAlpha;
-static SLSTransactionCommitFunction gCommit;
-static SLSMoveWindowWithGroupFunction gMoveWindow;
-static SLSReassociateWindowsSpacesByGeometryFunction gReassociate;
-static SLSSetWindowSubLevelFunction gSetSubLevel;
-static SLSCopyAssociatedWindowsFunction gCopyAssociated;
-static SLSWindowIteratorGetWindowIDFunction gGetWindowID;
-
 static int gConnection;  // the Dock's
 static BOOL gHides;      // NO when noren could not reach the payload: then nothing is hidden
+static BOOL gEngine;     // whether noren's engine can place windows (engine.m)
 static dispatch_queue_t gQueue;  // the state below, and the messages both ways
 // Hidden windows, by window id: when each was hidden
 static NSMutableDictionary<NSNumber *, NSDate *> *gHeld;
@@ -119,16 +89,17 @@ typedef enum {
 
 static WindowKind Kind(uint32_t window) {
   int owner = 0;
-  if (gGetWindowOwner(gConnection, window, &owner) != kCGErrorSuccess || owner == gConnection) {
+  if (SLSGetWindowOwner(gConnection, window, &owner) != kCGErrorSuccess || owner == gConnection) {
     return kNotAppWindow;
   }
-  CFTypeRef query = gQueryWindows(gConnection, (__bridge CFArrayRef) @[ @(window) ], 0);
+  CFTypeRef query = SLSWindowQueryWindows(gConnection, (__bridge CFArrayRef) @[ @(window) ], 0);
   if (!query) return kNotAppWindow;
   WindowKind kind = kNotAppWindow;
-  CFTypeRef iterator = gCopyWindows(query);
-  if (iterator && gAdvance(iterator) && gGetLevel(iterator) == 0) {
-    uint64_t tags = gGetTags(iterator);
-    BOOL standalone = gGetParentID(iterator) == 0 && !(tags & (kAttachedTag | kIgnoresCycleTag));
+  CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
+  if (iterator && SLSWindowIteratorAdvance(iterator) && SLSWindowIteratorGetLevel(iterator) == 0) {
+    uint64_t tags = SLSWindowIteratorGetTags(iterator);
+    BOOL standalone =
+        SLSWindowIteratorGetParentID(iterator) == 0 && !(tags & (kAttachedTag | kIgnoresCycleTag));
     kind = standalone && (tags & kDocumentTag) ? kDocumentWindow : kAppWindow;
   }
   if (iterator) CFRelease(iterator);
@@ -138,14 +109,14 @@ static WindowKind Kind(uint32_t window) {
 
 static void TurnOffShadow(uint32_t window) {
   uint64_t tags = kNoShadowTag;
-  gSetWindowTags(gConnection, window, &tags, 64);
+  SLSSetWindowTags(gConnection, window, &tags, 64);
 }
 
 static void SetSystemAlpha(uint32_t window, float alpha) {
-  CFTypeRef transaction = gTransactionCreate(gConnection);
+  CFTypeRef transaction = SLSTransactionCreate(gConnection);
   if (!transaction) return;
-  gSetSystemAlpha(transaction, window, alpha);
-  gCommit(transaction, 0);
+  SLSTransactionSetWindowSystemAlpha(transaction, window, alpha);
+  SLSTransactionCommit(transaction, 0);
   CFRelease(transaction);
 }
 
@@ -173,6 +144,10 @@ static void Show(uint32_t window, BOOL fade) {
   if (!gHeld[key]) return;
   [gHeld removeObjectForKey:key];
   TurnOffShadow(window);
+  if (NOREngineOn()) {
+    NOREngineShow(window);
+    return;
+  }
   if (!fade) {
     SetSystemAlpha(window, 1);
     NORGlideKeep(window);
@@ -214,8 +189,8 @@ static void ShowPlaced(void) {
   }
 }
 
-// NORMessagePlace: shows `window`, if held, once it is where AeroSpace put it, looking each frame of
-// the display; the hold's own deadline still shows it at the latest. Runs on gQueue.
+// NORMessagePlace: shows `window`, if held, once it is where AeroSpace put it, looking each frame
+// of the display; the hold's own deadline still shows it at the latest. Runs on gQueue.
 static void Place(uint32_t window) {
   if (!gHeld[@(window)]) return;
   [gPlacing addObject:@(window)];
@@ -240,7 +215,8 @@ static void Hold(uint32_t window) {
   }
   NSDate *since = [NSDate date];
   gHeld[key] = since;
-  if (!TellNoren(NORMessageHeld, window)) {
+  // The engine hears of it as a fact (WindowCreated)
+  if (!NOREngineOn() && !TellNoren(NORMessageHeld, window)) {
     Show(window, NO);
     return;
   }
@@ -271,8 +247,21 @@ static void WindowCreated(uint32_t event, void *data, size_t length, void *conte
     WindowKind kind = Kind(window);
     if (kind == kNotAppWindow) return;
     TurnOffShadow(window);
-    BOOL hide = gHides && kind == kDocumentWindow && NorenListens();
-    if (hide) SetSystemAlpha(window, 0);
+    BOOL engine = NOREngineOn();
+    BOOL hide = gHides && kind == kDocumentWindow && (engine || NorenListens());
+    if (hide && engine) {
+      NOREngineHide(window);
+    } else if (hide) {
+      SetSystemAlpha(window, 0);
+    }
+    if (engine) {
+      NORFact fact = {
+          .window = window,
+          .kind = NORFactCreated,
+          .flags = (kind == kDocumentWindow ? NORFactDocument : 0) | (hide ? NORFactHidden : 0)};
+      SLSGetWindowBounds(gConnection, window, &fact.frame);
+      NOREngineTell(fact);
+    }
     dispatch_async(gQueue, ^{
       if (hide) {
         Hold(window);
@@ -290,6 +279,10 @@ static void WindowCreated(uint32_t event, void *data, size_t length, void *conte
 static void WindowDestroyed(uint32_t event, void *data, size_t length, void *context) {
   uint32_t window = NotifiedWindow(data, length);
   if (event != kWindowDestroyed || !window) return;
+  if (NOREngineOn()) {
+    NOREngineTell((NORFact){.window = window, .kind = NORFactDestroyed});
+    return;
+  }
   dispatch_async(gQueue, ^{
     NORGlideClose(window);
   });
@@ -299,25 +292,29 @@ static void WindowDestroyed(uint32_t event, void *data, size_t length, void *con
 // yabai's scripting addition does (do_window_move in src/osax/payload.m). Runs on gQueue.
 static void Move(NORMove move) {
   CGPoint point = CGPointMake(move.x, move.y);
-  gMoveWindow(gConnection, move.window, &point);
-  gReassociate(gConnection, (__bridge CFArrayRef) @[ @(move.window) ]);
+  SLSMoveWindowWithGroup(gConnection, move.window, &point);
+  SLSReassociateWindowsSpacesByGeometry(gConnection, (__bridge CFArrayRef) @[ @(move.window) ]);
 }
 
 // Puts `window` at the backstop sublevel, under the other windows of its level, or back at the
 // normal one; the windows it owns stay at the normal sublevel. Runs on gQueue.
 static void SetLayer(uint32_t window, BOOL below) {
   int normal = CGWindowLevelForKey(kCGNormalWindowLevelKey);
-  gSetSubLevel(gConnection, window, below ? CGWindowLevelForKey(kCGBackstopMenuLevelKey) : normal);
-  CFArrayRef associated = gCopyAssociated(gConnection, window);
+  SLSSetWindowSubLevel(gConnection, window,
+                       below ? CGWindowLevelForKey(kCGBackstopMenuLevelKey) : normal);
+  CFArrayRef associated = SLSCopyAssociatedWindows(gConnection, window);
   if (!associated) return;
-  CFTypeRef query = gQueryWindows(gConnection, associated, (uint32_t)CFArrayGetCount(associated));
+  CFTypeRef query =
+      SLSWindowQueryWindows(gConnection, associated, (uint32_t)CFArrayGetCount(associated));
   CFRelease(associated);
   if (!query) return;
   // Each window owned by `window` or by one of its own, found as the walk reaches its owner
   NSMutableArray<NSArray<NSNumber *> *> *relations = [NSMutableArray array];
-  CFTypeRef iterator = gCopyWindows(query);
-  while (iterator && gAdvance(iterator)) {
-    [relations addObject:@[ @(gGetParentID(iterator)), @(gGetWindowID(iterator)) ]];
+  CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
+  while (iterator && SLSWindowIteratorAdvance(iterator)) {
+    [relations addObject:@[
+      @(SLSWindowIteratorGetParentID(iterator)), @(SLSWindowIteratorGetWindowID(iterator))
+    ]];
   }
   if (iterator) CFRelease(iterator);
   CFRelease(query);
@@ -325,7 +322,7 @@ static void SetLayer(uint32_t window, BOOL below) {
   for (NSUInteger i = 0; i < owners.count; i++) {
     for (NSArray<NSNumber *> *relation in relations) {
       if (![relation[0] isEqual:owners[i]] || [owners containsObject:relation[1]]) continue;
-      gSetSubLevel(gConnection, relation[1].unsignedIntValue, normal);
+      SLSSetWindowSubLevel(gConnection, relation[1].unsignedIntValue, normal);
       [owners addObject:relation[1]];
     }
   }
@@ -339,6 +336,21 @@ static CFDataRef Received(CFMessagePortRef port, SInt32 message, CFDataRef data,
     NORMove move;
     memcpy(&move, CFDataGetBytePtr(data), sizeof move);
     Move(move);
+    return NULL;
+  }
+  if (message == NORMessageEngine) {
+    int32_t pid = 0;
+    if (CFDataGetLength(data) < (CFIndex)sizeof pid) return NULL;
+    memcpy(&pid, CFDataGetBytePtr(data), sizeof pid);
+    if (gEngine) NOREngineFollow(pid);
+    return NULL;
+  }
+  if (message == NORMessageCommit) {
+    // A window the engine has given an alpha is no longer held
+    for (NSNumber *key in NOREngineCommit((__bridge NSData *)data)) {
+      [gHeld removeObjectForKey:key];
+      [gPlacing removeObject:key];
+    }
     return NULL;
   }
   if (message == NORMessageShade) {
@@ -379,50 +391,22 @@ static CFDataRef Received(CFMessagePortRef port, SInt32 message, CFDataRef data,
 }
 
 __attribute__((constructor)) static void NORDockPayloadStart(void) {
-  void *skyLight =
-      dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
-  if (!skyLight) {
-    NSLog(@"noren: SkyLight not found; windows keep their shadows");
-    return;
-  }
-  SLSMainConnectionIDFunction mainConnection = dlsym(skyLight, "SLSMainConnectionID");
-  SLSRegisterNotifyProcFunction registerNotifyProc = dlsym(skyLight, "SLSRegisterNotifyProc");
-  gGetWindowOwner = dlsym(skyLight, "SLSGetWindowOwner");
-  gSetWindowTags = dlsym(skyLight, "SLSSetWindowTags");
-  gQueryWindows = dlsym(skyLight, "SLSWindowQueryWindows");
-  gCopyWindows = dlsym(skyLight, "SLSWindowQueryResultCopyWindows");
-  gAdvance = dlsym(skyLight, "SLSWindowIteratorAdvance");
-  gGetLevel = dlsym(skyLight, "SLSWindowIteratorGetLevel");
-  gGetTags = dlsym(skyLight, "SLSWindowIteratorGetTags");
-  gGetParentID = dlsym(skyLight, "SLSWindowIteratorGetParentID");
-  gTransactionCreate = dlsym(skyLight, "SLSTransactionCreate");
-  gSetSystemAlpha = dlsym(skyLight, "SLSTransactionSetWindowSystemAlpha");
-  gCommit = dlsym(skyLight, "SLSTransactionCommit");
-  gMoveWindow = dlsym(skyLight, "SLSMoveWindowWithGroup");
-  gReassociate = dlsym(skyLight, "SLSReassociateWindowsSpacesByGeometry");
-  gSetSubLevel = dlsym(skyLight, "SLSSetWindowSubLevel");
-  gCopyAssociated = dlsym(skyLight, "SLSCopyAssociatedWindows");
-  gGetWindowID = dlsym(skyLight, "SLSWindowIteratorGetWindowID");
-  if (!mainConnection || !registerNotifyProc || !gGetWindowOwner || !gSetWindowTags ||
-      !gQueryWindows || !gCopyWindows || !gAdvance || !gGetLevel || !gGetTags || !gGetParentID ||
-      !gTransactionCreate || !gSetSystemAlpha || !gCommit || !gMoveWindow || !gReassociate ||
-      !gSetSubLevel || !gCopyAssociated || !gGetWindowID) {
-    NSLog(@"noren: SkyLight calls not found; windows keep their shadows and show as they open");
-    return;
-  }
-  gConnection = mainConnection();
+  NORPart parts = NORSkyLightLoad();
+  if (!(parts & NORPartWindows)) return;
+  gConnection = SLSMainConnectionID();
   gQueue = dispatch_queue_create("noren.dock", DISPATCH_QUEUE_SERIAL);
   gHeld = [NSMutableDictionary dictionary];
   gPlacing = [NSMutableSet set];
   gFades = [NSMutableDictionary dictionary];
-  if (NORGlideStart(skyLight, gConnection, gQueue)) {
+  if (parts & NORPartDrawn) {
+    NORGlideStart(gConnection, gQueue);
     NORShadeStart(gQueue);
     dispatch_async(gQueue, ^{
       NORGlideRepair();
     });
-  } else {
-    NSLog(@"noren: SkyLight calls not found; windows move without motion, and none is dimmed");
   }
+  gEngine = parts & NORPartEngine;
+  if (gEngine) NOREngineStart(gConnection, gQueue, parts & NORPartDrawn);
 
   gPort = CFMessagePortCreateLocal(NULL, CFSTR(NOR_DOCK_PORT), Received, NULL, NULL);
   if (gPort) {
@@ -447,19 +431,20 @@ __attribute__((constructor)) static void NORDockPayloadStart(void) {
       if (![tagged containsObject:number]) TurnOffShadow(number.unsignedIntValue);
     }
     [tagged setSet:onScreen];
-    NORGlideRepair();
+    // The engine's transforms are its own
+    if (!NOREngineOn()) NORGlideRepair();
   });
   dispatch_resume(sweep);
   // The timer lives as long as the Dock
   CFBridgingRetain(sweep);
   // Registered from the main thread, where the Dock takes its window server notifications
   dispatch_async(dispatch_get_main_queue(), ^{
-    CGError error = registerNotifyProc(WindowCreated, kWindowCreated, NULL);
+    CGError error = SLSRegisterNotifyProc(WindowCreated, kWindowCreated, NULL);
     if (error != kCGErrorSuccess) {
       NSLog(@"noren: no window server notifications (error %d); new windows keep shadows", error);
       return;
     }
-    error = registerNotifyProc(WindowDestroyed, kWindowDestroyed, NULL);
+    error = SLSRegisterNotifyProc(WindowDestroyed, kWindowDestroyed, NULL);
     if (error != kCGErrorSuccess) {
       NSLog(@"noren: no window server notifications of closing (error %d); windows close at once",
             error);

@@ -64,8 +64,8 @@ static void FollowNoren(pid_t pid) {
   if (pid == gNoren && gNorenExit) return;
   if (gNorenExit) dispatch_source_cancel(gNorenExit);
   gNoren = pid;
-  gNorenExit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid,
-                                      DISPATCH_PROC_EXIT, gQueue);
+  gNorenExit =
+      dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, gQueue);
   dispatch_source_set_event_handler(gNorenExit, ^{
     ReleaseShades();
     dispatch_source_cancel(gNorenExit);
