@@ -1,9 +1,8 @@
 import CoreGraphics
 import NorenCore
 
-/// The parts `config` turns on, in the order they start and are handed each event: the
-/// Objective-C noren's order, with Appear last (see below).
-func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any Part] {
+/// The parts `config` turns on, in the order they start.
+func makeParts(config: Config, world: World) -> [any Part] {
   var parts: [any Part] = []
   // First: the windows the World places
   parts.append(Windows(rules: config.windows, world: world))
@@ -11,17 +10,13 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
     parts.append(HotKeys(keys: config.keys, world: world))
   }
   // Parts that reach one another do so through closures over these, so any of them can be off
-  // Appear's holding and placing is the World's now (DockLink holds noren's port); its users go
-  // as their parts move onto the World
-  let appear: Appear? = nil
-  let pointer = config.pointer.enable ? Pointer(aeroSpace: aeroSpace) : nil
   // Read once for the parts that mark the focused window
   let focus = config.border.enable || config.dim.enable ? Focus(world: world) : nil
   let border = focus.flatMap { focus in
     config.border.enable
       ? Border(
         config: config.border, glides: config.motion.enable, world: world, focus: focus,
-        isHeld: { appear?.holds($0) ?? false })
+        isHeld: { [unowned world] in !world.isShown($0) })
       : nil
   }
   let shade = focus.flatMap { config.dim.enable ? Shade(config: config.dim, focus: $0) : nil }
@@ -32,11 +27,8 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
   if config.strip.enable {
     parts.append(Gestures(world: world))
   }
-  if config.stay.enable {
-    parts.append(Stay(config: config.stay, aeroSpace: aeroSpace))
-  }
-  if let pointer {
-    parts.append(pointer)
+  if config.pointer.enable {
+    parts.append(Pointer(world: world))
   }
   if let focus {
     parts.append(focus)
@@ -47,32 +39,17 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
   if let shade {
     parts.append(shade)
   }
-  if config.dwindle.enable {
-    parts.append(
-      Dwindle(
-        aeroSpace: aeroSpace, places: config.placement.enable,
-        show: { appear?.show($0, fade: $1) }, place: { appear?.place($0) }))
-  }
-  if config.overflow.enable {
-    parts.append(Overflow(aeroSpace: aeroSpace))
-  }
-  if !config.focusRules.isEmpty {
-    parts.append(FocusRules(rules: config.focusRules, aeroSpace: aeroSpace))
-  }
   if config.restore.enable {
     parts.append(Restore(world: world))
   }
   if config.layers.enable {
     parts.append(
       Layers(
-        aeroSpace: aeroSpace,
+        world: world,
         relayered: {
           border?.wake()
           shade?.refresh()
         }))
-  }
-  if config.drag.enable {
-    parts.append(Drag(config: config.drag, aeroSpace: aeroSpace, moved: { border?.dragged() }))
   }
   if config.sticky.enable {
     parts.append(Sticky(config: config.sticky, world: world))

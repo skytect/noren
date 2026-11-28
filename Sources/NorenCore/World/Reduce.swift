@@ -12,15 +12,19 @@ public struct WorldConfig: Equatable, Sendable {
   public var newColumnWidth: ColumnWidth
   /// Workspaces named in noren.toml, top first, on every display
   public var namedWorkspaces: [String]
+  /// Bundle ids of apps that quit when their last window is closed (`[close] quit-apps`)
+  public var quitApps: [String]
 
   public init(
     layout: LayoutOptions = LayoutOptions(), newColumnWidths: [String: ColumnWidth] = [:],
-    newColumnWidth: ColumnWidth = .proportion(0.5), namedWorkspaces: [String] = []
+    newColumnWidth: ColumnWidth = .proportion(0.5), namedWorkspaces: [String] = [],
+    quitApps: [String] = []
   ) {
     self.layout = layout
     self.newColumnWidths = newColumnWidths
     self.newColumnWidth = newColumnWidth
     self.namedWorkspaces = namedWorkspaces
+    self.quitApps = quitApps
   }
 }
 
@@ -54,7 +58,7 @@ extension Model {
               newColumnWidth: config.newColumnWidths[$0.id.raw] ?? config.newColumnWidth,
               namedWorkspaces: config.namedWorkspaces)
           }), at: now)
-    case .command(let command): effects += perform(command, now: now)
+    case .command(let command): effects += perform(command, now: now, quitApps: config.quitApps)
     case .gesture(let gesture): track(gesture, now: now)
     }
     // A special window keeps focus while the special workspace is shown; otherwise the Layout's
@@ -121,7 +125,7 @@ extension Model {
 
   // MARK: Commands
 
-  private mutating func perform(_ command: Command, now: Double) -> [Effect] {
+  private mutating func perform(_ command: Command, now: Double, quitApps: [String]) -> [Effect] {
     switch command {
     case .layout(let command): layout.apply(command, at: now)
     case .focusWindow(let window): focus(window, now: now)
@@ -154,7 +158,12 @@ extension Model {
     case .toggleOverview: overviewShown.toggle()
     case .setMode(let mode): self.mode = mode
     case .closeWindow(let window):
-      if let window = window ?? focusedWindow { return [.close(window)] }
+      guard let id = window ?? focusedWindow, let window = windows[id] else { break }
+      let isLast = !windows.values.contains { $0.pid == window.pid && $0.id != id }
+      if isLast, let app = window.bundleID, quitApps.contains(app) {
+        return [.quit(pid: window.pid)]
+      }
+      return [.close(id)]
     }
     return []
   }

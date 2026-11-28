@@ -92,3 +92,46 @@ public struct TouchSwipe: Equatable, Sendable {
     }
   }
 }
+
+/// One finger on a trackpad, as MultitouchSupport reports it.
+public struct Contact: Equatable, Sendable {
+  /// MultitouchSupport's touch state: 1 start, 2 hover, 3 make, 4 touching, 5 break, 6 linger,
+  /// 7 leave.
+  public let state: Int
+  public let x: Double
+  public let y: Double
+
+  public init(state: Int, x: Double, y: Double) {
+    self.state = state
+    self.x = x
+    self.y = y
+  }
+}
+
+/// One trackpad frame: how many fingers are on the pad, and where their middle is.
+public struct TouchFrame: Equatable, Sendable {
+  /// Which trackpad; a swipe follows the one it started on.
+  public let device: Int
+  public let fingers: Int
+  public let x: Double
+  public let y: Double
+  public let time: Double
+
+  public init(device: Int, fingers: Int, x: Double, y: Double, time: Double) {
+    self.device = device
+    self.fingers = fingers
+    self.x = x
+    self.y = y
+    self.time = time
+  }
+
+  /// The frame of `contacts`: those making, holding or breaking contact count as on the pad;
+  /// hovering and lingering ones do not.
+  public init(device: Int, time: Double, contacts: [Contact]) {
+    let down = contacts.filter { (3...5).contains($0.state) }
+    let count = Double(max(down.count, 1))
+    self.init(
+      device: device, fingers: down.count, x: down.map(\.x).reduce(0, +) / count,
+      y: down.map(\.y).reduce(0, +) / count, time: time)
+  }
+}

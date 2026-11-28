@@ -80,6 +80,8 @@ final class Windows: Part {
       app.focus(window, previous: previous)
     case .close(let window):
       app(of: window)?.close(window)
+    case .quit(let pid):
+      NSRunningApplication(processIdentifier: pid)?.terminate()
     }
   }
 
