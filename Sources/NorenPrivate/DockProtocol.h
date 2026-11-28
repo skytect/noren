@@ -61,8 +61,8 @@ typedef struct {
 } NORFrame;
 
 // noren's user defaults key (domain local.noren) saying whether windows move with motion: they
-// glide to new frames and grow in as they appear. Missing, they do. noren posts the distributed
-// notification NOR_MOTION_CHANGED after changing it.
+// glide to new frames, grow in as they appear and fade out as they close. Missing, they do. noren
+// posts the distributed notification NOR_MOTION_CHANGED after changing it.
 #define NOR_MOTION_KEY "motion"
 #define NOR_MOTION_CHANGED "local.noren.motion"
 

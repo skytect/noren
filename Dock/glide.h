@@ -1,5 +1,5 @@
 // Window motion in the Dock payload (glide.m): windows glide to the frames AeroSpace gives them,
-// and grow in as they appear. Everything here runs on the payload's queue.
+// grow in as they appear, and fade out as they close. Everything here runs on the payload's queue.
 #ifndef NOREN_DOCK_GLIDE_H
 #define NOREN_DOCK_GLIDE_H
 
@@ -19,6 +19,14 @@ void NORGlideLayout(NSData *frames, NSSet<NSNumber *> *skip);
 // Scales `window` about its centre for a step of growing in: from a little smaller at `progress`
 // 0 to its own size at 1, eased out. Without motion it stays its own size.
 void NORGlideGrow(uint32_t window, double progress);
+
+// Keeps a capture of `window` as it is now, shown where AeroSpace put it, for when it closes. Run
+// once a window has shown.
+void NORGlideKeep(uint32_t window);
+
+// `window` is gone: its latest capture, if of it where it was, shrinks a little and fades out
+// there. Without motion, or with no such capture, it just goes.
+void NORGlideClose(uint32_t window);
 
 // Puts each window on screen, but those gliding, back where it is: its transform the one its
 // frame gives it. A transform the Dock set stays only while the Dock runs; when the Dock restarts,
