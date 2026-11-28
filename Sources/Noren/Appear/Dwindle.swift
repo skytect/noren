@@ -131,6 +131,10 @@ final class Dwindle: Part {
     }
     switch DwindleNesting(of: window, among: windows, existing: existing) {
     case .join(let nativeId, let direction):
+      let joining = ContinuousClock.now
+      defer {
+        log.notice("window \(window) joined in \(joining.duration(to: .now), privacy: .public)")
+      }
       do {
         _ = try await aeroSpace.run(
           ["join-with", "--window-id", String(window), direction.rawValue])
