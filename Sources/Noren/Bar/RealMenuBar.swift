@@ -23,16 +23,16 @@ final class RealMenuBar {
   private typealias Found = (element: AXUIElement, item: MenuBarItem)
 
   /// The processes whose windows or extras menu bar show macOS's own items.
-  private static let hosts = [
+  private nonisolated static let hosts = [
     "com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver",
   ]
   /// Makes the popups of macOS's own items.
   private static let popupMaker = "com.apple.controlcenter"
   /// An item is at most this deep under a host's window: a group and a hosting view.
-  private static let searchDepth = 3
+  private nonisolated static let searchDepth = 3
   /// How long an Accessibility call may take before it is given up: a host that hangs must not
   /// hold the bar.
-  private static let messagingTimeout: Float = 0.25
+  private nonisolated static let messagingTimeout: Float = 0.25
   /// A window Control Center makes later than this after a press is not the press's popup.
   private static let popupWait: TimeInterval = 1
   /// Between a popup's content and the edge of the panel it draws.
@@ -47,8 +47,9 @@ final class RealMenuBar {
   private var slide: (shift: CGFloat, screen: CGRect, until: Date)?
 
   /// Presses `extra` in `screen`'s menu bar, and slides a popup Control Center opens for it under
-  /// `x`, in screen coordinates. Whether it was pressed.
-  func press(_ extra: MenuExtra, on screen: NSScreen, under x: CGFloat) -> Bool {
+  /// `x`, in screen coordinates. Whether it was pressed. Finding and pressing the item wait on
+  /// other processes, so they run off the main thread, which the event tap and the border share.
+  func press(_ extra: MenuExtra, on screen: NSScreen, under x: CGFloat) async -> Bool {
     slide = nil
     guard AXIsProcessTrusted() else {
       if !reportedUntrusted {
@@ -61,46 +62,55 @@ final class RealMenuBar {
     let frame = CGRect(
       x: screen.frame.minX, y: primaryHeight - screen.frame.maxY, width: screen.frame.width,
       height: screen.frame.height)
+    guard let found = await Self.find(extra, on: frame) else {
+      log.debug("no menu bar item \(String(describing: extra), privacy: .public) on the screen")
+      return false
+    }
+    // Waits for the popup before the press, so its window cannot be made before it is waited for
+    if case .system = extra, followPopups() {
+      slide = (x - found.item.frame.midX, frame, Date().addingTimeInterval(Self.popupWait))
+    }
+    switch (await Self.press(found.element), extra) {
+    case (.success, _):
+      return true
+    case (.cannotComplete, .app):
+      // An app's menu holds the press until it closes, so the call gives up while it is open
+      return true
+    case (let status, _):
+      slide = nil
+      log.debug("cannot press a menu bar item: AXError \(status.rawValue)")
+      return false
+    }
+  }
+
+  /// The item `extra` on the screen whose frame is `screen`, in the window server's coordinates.
+  @concurrent private nonisolated static func find(_ extra: MenuExtra, on screen: CGRect) async
+    -> Found?
+  {
     let found: [Found]
     let identifier: String?
     switch extra {
     case .system(let id):
-      found = Self.hosts.flatMap { Self.systemItems(of: $0, on: frame) }
+      found = hosts.flatMap { systemItems(of: $0, on: screen) }
       identifier = id
     case .app(let bundleId):
-      found = Self.appItems(of: bundleId)
+      found = appItems(of: bundleId)
       identifier = nil
     }
-    guard
-      let index = MenuExtraPlacement.item(
-        identifier, among: found.map(\.item), onScreen: frame)
-    else {
-      log.debug("no menu bar item \(String(describing: extra), privacy: .public) on the screen")
-      return false
+    return MenuExtraPlacement.item(identifier, among: found.map(\.item), onScreen: screen).map {
+      found[$0]
     }
-    let (element, item) = found[index]
-    let status = AXUIElementPerformAction(element, kAXPressAction as CFString)
-    switch (status, extra) {
-    case (.success, _):
-      break
-    case (.cannotComplete, .app):
-      // An app's menu holds the press until it closes, so the call gives up while it is open
-      return true
-    default:
-      log.debug("cannot press a menu bar item: AXError \(status.rawValue)")
-      return false
-    }
-    if case .system = extra, followPopups() {
-      slide = (x - item.frame.midX, frame, Date().addingTimeInterval(Self.popupWait))
-    }
-    return true
+  }
+
+  @concurrent private nonisolated static func press(_ element: AXUIElement) async -> AXError {
+    AXUIElementPerformAction(element, kAXPressAction as CFString)
   }
 
   // MARK: Finding items
 
   /// The items of macOS's own in the windows and extras menu bar of host `bundleId`, the windows
   /// only those on the screen whose frame is `screen`.
-  private static func systemItems(of bundleId: String, on screen: CGRect) -> [Found] {
+  private nonisolated static func systemItems(of bundleId: String, on screen: CGRect) -> [Found] {
     guard let app = application(bundleId) else { return [] }
     var roots = (elements(app, kAXWindowsAttribute) ?? []).filter {
       frame($0).map { $0.intersects(screen) } ?? false
@@ -110,14 +120,14 @@ final class RealMenuBar {
   }
 
   /// The items in app `bundleId`'s extras menu bar.
-  private static func appItems(of bundleId: String) -> [Found] {
+  private nonisolated static func appItems(of bundleId: String) -> [Found] {
     guard let app = application(bundleId), let extras = element(app, kAXExtrasMenuBarAttribute)
     else { return [] }
     return items(under: extras, depth: 1)
   }
 
   /// The menu bar items under `root`, down to `depth` levels, each read in one call.
-  private static func items(under root: AXUIElement, depth: Int) -> [Found] {
+  private nonisolated static func items(under root: AXUIElement, depth: Int) -> [Found] {
     guard depth > 0 else { return [] }
     let names = [
       kAXRoleAttribute, kAXIdentifierAttribute, kAXPositionAttribute, kAXSizeAttribute,
@@ -201,7 +211,7 @@ final class RealMenuBar {
 
   // MARK: Accessibility
 
-  private static func application(_ bundleId: String) -> AXUIElement? {
+  private nonisolated static func application(_ bundleId: String) -> AXUIElement? {
     guard
       let pid = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first?
         .processIdentifier
@@ -211,7 +221,9 @@ final class RealMenuBar {
     return app
   }
 
-  private static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+  private nonisolated static func element(_ element: AXUIElement, _ attribute: String)
+    -> AXUIElement?
+  {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
       let value, CFGetTypeID(value) == AXUIElementGetTypeID()
@@ -219,7 +231,9 @@ final class RealMenuBar {
     return (value as! AXUIElement)
   }
 
-  private static func elements(_ element: AXUIElement, _ attribute: String) -> [AXUIElement]? {
+  private nonisolated static func elements(_ element: AXUIElement, _ attribute: String)
+    -> [AXUIElement]?
+  {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
     else { return nil }
@@ -227,7 +241,7 @@ final class RealMenuBar {
   }
 
   /// `element`'s frame, in the window server's coordinates.
-  private static func frame(_ element: AXUIElement) -> CGRect? {
+  private nonisolated static func frame(_ element: AXUIElement) -> CGRect? {
     var position: CFTypeRef?
     var size: CFTypeRef?
     var origin = CGPoint.zero
@@ -242,7 +256,7 @@ final class RealMenuBar {
   }
 
   /// Reads `value`, an AXValue of `type`, into `result`; whether it was one.
-  private static func read<T: BitwiseCopyable>(
+  private nonisolated static func read<T: BitwiseCopyable>(
     _ value: AnyObject?, _ type: AXValueType, _ result: inout T
   ) -> Bool {
     guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return false }

@@ -121,8 +121,12 @@ final class Bar: Part {
   /// Opens `item`'s popup from `screen`'s menu bar, under `x` in screen coordinates; else does
   /// its action.
   func open(_ item: StatusItem, under x: CGFloat, on screen: NSScreen) {
-    if let extra = item.menuExtra, realMenuBar.press(extra, on: screen, under: x) { return }
-    if let action = item.action { status?.perform(action) }
+    Task {
+      if let extra = item.menuExtra, await realMenuBar.press(extra, on: screen, under: x) {
+        return
+      }
+      if let action = item.action { status?.perform(action) }
+    }
   }
 
   /// Takes the bars away from over the menu bar at once, so the next click reaches it, or fades
