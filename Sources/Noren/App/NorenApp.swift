@@ -36,6 +36,7 @@ final class NorenApp {
   }
 
   private func start(_ config: Config) {
+    BundledAeroSpace.retire()
     let world = World(config: WorldConfig())
     self.world = world
     let dock = DockLink { [unowned world] event in world.handle(event) }
@@ -50,7 +51,7 @@ final class NorenApp {
     ) { [unowned self, unowned world] notification in
       let words = (notification.object as? String)?.split(separator: " ").map(String.init) ?? []
       MainActor.assumeIsolated {
-        if let command = Command(action: words) {
+        if let command = Command(action: words, in: world.model) {
           world.send(command)
           return
         }

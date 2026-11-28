@@ -54,14 +54,14 @@ import Testing
   @Test func `noren close quits a listed app when its last window closes`() throws {
     let config = try Config(toml: "[close]\nquit-apps = [\"com.example.chat\"]")
 
-    #expect(config.close.command(app: "com.example.chat") == ["close", "--quit-if-last-window"])
+    #expect(config.close.quitsWithLastWindow("com.example.chat"))
   }
 
   @Test func `noren close only closes the window of an app not listed`() throws {
     let config = try Config(toml: "[close]\nquit-apps = [\"com.example.chat\"]")
 
-    #expect(config.close.command(app: "com.example.editor") == ["close"])
-    #expect(config.close.command(app: nil) == ["close"])
+    #expect(!config.close.quitsWithLastWindow("com.example.editor"))
+    #expect(!config.close.quitsWithLastWindow(nil))
   }
 
   @Test func `an unknown key is named with its table`() {

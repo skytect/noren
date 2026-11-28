@@ -20,8 +20,8 @@
 //                               there
 //   noren workspace next|prev [move]  the next or previous workspace with windows on the focused
 //                               screen; with move, the focused window goes along
-//   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
-//                               way ARROW (left, right, up, down) points, by POINTS (20)
+//   noren resize ARROW [POINTS]  right and down make the focused column wider and its window
+//                               taller by POINTS (20), left and up narrower and shorter
 //   noren keys                  the key bindings, as a cheat sheet: noren.toml's [keys], or
 //                               without them the running AeroSpace's
 //   noren mode NAME             changes the key bindings to those of mode NAME in [keys]
@@ -57,8 +57,8 @@ enum Commands {
   /// The commands run in their own process, by name
   private static let commands: [String: @MainActor ([String]) -> Int32] = [
     "sidecar": Sidecar.run, "lock": Lock.run, "displays-off": DisplaysOff.run,
-    "display-mode": DisplayModeCommand.run, "resize": Resize.run, "keys": Keys.run,
-    "close": Close.run, "wallpaper": WallpaperCommand.run,
+    "display-mode": DisplayModeCommand.run, "keys": Keys.run,
+    "wallpaper": WallpaperCommand.run,
   ]
 
   /// Runs the command `name` with `arguments`, and returns its exit status.
@@ -74,7 +74,7 @@ enum Commands {
 
   /// Hands the command or request `words` make to the running app
   private static func post(_ words: [String]) -> Int32 {
-    guard Command(action: words) != nil || Request(arguments: words) != nil else {
+    guard Command.isAction(words[0]) || Request(arguments: words) != nil else {
       return fail(usage, status: 2)
     }
     DistributedNotificationCenter.default().postNotificationName(
