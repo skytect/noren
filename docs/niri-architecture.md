@@ -82,7 +82,8 @@ On each display-link tick, the World:
 
 A window that is placed and classified shows only once its actual size equals its target size.
 Until then it stays held or covered (the Dock rule, from flash's design). Hidden windows have their
-ignore-events tag re-asserted on each frame that touches them, and on a `tagsChanged` fact.
+ignore-events tag re-asserted on each frame that touches them; alpha 0 alone already keeps clicks
+from them.
 
 ## Focus and new windows
 

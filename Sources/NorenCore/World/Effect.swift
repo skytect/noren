@@ -15,8 +15,9 @@ public enum Effect: Equatable, Sendable {
 /// How a window out of view is hidden. One choice for every window, so a morning test flips it
 /// (NIRI-PLAN.md 2.4 and section 8: off-screen parking is out, AppKit pulls titled windows back).
 public enum HideMethod: String, Equatable, Codable, Sendable {
-  /// System alpha 0 plus the ignore-events tag, left where it is; the tag is re-asserted with every
-  /// frame that touches the window and on every tagsChanged fact
+  /// System alpha 0 plus the ignore-events tag, left where it is. Alpha 0 alone drops it out of
+  /// hit testing (spike S2), so an app clearing the tag changes nothing; the payload sets the tag
+  /// again with every op that touches the window
   case transparent
   /// Ordered out of the window list as well
   case orderedOut
