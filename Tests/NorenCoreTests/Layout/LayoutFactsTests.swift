@@ -179,3 +179,15 @@ import Testing
     #expect(layout.frame(2, at: rest + 0.1)?.height == 270)
   }
 }
+
+@Suite struct LookupTests {
+  @Test func `a window's workspace and each display's shown workspace can be looked up`() {
+    let layout = layout(
+      [.open(1), .focusDisplay(.down), .open(2), .focus(.down)], displays: [top, bottom])
+
+    #expect(layout.workspace(of: 1) == layout.displays[0].workspaces[0].id)
+    #expect(layout.workspace(of: 2) == layout.displays[1].workspaces[0].id)
+    #expect(layout.workspace(of: 99) == nil)
+    #expect(layout.shownWorkspace(on: bottom.id) == layout.displays[1].workspaces[1].id)
+  }
+}

@@ -102,6 +102,17 @@ public struct Layout: Equatable, Sendable, Codable {
 
   private var focusedDisplayValue: Display { displays[focusedDisplay] }
 
+  /// The workspace `display` shows, or will show once a switch under way ends.
+  public func shownWorkspace(on display: DisplayID) -> WorkspaceID? {
+    guard let display = displays.first(where: { $0.id == display }) else { return nil }
+    return display.workspaces[display.activeWorkspace].id
+  }
+
+  /// The workspace `window` is on, tiled or floating.
+  public func workspace(of window: WindowID) -> WorkspaceID? {
+    locate(window).map { displays[$0.display].workspaces[$0.workspace].id }
+  }
+
   // MARK: Commands
 
   public mutating func apply(_ command: LayoutCommand, at now: Double) {
