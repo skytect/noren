@@ -51,6 +51,17 @@ import Testing
     #expect(list["ap"] as? [String: Int] == ["l": 2, "d": 5])
   }
 
+  @Test func `the apr tag names the same frames, for macOS 14 and later`() throws {
+    let wallpaper = try DynamicWallpaper(arguments: [
+      "06:30=1.png", "08:00=2.png", "11:00=3.png", "17:00=4.png", "19:00=5.png", "20:00=6.png",
+    ])
+
+    let data = try #require(Data(base64Encoded: wallpaper.schedule.apr))
+    let appearance = try PropertyListSerialization.propertyList(from: data, format: nil)
+
+    #expect(appearance as? [String: Int] == ["l": 2, "d": 5])
+  }
+
   @Test(arguments: ["dawn.png", "6.30=dawn.png", "24:00=dawn.png", "06:60=dawn.png", "06:30"])
   func `an argument that is not HH:MM=IMAGE is refused, named`(argument: String) {
     let error = #expect(throws: DynamicWallpaper.ArgumentError.self) {

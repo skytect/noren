@@ -130,7 +130,7 @@ ways. Over a gap the pointer turns into a resize arrow.
 
 | Key | Default | |
 | --- | --- | --- |
-| `wallpaper` | none | An image put on every screen, and on each screen that arrives |
+| `wallpaper` | none | An image put on every screen, and on each screen that arrives; a dynamic one changes with the time of day |
 | `place` | none | Where displays are kept, relative to the built-in screen |
 
 Each `[[displays.place]]` has:
@@ -148,9 +148,15 @@ size: each image shows from its time until the next, the last until the first th
 With the appearance instead of the time, Light shows the image of noon and Dark the one of
 midnight.
 
+macOS shows a wallpaper by the time of day only when Dynamic is chosen in its menu in System
+Settings; set by an app, it follows the appearance instead. So for a `wallpaper` that changes with
+the time of day, noren shows each image itself: it writes the images once as stills, in
+`~/Library/Caches/noren/wallpaper`, and puts the one due on every screen, and the next at its
+time.
+
 The bar paints the wallpaper under itself, over the menu bar. For a dynamic wallpaper that
-changes with the time of day, it paints the frame macOS shows at the time; one that follows the
-sun's position or the appearance shows its first frame there.
+changes with the time of day, it paints the frame of the time; one that follows the sun's
+position or the appearance shows its first frame there.
 
 ## `[restore]`
 

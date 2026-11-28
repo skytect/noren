@@ -8,7 +8,11 @@
 //
 // Wallpaper: when set, it goes on every screen at start and whenever screens change, so a screen
 // that arrives later (an iPad) gets it too. NSWorkspace needs no Automation permission, unlike
-// scripting Finder or System Events.
+// scripting Finder or System Events. One that changes with the time of day (apple_desktop:h24)
+// macOS would show by the appearance, not the time, when set this way (WallpaperSchedule), so
+// noren shows it: each screen gets the still of the frame due (WallpaperStills), and the next at
+// its time. A timer does not follow the Mac's sleep or a clock or time zone set, so those set the
+// frame afresh too.
 import AppKit
 import NorenCore
 import os
@@ -22,6 +26,8 @@ final class Displays: Part {
   private let settleDelay = Duration.milliseconds(500)
   /// The arrangement waiting for the burst to end, replaced by each callback
   private var settling: Task<Void, Never>?
+  /// Shows the next frame of a wallpaper that changes with the time of day, when it is due
+  private var nextFrame: Timer?
 
   init(config: DisplaysConfig) {
     rules = config.place
@@ -45,8 +51,17 @@ final class Displays: Part {
         }
       }, context)
     setWallpaper()
-    _ = NotificationCenter.default.addObserver(
-      forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+    let center = NotificationCenter.default
+    for name in [
+      NSApplication.didChangeScreenParametersNotification, .NSSystemClockDidChange,
+      .NSSystemTimeZoneDidChange,
+    ] {
+      _ = center.addObserver(forName: name, object: nil, queue: .main) { [unowned self] _ in
+        MainActor.assumeIsolated { setWallpaper() }
+      }
+    }
+    _ = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
     ) { [unowned self] _ in
       MainActor.assumeIsolated { setWallpaper() }
     }
@@ -99,12 +114,35 @@ final class Displays: Part {
 
   // MARK: Wallpaper
 
+  /// Puts the wallpaper on every screen that does not show it: for one that changes with the time
+  /// of day, the still of the frame due now, setting the timer for the next.
   private func setWallpaper() {
     guard let wallpaper else { return }
-    let workspace = NSWorkspace.shared
-    for screen in NSScreen.screens where workspace.desktopImageURL(for: screen) != wallpaper {
+    nextFrame?.invalidate()
+    nextFrame = nil
+    var picture = wallpaper
+    if let stills = WallpaperStills(of: wallpaper) {
+      NSTimeZone.resetSystemTimeZone()
+      let now = Date()
+      let frame = stills.schedule.frame(at: now, in: .current)
       do {
-        try workspace.setDesktopImageURL(wallpaper, for: screen, options: [:])
+        picture = try stills.still(frame)
+      } catch {
+        log.error("could not show frame \(frame) of the wallpaper: \(error, privacy: .public)")
+        return
+      }
+      let timer = Timer(
+        fire: stills.schedule.nextChange(after: now, in: .current), interval: 0, repeats: false
+      ) { [unowned self] _ in
+        MainActor.assumeIsolated { setWallpaper() }
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      nextFrame = timer
+    }
+    let workspace = NSWorkspace.shared
+    for screen in NSScreen.screens where workspace.desktopImageURL(for: screen) != picture {
+      do {
+        try workspace.setDesktopImageURL(picture, for: screen, options: [:])
       } catch {
         log.error(
           "could not set the wallpaper on \(screen.localizedName, privacy: .public): \(error.localizedDescription, privacy: .public)"
