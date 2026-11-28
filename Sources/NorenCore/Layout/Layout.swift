@@ -38,6 +38,12 @@ public enum LayoutCommand: Equatable, Sendable {
   /// Left and right move the column; up and down move the window within its column, then to the
   /// workspace above or below, which focus follows.
   case move(Direction)
+  /// The focused column `step` places along its workspace (niri `move-column-to-first` and
+  /// `-last` move it to either end).
+  case moveColumn(by: Int)
+  /// The focused workspace `step` places up (negative) or down its display's stack, staying
+  /// focused (niri `move-workspace-up` and `-down`).
+  case moveWorkspace(by: Int)
   /// The focused window into the column on that side, or out of its column into a new one there.
   case consumeOrExpel(Direction)
   case cycleWidth(forward: Bool)
@@ -278,6 +284,15 @@ public struct Layout: Equatable, Sendable, Codable {
       displays[d].workspaces[w].activate(window, context(d, now))
     case .focus(let direction): focus(direction, now: now)
     case .move(let direction): move(direction, now: now)
+    case .moveColumn(let step):
+      guard !displays.isEmpty else { return }
+      let d = focusedDisplay
+      let w = displays[d].activeWorkspace
+      guard !displays[d].workspaces[w].focusesFloating else { return }
+      _ = displays[d].workspaces[w].moveColumn(by: step, context(d, now))
+    case .moveWorkspace(let step):
+      guard !displays.isEmpty else { return }
+      displays[focusedDisplay].moveActiveWorkspace(by: step)
     case .consumeOrExpel(let direction):
       guard direction == .left || direction == .right else { return }
       withFocusedColumn(now) { $0.consumeOrExpel(left: direction == .left, $1) }

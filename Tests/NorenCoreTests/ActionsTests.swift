@@ -72,7 +72,7 @@ import Testing
     )
     #expect(
       Command(action: ["move-column-to-workspace", "1", "sidecar"], in: model)
-        == .moveWindowToWorkspace(1, iPadsFirst))
+        == .moveWindowToWorkspace(1, iPadsFirst, follow: true))
     #expect(Command(action: ["focus-workspace", "1", "projector"], in: model) == nil)
   }
 
@@ -80,6 +80,78 @@ import Testing
     #expect(Command(action: ["focus-workspace-up"], in: oneWindow()) == nil)
     #expect(
       Command(action: ["focus-workspace-down"], in: oneWindow()) == .layout(.focusWorkspace(1)))
+  }
+
+  /// `oneWindow` with a second window, focused, in a column right of the first
+  func twoColumns() -> Model {
+    var model = oneWindow()
+    _ = model.reduce(
+      .windowAppeared(
+        WindowFacts(
+          id: 2, pid: 10, bundleID: "app", appName: "App", title: "two", kind: .tile,
+          frame: CGRect(x: 0, y: 0, width: 300, height: 300))), at: 2,
+      config: WorldConfig(layout: LayoutOptions().withoutMotion, newColumnWidth: .fixed(500)))
+    return model
+  }
+
+  @Test func `the first and last column are focused and moved to`() {
+    let model = twoColumns()
+
+    #expect(Command(action: ["focus-column-first"], in: model) == .layout(.activate(1)))
+    #expect(Command(action: ["focus-column-last"], in: model) == .layout(.activate(2)))
+    #expect(Command(action: ["move-column-to-first"], in: model) == .layout(.moveColumn(by: -1)))
+    #expect(Command(action: ["move-column-to-last"], in: model) == .layout(.moveColumn(by: 0)))
+  }
+
+  @Test func `a column width is set as a share, in points, or by a step from where it is`() {
+    let model = oneWindow()
+
+    #expect(
+      Command(action: ["set-column-width", "50%"], in: model)
+        == .layout(.setWidth(.proportion(0.5))))
+    #expect(
+      Command(action: ["set-column-width", "800"], in: model) == .layout(.setWidth(.fixed(800))))
+    // 10% of the 1200-point display on the 500-point column
+    #expect(
+      Command(action: ["set-column-width", "+10%"], in: model) == .layout(.setWidth(.fixed(620))))
+    #expect(
+      Command(action: ["set-column-width", "-50"], in: model) == .layout(.setWidth(.fixed(450))))
+    #expect(Command(action: ["set-column-width", "half"], in: model) == nil)
+  }
+
+  @Test func `a window height is set as a share of the display or in points`() {
+    let model = oneWindow()
+
+    #expect(
+      Command(action: ["set-window-height", "50%"], in: model) == .layout(.setHeight(.fixed(400))))
+    #expect(
+      Command(action: ["set-window-height", "300"], in: model) == .layout(.setHeight(.fixed(300))))
+  }
+
+  @Test func `a window moved to another display's workspace takes focus with it`() {
+    let config = WorldConfig(layout: LayoutOptions().withoutMotion)
+    var model = laptopAndIPad()
+    let iPadsFirst = model.layout.displays[1].workspaces[0].id
+    let command = Command(action: ["move-column-to-workspace", "1", "sidecar"], in: model)!
+
+    _ = model.reduce(.command(command), at: 2, config: config)
+
+    #expect(model.layout.focusedDisplay == 1)
+    #expect(model.layout.focusedWindow == 1)
+    #expect(model.layout.displays[1].workspaces.first { $0.id == iPadsFirst }?.windows == [1])
+  }
+
+  @Test func `a workspace moved up keeps its windows and stays shown`() {
+    let config = WorldConfig(layout: LayoutOptions().withoutMotion, newColumnWidth: .fixed(500))
+    var model = oneWindow()
+    _ = model.reduce(.command(.layout(.moveToWorkspace(1))), at: 2, config: config)
+
+    _ = model.reduce(
+      .command(Command(action: ["move-workspace-up"], in: model)!), at: 3, config: config)
+
+    let display = model.layout.displays[0]
+    #expect(display.activeWorkspace == 0)
+    #expect(display.workspaces[0].windows == [1])
   }
 
   @Test func `niri's action names name the engine's commands`() {

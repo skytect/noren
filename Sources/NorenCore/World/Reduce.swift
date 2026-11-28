@@ -212,8 +212,9 @@ extension Model {
     case .layout(let command): layout.apply(command, at: now)
     case .focusWindow(let window): focus(window, now: now)
     case .focusWorkspace(let workspace): show(workspace, now: now)
-    case .moveWindowToWorkspace(let window, let workspace):
+    case .moveWindowToWorkspace(let window, let workspace, let follow):
       layout.apply(.moveWindow(window, to: workspace), at: now)
+      if follow { focus(window, now: now) }
     case .toggleFloating(let window):
       if let window = window ?? focusedWindow { setFloating(window, !isFloating(window), now: now) }
     case .setFloating(let window, let floats): setFloating(window, floats, now: now)

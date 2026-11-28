@@ -8,8 +8,9 @@ public enum Command: Equatable, Sendable {
   /// Focus a window wherever it is, floating or tiled
   case focusWindow(WindowID)
   case focusWorkspace(WorkspaceID)
-  /// Move a window to a workspace quietly: the workspaces shown and the focus stay
-  case moveWindowToWorkspace(WindowID, WorkspaceID)
+  /// Move a window to a workspace; quietly, the workspaces shown and the focus stay, else focus
+  /// follows it there
+  case moveWindowToWorkspace(WindowID, WorkspaceID, follow: Bool = false)
   /// nil: the focused window
   case toggleFloating(WindowID?)
   case setFloating(WindowID, Bool)
