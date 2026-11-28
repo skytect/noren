@@ -250,6 +250,26 @@ screen button, by the rules AeroSpace uses.
 
 Popups, menus and tooltips are never tiled or floated, whatever these say.
 
+## `[layout]`
+
+The scrolling layout: windows sit in columns on a strip wider than the display.
+
+- `gaps`: points between columns, between windows, and around the edges (16).
+- `preset-widths`: the widths `switch-preset-column-width` steps through (`["1/3", "1/2", "2/3",
+  "1"]`).
+- `new-column-width`: the width a new column opens at (`"1/2"`).
+- `workspaces`: workspaces by name, top first, which every display keeps even when empty.
+
+A width is a share of the display, as a fraction or a percentage (`"2/3"`, `"50%"`), or points as
+a number (`1200`). A display can open new columns at a width of its own; its name is the one
+macOS gives it followed by its serial number, as `noren windows` lists them:
+
+```toml
+[[layout.display]]
+name = "DELL U2723QE 12345"
+new-column-width = "1/2"
+```
+
 ## Trackpads
 
 The strip follows three-finger swipes on every trackpad, which needs the Input Monitoring

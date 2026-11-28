@@ -36,7 +36,7 @@ final class NorenApp {
 
   private func start(_ config: Config) {
     BundledAeroSpace.retire()
-    let world = World(config: WorldConfig(quitApps: config.close.quitApps))
+    let world = World(config: WorldConfig(config))
     self.world = world
     let dock = DockLink { [unowned world] event in world.handle(event) }
     world.commit = { [unowned dock] frame in dock.send(frame) }

@@ -33,6 +33,25 @@ public struct Config: Equatable, Sendable {
   public var focusRules: [FocusRule] = []
   public var keys = KeysConfig()
   public var windows = WindowRules()
+  public var layout = LayoutConfig()
+
+  public init() {}
+}
+
+/// The scrolling layout: its gaps, the widths columns open at and step through, and the
+/// workspaces every display keeps.
+public struct LayoutConfig: Equatable, Sendable {
+  /// Points between columns, between tiles, and around the edges
+  public var gaps = LayoutOptions().gaps
+  /// The widths `switch-preset-column-width` steps through
+  public var presetWidths = LayoutOptions().presetWidths
+  /// The width a new column opens at, on a display `displays` does not name
+  public var newColumnWidth = WorldConfig().newColumnWidth
+  /// The width a new column opens at, by display id: its name and serial number, as macOS gives
+  /// them ("DELL U2723QE 12345")
+  public var displays: [String: ColumnWidth] = [:]
+  /// Workspaces by name, top first, kept on every display even when empty
+  public var workspaces: [String] = []
 
   public init() {}
 }
