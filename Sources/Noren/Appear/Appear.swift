@@ -69,6 +69,8 @@ final class Appear: Part {
   private var detected: [UInt32: ContinuousClock.Instant] = [:]
   /// Held windows not looked up yet, and whether a lookup is under way
   private var unchecked: Set<CGWindowID> = []
+  /// When each held window was hidden, to log how long it took to show
+  private var heldAt: [CGWindowID: ContinuousClock.Instant] = [:]
   private var checking = false
   /// The cover over the screen in use, and the held windows it waits for
   private var cover: NSWindow?
@@ -142,6 +144,9 @@ final class Appear: Part {
   func show(_ window: CGWindowID, fade: Bool) {
     guard window != 0 else { return }
     send(fade ? .reveal : .show, window)
+    if let since = heldAt.removeValue(forKey: window) {
+      log.notice("window \(window) held \(since.duration(to: .now), privacy: .public)")
+    }
     uncovered(window, fade: fade)
     if held[window] != nil { hold(window, for: fade ? .seconds(NOR_FADE) : .zero) }
   }
@@ -163,6 +168,8 @@ final class Appear: Part {
         continue
       }
       hold(window, for: .seconds(NOR_HOLD_LIMIT + NOR_FADE))
+      heldAt = heldAt.filter { $0.value.duration(to: .now) < .seconds(NOR_HOLD_LIMIT) }
+      heldAt[window] = .now
       if !glides || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         coverScreen(for: window)
       }

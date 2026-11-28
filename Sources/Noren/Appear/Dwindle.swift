@@ -70,9 +70,12 @@ final class Dwindle: Part {
     guard case .windowDetected(let window, _, _, _) = event else { return }
     // Asked now: the window opened a moment ago, and the windows before it may take a while
     let appOpened = places && !Self.personActed()
+    let detected = ContinuousClock.now
     following = Task { [previous = following] in
       await previous?.value
       await nest(window, appOpened: appOpened)
+      log.notice(
+        "window \(window) placed \(detected.duration(to: .now), privacy: .public) after detected")
     }
   }
 
