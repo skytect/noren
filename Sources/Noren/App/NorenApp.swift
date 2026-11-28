@@ -47,6 +47,9 @@ final class NorenApp {
     }
     Task {
       for await event in aeroSpace.events() {
+        if event == .connected {
+          for part in parts { await part.prepare() }
+        }
         for part in parts { part.handle(event) }
       }
     }

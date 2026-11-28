@@ -5,6 +5,10 @@ import NorenCore
 protocol Part: AnyObject {
   /// Starts the part. Called once, before any event.
   func start()
+  /// Readies AeroSpace each time the connection to it opens, before any part is handed
+  /// `.connected`: awaited part by part, with AeroSpace's events held until all are done, so the
+  /// parts read AeroSpace as it is once ready, not on the way there.
+  func prepare() async
   /// Follows `event`; `.connected` first, and again each time AeroSpace comes back.
   func handle(_ event: AeroSpaceEvent)
   /// Follows a request from the `noren` command; most parts take none.
@@ -13,6 +17,7 @@ protocol Part: AnyObject {
 
 extension Part {
   func start() {}
+  func prepare() async {}
   func handle(_ event: AeroSpaceEvent) {}
   func handle(_ request: Request) {}
 }

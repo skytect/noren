@@ -7,16 +7,38 @@ final class AeroSpaceClient {
   private let log = Logger(subsystem: "local.noren", category: "aerospace")
 
   /// How long to wait before connecting again after AeroSpace went away (quit or restarted).
-  private let reconnectDelay = Duration.seconds(1)
+  /// Short: a restarted AeroSpace shows every window on the visible workspaces until noren puts
+  /// them back, and a refused connection to its socket costs next to nothing.
+  private let reconnectDelay = Duration.milliseconds(100)
 
   /// Runs the aerospace command `args` and returns its output. Each command has a connection of
   /// its own, as with AeroSpace's command-line client, so commands from different parts do not
   /// wait for each other.
   nonisolated func run(_ args: [String]) async throws(AeroSpaceError) -> String {
+    try AeroSpaceWire.output(ofAnswer: try await answerFrame(args))
+  }
+
+  /// Runs the aerospace commands `commands`, each its arguments, one after another as one command
+  /// (`eval`): AeroSpace refreshes and lays out once for them all, not once each, so the screen
+  /// changes in one step. Each runs whether or not the ones before it failed; throws with what
+  /// AeroSpace said of those that did. Only that tells: the exit code is the last command's, and a
+  /// command told `--fail-if-noop` fails without a word when there is nothing to do.
+  nonisolated func run(all commands: [[String]]) async throws(AeroSpaceError) {
+    guard let expression = AeroSpaceShell.sequence(commands) else {
+      throw .malformed("a request noren could not encode: an argument with both quote characters")
+    }
+    let answer = try AeroSpaceWire.Answer(json: try await answerFrame(["eval", "--", expression]))
+    guard answer.stderr.isEmpty else {
+      throw .failed(exitCode: answer.exitCode, stderr: answer.stderr)
+    }
+  }
+
+  /// The answer frame to the aerospace command `args`.
+  private nonisolated func answerFrame(_ args: [String]) async throws(AeroSpaceError) -> Data {
     let socket = try await AeroSpaceSocket.open()
     defer { socket.close() }
     try await socket.send(try Self.request(args))
-    return try AeroSpaceWire.output(ofAnswer: try await AeroSpaceFrames(socket).next())
+    return try await AeroSpaceFrames(socket).next()
   }
 
   /// Runs the aerospace command `args`, which prints JSON (`--json`), and decodes its output.

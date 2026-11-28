@@ -85,12 +85,7 @@ extension AeroSpaceWire {
 
   /// The output of the command whose answer frame is `json`.
   public static func output(ofAnswer json: Data) throws(AeroSpaceError) -> String {
-    let answer: Answer
-    do {
-      answer = try JSONDecoder().decode(Answer.self, from: json)
-    } catch {
-      throw .malformed("an answer that is not JSON AeroSpace sends: \(error)")
-    }
+    let answer = try Answer(json: json)
     guard answer.exitCode == 0 else {
       if answer.stderr.hasPrefix(noWindowFocusedMessage) { throw .noWindowFocused }
       throw .failed(exitCode: answer.exitCode, stderr: answer.stderr)
@@ -98,10 +93,21 @@ extension AeroSpaceWire {
     return answer.stdout
   }
 
-  /// AeroSpace's ServerAnswer.
-  private struct Answer: Decodable {
-    let exitCode: Int32
-    let stdout: String
-    let stderr: String
+  /// AeroSpace's ServerAnswer: how a command went.
+  public struct Answer: Decodable, Equatable, Sendable {
+    public let exitCode: Int32
+    public let stdout: String
+    /// What went wrong. A command that succeeds may say something here too, and commands run as
+    /// one (`eval`) answer with the last one's exit code, the failures before it only here.
+    public let stderr: String
+
+    /// The answer in the frame `json`.
+    public init(json: Data) throws(AeroSpaceError) {
+      do {
+        self = try JSONDecoder().decode(Self.self, from: json)
+      } catch {
+        throw .malformed("an answer that is not JSON AeroSpace sends: \(error)")
+      }
+    }
   }
 }
