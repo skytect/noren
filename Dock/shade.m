@@ -2,7 +2,8 @@
 // Dock's a display, black at the opacity noren asks for, ordered just under the focused window, so
 // every window under that one, and the desktop, shows darker. An app's own windows cannot be put
 // under another app's; the Dock's can. It changes at once with focus, which changes all day, and
-// goes when noren does.
+// goes when noren does, and as the window it is under leaves the screen on a workspace switch:
+// a shade left under a hidden window would dim the whole workspace shown.
 #import "shade.h"
 
 #import "glide.h"
@@ -19,12 +20,15 @@ typedef struct {
 static Shade gShades[kMostDisplays];
 static uint32_t gShadeCount;
 static float gOpacity;
+// The window the shades are under, 0 for none
+static uint32_t gUnder;
 static dispatch_queue_t gQueue;
 // Watching noren's process, to take the shades away when it ends
 static dispatch_source_t gNorenExit;
 static pid_t gNoren;
 
 static void ReleaseShades(void) {
+  gUnder = 0;
   for (uint32_t i = 0; i < gShadeCount; i++) {
     NORDrawnWindowRelease(gShades[i].window, gShades[i].context);
   }
@@ -75,12 +79,26 @@ void NORShadeStart(dispatch_queue_t queue) { gQueue = queue; }
 void NORShadeUnder(NORShade shade) {
   if (!gQueue) return;
   FollowNoren(shade.pid);
-  if (!shade.window || shade.opacity <= 0) {
+  // A window hidden in a corner: focus was read during a workspace switch
+  if (!shade.window || shade.opacity <= 0 || !NORWindowShown(shade.window)) {
     ReleaseShades();
     return;
   }
   Fit(shade.opacity);
+  gUnder = shade.window;
   for (uint32_t i = 0; i < gShadeCount; i++) {
     NORDrawnWindowOrderUnder(gShades[i].window, shade.window);
+  }
+}
+
+void NORShadeLayout(NSData *frames) {
+  if (!gUnder) return;
+  const NORFrame *each = frames.bytes;
+  for (NSUInteger i = 0; i < frames.length / sizeof(NORFrame); i++) {
+    // Left for a corner: noren names the new workspace's focused window once AeroSpace has one
+    if (each[i].window == gUnder && each[i].kind == NORFrameLeave) {
+      ReleaseShades();
+      return;
+    }
   }
 }

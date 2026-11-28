@@ -290,6 +290,7 @@ static CFDataRef Received(CFMessagePortRef port, SInt32 message, CFDataRef data,
     // Windows hidden as they open, or fading in, show where they are
     NSMutableSet<NSNumber *> *appearing = [NSMutableSet setWithArray:gHeld.allKeys];
     [appearing addObjectsFromArray:gFades.allKeys];
+    NORShadeLayout(bytes);
     NORGlideLayout(bytes, appearing);
     return NULL;
   }

@@ -13,4 +13,7 @@ void NORShadeStart(dispatch_queue_t queue);
 // NORMessageShade: dims every window under `shade.window`, or none.
 void NORShadeUnder(NORShade shade);
 
+// NORMessageLayout's frames: the shades go when the window they are under leaves the screen.
+void NORShadeLayout(NSData *frames);
+
 #endif

@@ -574,6 +574,11 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   StartTicking();
 }
 
+BOOL NORWindowShown(uint32_t window) {
+  CGRect frame;
+  return gGlides && gGetBounds(gConnection, window, &frame) == kCGErrorSuccess && OnScreen(frame);
+}
+
 void NORGlideRepair(void) {
   // Started (NORGlideStart), or the calls below are not there
   if (!gGlides) return;

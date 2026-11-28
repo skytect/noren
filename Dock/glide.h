@@ -26,6 +26,9 @@ void NORGlideGrow(uint32_t window, double progress);
 // moving it later shifts that wrong place along. Run as the payload starts, and on its sweep.
 void NORGlideRepair(void);
 
+// Whether at least half of `window` is on a screen: not hidden in a corner.
+BOOL NORWindowShown(uint32_t window);
+
 // A window of the Dock's at `frame`, in the window server's global coordinates, at `level` and
 // `subLevel`, drawn through *context at `resolution` pixels a point; clicks go through it to what
 // is under it, and it has no shadow. 0 when the window server makes none.

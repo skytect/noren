@@ -10,6 +10,7 @@ import os
 final class Shade: Part {
   private let log = Logger(subsystem: "local.noren", category: "shade")
   private let aeroSpace: AeroSpaceClient
+  private static let afterSwitch = Duration.milliseconds(300)
   private let opacity: Float
   /// The latest focus read and sent; each waits for the one before
   private var following: Task<Void, Never>?
@@ -31,7 +32,14 @@ final class Shade: Part {
   func handle(_ event: AeroSpaceEvent) {
     switch event {
     // A binding may have floated the window or made it fill its monitor
-    case .connected, .focusChanged, .focusedWorkspaceChanged, .bindingTriggered: refresh()
+    case .connected, .focusChanged, .bindingTriggered: refresh()
+    // The workspace's windows may still be coming back from their corner: again once they are
+    case .focusedWorkspaceChanged:
+      refresh()
+      Task { [weak self] in
+        try? await Task.sleep(for: Self.afterSwitch)
+        self?.refresh()
+      }
     default: break
     }
   }
