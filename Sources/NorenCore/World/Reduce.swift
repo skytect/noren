@@ -181,7 +181,7 @@ extension Model {
       } else {
         createdUnseen.insert(fact.window)
       }
-    case .front, .tagsChanged: break
+    case .front: break
     }
   }
 
