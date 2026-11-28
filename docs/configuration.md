@@ -133,6 +133,11 @@ Each `[[displays.place]]` has:
 
 A display that is connected and out of place is moved back after any change to the screens.
 
+`noren wallpaper make OUT.heic HH:MM=IMAGE...` makes a dynamic wallpaper from images of one
+size: each image shows from its time until the next, the last until the first the next day.
+With the appearance instead of the time, Light shows the image of noon and Dark the one of
+midnight.
+
 The bar paints the wallpaper under itself, over the menu bar. For a dynamic wallpaper that
 changes with the time of day, it paints the frame macOS shows at the time; one that follows the
 sun's position or the appearance shows its first frame there.

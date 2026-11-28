@@ -21,6 +21,8 @@
 //   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
 //                               way ARROW (left, right, up, down) points, by POINTS (20)
 //   noren keys                  the running AeroSpace's bindings, as a cheat sheet
+//   noren wallpaper make OUT.heic HH:MM=IMAGE...  a dynamic wallpaper, each image shown from its
+//                               time until the next
 import Foundation
 import NorenCore
 
@@ -37,6 +39,7 @@ enum Commands {
            noren hints
            noren workspace next|prev [move]
            noren keys
+           noren wallpaper make OUT.heic HH:MM=IMAGE...
     """
 
   /// Runs the command `name` with `arguments`, and returns its exit status.
@@ -48,6 +51,7 @@ enum Commands {
     case "display-mode": DisplayModeCommand.run(arguments)
     case "resize": Resize.run(arguments)
     case "keys": Keys.run(arguments)
+    case "wallpaper": WallpaperCommand.run(arguments)
     case "special", "pin", "hints", "workspace": post([name] + arguments)
     default: fail(usage, status: 2)
     }

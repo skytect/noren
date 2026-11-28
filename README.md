@@ -95,8 +95,9 @@ disconnect an iPad as a screen), `noren lock` (lock the screen), `noren displays
 displays to sleep), `noren display-mode` (list or change the built-in screen's size),
 `noren resize` (move the edge an arrow points at), `noren special` and `noren pin` (the special
 workspace and pinned windows), `noren hints` (a letter on each window, typed to focus it),
-`noren workspace next|prev` (the next workspace with windows) and `noren keys` (the running
-AeroSpace's bindings as a cheat sheet). Any other argument prints the usage.
+`noren workspace next|prev` (the next workspace with windows), `noren keys` (the running
+AeroSpace's bindings as a cheat sheet) and `noren wallpaper make` (a dynamic wallpaper that
+changes with the time of day). Any other argument prints the usage.
 
 ## The Dock payload
 
