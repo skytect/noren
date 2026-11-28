@@ -137,6 +137,14 @@ final class Drag: Part {
       if let tap { CGEvent.tapEnable(tap: tap.port, enable: true) }
       return true
     case .leftMouseDown:
+      let waited = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) - Double(event.timestamp)
+      let began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+      defer {
+        let took = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began) / 1e6
+        log.notice(
+          "press waited \(waited / 1e6, format: .fixed(precision: 1)) ms, took \(took, format: .fixed(precision: 1)) ms"
+        )
+      }
       endDrag()
       gaps.end()
       let held = event.flags.intersection([.maskControl, .maskAlternate, .maskCommand])
