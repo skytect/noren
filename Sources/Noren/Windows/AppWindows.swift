@@ -10,10 +10,14 @@ import AppKit
 import NorenCore
 import NorenPrivate
 import Synchronization
+import os
 
 /// One app's windows, read and changed on the app's own thread. Everything but the Mutex is
 /// touched only on that thread.
 nonisolated final class AppWindows: @unchecked Sendable {
+  /// Each call into an app that changes a window is logged here, so a path that should make
+  /// none (a workspace switch) can be checked to make none
+  private static let log = Logger(subsystem: "local.noren", category: "windows-ax")
   let pid: pid_t
   private let bundleID: String?
   private let policy: WindowTraits.Policy
@@ -103,6 +107,7 @@ nonisolated final class AppWindows: @unchecked Sendable {
   func focus(_ window: CGWindowID, previous: CGWindowID?) {
     perform { [self] in
       guard let element = elements[window] else { return }
+      Self.log.debug("focus \(window)")
       let handoff = previous.flatMap { $0 == window ? nil : $0 }
       // Raised first when the app is frontmost: raised after the key events, the app snaps back
       // to its previous window; not raised at all, that window stays in front (AeroSpace #101)
@@ -248,6 +253,7 @@ nonisolated final class AppWindows: @unchecked Sendable {
       guard let element = elements[window] else { continue }
       var size = ask.size
       guard let value = AXValueCreate(.cgSize, &size) else { continue }
+      Self.log.debug("size \(window) \(ask.size.width)x\(ask.size.height) #\(ask.generation)")
       AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
       sink(.sized(window, generation: ask.generation, size: Self.frame(of: element).size))
     }

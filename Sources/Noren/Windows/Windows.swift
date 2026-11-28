@@ -102,6 +102,9 @@ final class Windows {
       // An event from an app already forgotten is dropped
       guard apps[window.pid] != nil else { return }
       owners[window.id] = window.pid
+      log.info(
+        "opened \(window.id) of \(window.bundleID ?? "?", privacy: .public): \(String(describing: window.kind), privacy: .public)"
+      )
     case .closed(let window):
       guard owners.removeValue(forKey: window) != nil else { return }
     case .minimized(let window, _), .sized(let window, _, _):
