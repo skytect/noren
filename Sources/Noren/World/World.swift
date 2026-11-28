@@ -45,7 +45,7 @@ final class World {
     let now = CACurrentMediaTime()
     switch event {
     case .dockReady: committer.reset()
-    case .observed(let fact) where fact.kind == .tagsChanged: committer.forget(fact.window)
+    case .observed(let fact): committer.observe(fact)
     default: break
     }
     let revision = model.revision
