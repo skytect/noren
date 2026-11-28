@@ -158,7 +158,7 @@ func run(_ line: String) -> String {
     NSRunningApplication(processIdentifier: pid_t(words[1])!)?.activate()
     return "ok"
   case "quit":
-    DispatchQueue.main.async { app.terminate(nil) }
+    DispatchQueue.main.async { exit(0) }
     return "ok"
   default:
     return "unknown"

@@ -11,7 +11,7 @@ guard let port = CFMessagePortCreateRemote(nil, name as CFString) else {
 let line = args.dropFirst(2).joined(separator: " ")
 var reply: Unmanaged<CFData>?
 let status = CFMessagePortSendRequest(
-  port, 0, line.data(using: .utf8)! as CFData, 5, 30, CFRunLoopMode.defaultMode.rawValue, &reply)
+  port, 0, line.data(using: .utf8)! as CFData, 5, 10, CFRunLoopMode.defaultMode.rawValue, &reply)
 guard status == kCFMessagePortSuccess, let data = reply?.takeRetainedValue() else {
   print("send failed \(status)")
   exit(1)
