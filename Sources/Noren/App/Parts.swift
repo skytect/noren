@@ -8,6 +8,8 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   // First: the AeroSpace the rest follow
   if let aeroSpace = BundledAeroSpace() {
     parts.append(aeroSpace)
+    // Its patches take a finger on a touchscreen for a press
+    parts.append(Touchscreen())
   }
   // Parts that reach one another do so through closures over these, so any of them can be off
   // Made last, below

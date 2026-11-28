@@ -40,9 +40,12 @@ let
   # And monitor-geometry (https://github.com/nikitabobko/AeroSpace/pull/2405 at e948c6a, as is): a
   # monitor's size was taken again only when the number of monitors changed, so a screen that took
   # another's place at the same corner (unplugging an external display) kept that display's size.
-  # And external-drag (noren's own): noren's modifier drag takes the press before macOS sees it, so
-  # AeroSpace read the button as up and laid the dragged window back in its tile at every move;
-  # noren's local.noren.drag.began and .ended notifications stand for the button meanwhile.
+  # And external-drag (noren's own): presses macOS does not count as the button down, so AeroSpace
+  # laid the dragged window back in its tile at every move: noren's modifier drag, which takes the
+  # press before macOS sees it, and a finger on a touchscreen, whose window drags the window server
+  # makes with no mouse event at all. noren's local.noren.drag and local.noren.touch .began and
+  # .ended notifications stand for the button meanwhile; a window held only by a finger is dropped
+  # where its middle is, as the pointer stays put.
   # And window-glide (noren's own): the frames a layout gives windows are told to noren's Dock
   # payload before they are set, so it can glide the windows there (Dock/glide.m); not at
   # AeroSpace's start, whose layout of every window on the visible workspaces noren undoes.
