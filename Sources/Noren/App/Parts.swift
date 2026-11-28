@@ -7,8 +7,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
   // The World's line to the Dock payload, first: it holds noren's port for the payload's messages
   var parts: [any Part] = [DockLink(world: world)]
   // Parts that reach one another do so through closures over these, so any of them can be off
-  // Made last, below
-  var appear: Appear?
+  // Appear's holding and placing is the World's now (DockLink holds noren's port); its users go
+  // as their parts move onto the World
+  let appear: Appear? = nil
   let pointer = config.pointer.enable ? Pointer(aeroSpace: aeroSpace) : nil
   // Read once for the parts that mark the focused window
   let focus = config.border.enable || config.dim.enable ? Focus(aeroSpace: aeroSpace) : nil
@@ -98,15 +99,6 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient, world: World) -> [any
   }
   if config.displays.enable {
     parts.append(Displays(config: config.displays))
-  }
-  // After every part that opens windows: the payload hides none of noren's own while Appear's port
-  // is not there yet
-  if config.appear.enable {
-    let made = Appear(
-      config: config.appear, glides: config.motion.enable, aeroSpace: aeroSpace,
-      wakeBorder: { border?.wake() })
-    appear = made
-    parts.append(made)
   }
   return parts
 }
