@@ -1,7 +1,7 @@
 // The windows under the focused one shown darker, by the Dock payload (Dock/shade.m): each time
-// Focus tells the focused window, and after each event that may change its level, noren tells the
-// payload which window it is. At once, with no fade: focus moves many times a day. A window filling its monitor, or no
-// window focused, dims nothing. Without the payload nothing is dimmed.
+// Focus tells the focused window (every revision of the World's model), noren tells the payload
+// which window it is. At once, with no fade: focus moves many times a day. No window focused dims
+// nothing. Without the payload nothing is dimmed.
 import AppKit
 import NorenCore
 import NorenPrivate
@@ -9,7 +9,6 @@ import os
 
 final class Shade: Part {
   private let focus: Focus
-  private static let afterSwitch = Duration.milliseconds(300)
   private let opacity: Float
   /// The latest send to the payload; each waits for the one before
   private var sending: Task<Void, Never>?
@@ -26,18 +25,6 @@ final class Shade: Part {
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { [unowned self] _ in
       MainActor.assumeIsolated { refresh() }
-    }
-  }
-
-  func handle(_ event: AeroSpaceEvent) {
-    switch event {
-    // The workspace's windows may still be coming back from their corner: again once they are
-    case .focusedWorkspaceChanged:
-      Task { [weak self] in
-        try? await Task.sleep(for: Self.afterSwitch)
-        self?.refresh()
-      }
-    default: break
     }
   }
 

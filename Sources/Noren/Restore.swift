@@ -1,37 +1,23 @@
 // Brings the apps back after a restart or a logout as they were: the same apps running, each
 // window on its workspace, and no window more. It is meant to replace macOS's own relaunch, which
-// should be off: that reopens every app at once, each with a fresh window wherever AeroSpace puts
-// it.
+// should be off: that reopens every app at once, each with a fresh window wherever it lands.
 //
 // While noren runs it keeps a snapshot (RestoreSnapshot) in
 // ~/Library/Application Support/noren/snapshot.json: the regular apps from an Applications
-// folder, windows or none, and each window's AeroSpace workspace and title. It is taken again
-// shortly after any AeroSpace event and any app launch or quit. When macOS announces a logout,
-// restart or shutdown, one last snapshot is marked as the session's end and kept from then on, so
-// the apps quitting one by one do not empty it.
+// folder, windows or none, and each window's workspace (by name, or by display and place) and
+// title, from the World's model. It is taken again shortly after any revision and any app launch
+// or quit. When macOS announces a logout, restart or shutdown, one last snapshot is marked as the
+// session's end and kept from then on, so the apps quitting one by one do not empty it.
 //
 // The snapshot is restored when noren starts after that mark, or in a new boot (a crash or power
-// loss leaves no mark). Once AeroSpace is connected, each app in it that is not running already
-// is launched hidden and without activation. Its windows are left to open, then after `settle`
-// without a new one (`launchWait` for the first) the app's windows are matched to the recorded
-// ones by title (TitleMatching) and moved to their workspaces; a window left over is closed with
-// its close button, through Accessibility. Then the app is shown again. Apps not in the snapshot,
-// or started before noren got to them, are never touched, nor is a window that opens after its
-// app has settled.
-//
-// AeroSpace restarting (an update) loses its workspaces too: the new process puts every window on
-// the visible workspaces, often as an accordion, and shows each screen's first workspace. Each
-// snapshot also records every window's workspace and layout by window server id, and the
-// workspace each screen showed and the focused window (WorkspacePlacements), with AeroSpace's
-// process. When noren connects to a new AeroSpace process, before any part follows it (prepare),
-// the windows go back to their workspaces and layouts, and the screens and focus to what they
-// were, all as one command: AeroSpace lays out once, so the screen changes in one step, and the
-// other parts first read AeroSpace with the windows back. Until then, snapshots under the new
-// process leave that record alone. It is saved with the snapshot, so a noren that started just
-// before AeroSpace restarted (both updated at once) puts the windows back as well.
+// loss leaves no mark). Each app in it that is not running already is launched hidden and without
+// activation. Its windows are left to open, then after `settle` without a new one (`launchWait`
+// for the first) the app's windows are matched to the recorded ones by title (TitleMatching) and
+// moved to their workspaces; a window left over is closed. Then the app is shown again. Apps not
+// in the snapshot, or started before noren got to them, are never touched, nor is a window that
+// opens after its app has settled.
 import AppKit
 import NorenCore
-import NorenPrivate
 import os
 
 final class Restore: Part {
@@ -52,7 +38,7 @@ final class Restore: Part {
   }
 
   private let log = Logger(subsystem: "local.noren", category: "restore")
-  private let aeroSpace: AeroSpaceClient
+  private let world: World
 
   /// How long after an event the snapshot is taken, so a burst of events costs one
   private let snapshotDelay = Duration.seconds(1)
@@ -62,29 +48,25 @@ final class Restore: Part {
   /// A logout or shutdown that has not ended noren by then was cancelled: snapshots resume
   private let cancelledEnd: TimeInterval = 300
 
-  /// The latest snapshot saved or placement made; each waits for the one before, so they run in
-  /// the order they were asked for
-  private var following: Task<Void, Never>?
-  /// The latest snapshot taken
-  private var last: RestoreSnapshot?
   /// The apps being brought back, by bundle id
   private var restoring: [String: RestoringApp] = [:]
-  private var launched = false
   private var snapshotPending = false
   /// When macOS announced the session's end
   private var ending: Date?
-  /// Every window's workspace and layout, and the AeroSpace process they were read from
-  private var placements: WorkspacePlacements?
+  /// The windows seen at the last revision, to tell which opened since
+  private var seen: Set<WindowID> = []
 
   private static let snapshotURL = URL.applicationSupportDirectory
     .appending(components: "noren", "snapshot.json")
 
-  init(aeroSpace: AeroSpaceClient) {
-    self.aeroSpace = aeroSpace
+  init(world: World) {
+    self.world = world
   }
 
   func start() {
     plan()
+    for app in restoring.values { launch(app) }
+    world.onRevision { [unowned self] model in follow(model) }
     let center = NSWorkspace.shared.notificationCenter
     for name in [
       NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
@@ -103,29 +85,16 @@ final class Restore: Part {
     }
   }
 
-  func prepare() async {
-    let putting = Task { [previous = following] in
-      await previous?.value
-      await putBack()
+  /// A window opening for an app being brought back waits for the app's next one; any change
+  /// is snapshotted shortly.
+  private func follow(_ model: Model) {
+    let windows = Set(model.windows.keys)
+    for id in windows.subtracting(seen) {
+      guard let app = model.windows[id]?.bundleID.flatMap({ restoring[$0] }), !app.settling
+      else { continue }
+      scheduleSettle(app, after: settle)
     }
-    following = putting
-    await putting.value
-  }
-
-  func handle(_ event: AeroSpaceEvent) {
-    switch event {
-    case .connected:
-      if !launched {
-        launched = true
-        for app in restoring.values { launch(app) }
-      }
-    case .windowDetected(_, _, let appBundleId?, _):
-      if launched, let app = restoring[appBundleId], !app.settling {
-        scheduleSettle(app, after: settle)
-      }
-    default:
-      break
-    }
+    seen = windows
     scheduleSnapshot()
   }
 
@@ -168,114 +137,21 @@ final class Restore: Part {
     }
   }
 
-  /// Takes the snapshot of `apps` and saves it; `ending` marks it as the session's end, from the
-  /// last one taken if AeroSpace no longer answers.
+  /// Takes the snapshot of `apps` and saves it; `ending` marks it as the session's end.
   private func save(apps: [String], ending: Bool) {
-    following = Task { [previous = following] in
-      await previous?.value
-      let listing: Listing?
-      do {
-        listing = try await list()
-      } catch {
-        log.error("could not list the windows: \(error, privacy: .public)")
-        listing = nil
-      }
-      if let listing, let pid = Self.aeroSpacePid(),
-        placements == nil || placements?.aeroSpace == pid
-      {
-        placements = WorkspacePlacements(
-          listing.windows, workspaces: listing.workspaces, focused: listing.focused,
-          aeroSpace: pid)
-      }
-      if let listing {
-        last = RestoreSnapshot(
-          boot: Self.bootSession(), apps: apps,
-          windows: listing.windows.map {
-            (appId: $0.bundleId, window: .init(workspace: $0.workspace, title: $0.title))
-          })
-      }
-      guard var snapshot = last, listing != nil || ending else { return }
-      snapshot.ending = ending
-      snapshot.placements = placements
-      write(snapshot)
-      if ending {
-        log.info("the session is ending: snapshot of \(snapshot.apps.count) apps kept")
-      }
+    let model = world.model
+    var snapshot = RestoreSnapshot(
+      boot: Self.bootSession(), apps: apps,
+      windows: model.windows.values.compactMap { window in
+        RestoreSnapshot.workspace(of: window.id, in: model).map {
+          (appId: window.bundleID, window: .init(workspace: $0, title: window.title))
+        }
+      })
+    snapshot.ending = ending
+    write(snapshot)
+    if ending {
+      log.info("the session is ending: snapshot of \(snapshot.apps.count) apps kept")
     }
-  }
-
-  /// The running AeroSpace's process
-  private static func aeroSpacePid() -> pid_t? {
-    NSRunningApplication.runningApplications(withBundleIdentifier: "bobko.aerospace").first?
-      .processIdentifier
-  }
-
-  /// AeroSpace's windows, workspaces and focused window, as listed at one moment
-  private struct Listing {
-    let windows: [ListedWindow]
-    let workspaces: [ListedWorkspace]
-    let focused: ListedWindow?
-  }
-
-  private func list() async throws -> Listing {
-    let windows = try await aeroSpace.run(
-      ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-      as: [ListedWindow].self)
-    let workspaces = try await aeroSpace.run(
-      ["list-workspaces", "--monitor", "all", "--json", "--format", ListedWorkspace.format],
-      as: [ListedWorkspace].self)
-    let focused: ListedWindow?
-    do {
-      focused = try await aeroSpace.run(
-        ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self
-      ).first
-    } catch AeroSpaceError.noWindowFocused {
-      focused = nil
-    }
-    return Listing(windows: windows, workspaces: workspaces, focused: focused)
-  }
-
-  /// Once AeroSpace is a new process, puts the windows, the screens' workspaces and focus back as
-  /// they were in the last snapshot under the old one, in one step
-  private func putBack() async {
-    guard let recorded = placements, let pid = Self.aeroSpacePid(), recorded.aeroSpace != pid
-    else { return }
-    let started = ContinuousClock.now
-    let listing: Listing
-    do {
-      listing = try await list()
-    } catch {
-      // The record stays, tagged with the old process, so snapshots meanwhile leave it alone and
-      // the next connection puts the windows back: dropped, the next snapshot would record the
-      // restarted AeroSpace's few workspaces as where the windows belong
-      log.error("could not list the windows to put back: \(error, privacy: .public)")
-      return
-    }
-    let commands = recorded.putBack(
-      listing.windows,
-      focusedWorkspace: listing.workspaces.first(where: \.isFocused)?.name ?? "")
-    let listed = ContinuousClock.now
-    if !commands.isEmpty {
-      do {
-        try await aeroSpace.run(all: commands)
-      } catch .failed(_, let stderr) {
-        log.error("some windows were not put back: \(stderr, privacy: .public)")
-      } catch {
-        log.error("could not put the windows back: \(error, privacy: .public)")
-        return
-      }
-    }
-    // Kept for the new process until a snapshot under it records afresh
-    var kept = recorded
-    kept.aeroSpace = pid
-    placements = kept
-    log.notice(
-      """
-      AeroSpace restarted: \(listing.windows.count) windows put back in one step of \
-      \(commands.count) commands; listed in \(started.duration(to: listed), privacy: .public), \
-      put back in \(listed.duration(to: .now), privacy: .public)
-      """)
   }
 
   private func write(_ snapshot: RestoreSnapshot) {
@@ -300,10 +176,7 @@ final class Restore: Part {
       log.error("could not read the snapshot: \(error, privacy: .public)")
       return
     }
-    let boot = Self.bootSession()
-    // Window server ids hold within a boot
-    if snapshot.boot == boot { placements = snapshot.placements }
-    guard snapshot.isRestored(inBoot: boot) else { return }
+    guard snapshot.isRestored(inBoot: Self.bootSession()) else { return }
     for app in snapshot.apps { restoring[app.bundleId] = RestoringApp(app) }
     let from = snapshot.ending ? "session's end" : "last boot"
     log.info("restoring \(self.restoring.count) apps from the \(from, privacy: .public)")
@@ -360,71 +233,32 @@ final class Restore: Part {
 
   /// Puts the app's windows on their recorded workspaces and closes the ones left over
   private func place(_ app: RestoringApp, pid: pid_t) {
-    following = Task { [previous = following] in
-      await previous?.value
-      let all: [ListedWindow]
-      do {
-        all = try await aeroSpace.run(
-          ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self)
-      } catch {
-        log.error("could not list the windows: \(error, privacy: .public)")
-        app.settling = false
-        scheduleSettle(app, after: settle)
-        return
-      }
-      let windows = all.filter { $0.pid == pid }
-      let recorded = app.windows
-      let matching = TitleMatching(
-        windows: windows.map(\.title), recorded: recorded.map(\.title))
-      var done: [String] = []
-      var moves: [[String]] = []
-      for pair in matching.pairs {
-        let window = windows[pair.window]
-        let workspace = recorded[pair.recorded].workspace
-        if window.workspace == workspace {
-          done.append("\"\(window.title)\" stays on \(workspace)")
-          continue
-        }
-        moves.append(["move-node-to-workspace", "--window-id", String(window.id), "--", workspace])
-        done.append("\"\(window.title)\" to \(workspace)")
-      }
-      // All at once, so the app's windows leave in one layout
-      if !moves.isEmpty {
-        do {
-          try await aeroSpace.run(all: moves)
-        } catch {
-          done.append("not all moved: \(error)")
-        }
-      }
-      for index in matching.unmatchedWindows {
-        let window = windows[index]
-        guard let nativeId = window.nativeId else {
-          done.append("\"\(window.title)\" not closed: AeroSpace lost its id")
-          continue
-        }
-        let closed = await Self.closeWindow(nativeId, of: pid)
-        done.append("\"\(window.title)\"" + (closed ? " closed" : " not closed"))
-      }
-      if !matching.unmatchedRecorded.isEmpty {
-        done.append("\(matching.unmatchedRecorded.count) recorded windows did not open")
-      }
-      finish(app, summary: done.isEmpty ? "no windows" : done.joined(separator: ", "))
+    let model = world.model
+    let windows = model.windows.values.filter {
+      $0.pid == pid && ($0.kind == .tile || $0.kind == .float)
     }
-  }
-
-  /// Presses the close button of the window `native` (a window server id) of the app `pid`. Off
-  /// the main thread: Accessibility waits on the app, which may be slow to answer.
-  @concurrent
-  private nonisolated static func closeWindow(_ native: CGWindowID, of pid: pid_t) async -> Bool {
-    guard let window = WindowElement.of(native, pid: pid) else { return false }
-    var button: CFTypeRef?
-    guard
-      AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button)
-        == .success, let button, CFGetTypeID(button) == AXUIElementGetTypeID()
-    else { return false }
-    return AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
-      == .success
+    .sorted { $0.id < $1.id }
+    let recorded = app.windows
+    let matching = TitleMatching(windows: windows.map(\.title), recorded: recorded.map(\.title))
+    var done: [String] = []
+    for pair in matching.pairs {
+      let window = windows[pair.window]
+      let name = recorded[pair.recorded].workspace
+      guard let workspace = RestoreSnapshot.workspace(named: name, in: model) else {
+        done.append("\"\(window.title)\" stays: no \(name)")
+        continue
+      }
+      world.send(.moveWindowToWorkspace(window.id, workspace))
+      done.append("\"\(window.title)\" to \(name)")
+    }
+    for index in matching.unmatchedWindows {
+      world.send(.closeWindow(windows[index].id))
+      done.append("\"\(windows[index].title)\" closed")
+    }
+    if !matching.unmatchedRecorded.isEmpty {
+      done.append("\(matching.unmatchedRecorded.count) recorded windows did not open")
+    }
+    finish(app, summary: done.isEmpty ? "no windows" : done.joined(separator: ", "))
   }
 
   /// The app is done: shown again, and once the last is, snapshots resume

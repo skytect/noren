@@ -1,13 +1,15 @@
 // The bar across the top of every screen, over the macOS menu bar: at the menu bar's own height,
-// which macOS keeps shown, so AeroSpace keeps the windows below both, and the menu bar never
-// slides about. It is opaque, painting what is behind it: the black over a busy screen, else the
+// which macOS keeps shown, so the windows stay below both, and the menu bar never slides about. It is opaque, painting what is behind it: the black over a busy screen, else the
 // wallpaper as the desktop fills it.
 //
-// Left: the screen's workspaces that have windows, plus the one on screen; the focused one in the
-// accent colour. Each shows its name, then the icons of the apps with windows on it (ChipLayout).
-// A click switches; scrolling over them (a wheel, or two fingers on a trackpad, one step per
-// swipe) steps to the next or previous one on that screen. Then AeroSpace's mode while it is not
-// the main one.
+// Left: the screen's workspaces, top first, without the empty one at the bottom unless it is shown
+// (BarState); the focused one in the accent colour. Each shows its name if it has one, else a dot,
+// then the icons of the apps with windows on it (ChipLayout). A click switches; scrolling over
+// them (a wheel, or two fingers on a trackpad, one step per swipe) steps to the next or previous
+// one on that screen. Then the key binding mode while it is not the main one.
+//
+// It draws the World's model (niri mode), once per revision: it asks no one, so it never shows a
+// state older than the one the windows are in.
 //
 // Right: a button for the macOS menu bar, the focused window's app icon, name and title (on the
 // focused screen), the status items (Status) and the clock. A click on the button or the app
@@ -24,45 +26,27 @@ import NorenCore
 import os
 
 final class Bar: Part {
-  /// Events come in bursts (a workspace change brings a focus change); one look covers a burst.
-  private static let coalesceDelay = Duration.milliseconds(20)
-
-  private let log = Logger(subsystem: "local.noren", category: "bar")
   private let config: BarConfig
-  private let aeroSpace: AeroSpaceClient
-  private let stayPointer: (String) -> Void
+  private let world: World
   let colors: BarColors
   let clock: Clock
   let icons = AppIcons()
   let status: Status?
   private let realMenuBar = RealMenuBar()
 
-  /// AeroSpace's state as last read; nil until it first is.
+  /// The model as the bar shows it; nil until the first revision.
   private(set) var state: BarState?
   private(set) var mode = "main"
   private var screens: [BarScreen] = []
   /// Whether the bars are taken away from over the menu bar.
   private var uncovered = false
-  /// The latest of this part's AeroSpace calls; each waits for the one before, so they run in
-  /// order.
-  private var following: Task<Void, Never>?
-  private var refreshQueued = false
-  /// Counts the workspaces shown before AeroSpace was asked (`show`): a reading begun before the
-  /// latest is older than what the bar shows, and is dropped for a new one
-  private var shownChanges = 0
   /// Brings the bars back over the menu bar once it is left alone.
   private var watch: MenuBarWatch?
-  /// Reads AeroSpace again when the focused window's title changes.
-  private var titles: TitleWatch?
   private var reportedNoHeight = false
 
-  init(
-    config: BarConfig, showsStatus: Bool, aeroSpace: AeroSpaceClient,
-    stayPointer: @escaping (String) -> Void
-  ) {
+  init(config: BarConfig, showsStatus: Bool, world: World) {
     self.config = config
-    self.aeroSpace = aeroSpace
-    self.stayPointer = stayPointer
+    self.world = world
     colors = BarColors(config)
     clock = Clock(configuredKey: config.notificationCenterKey)
     status = showsStatus ? Status() : nil
@@ -71,7 +55,6 @@ final class Bar: Part {
   func start() {
     status?.start { [unowned self] in redraw() }
     clock.start { [unowned self] in redraw() }
-    titles = TitleWatch { [unowned self] in refresh() }
     watch = MenuBarWatch(
       inMenuBar: { [unowned self] in inMenuBar($0) }, cover: { [unowned self] in uncover(false) })
     buildScreens()
@@ -80,43 +63,20 @@ final class Bar: Part {
     ) { [unowned self] _ in
       MainActor.assumeIsolated {
         buildScreens()
-        refresh()
+        show(world.model)
       }
     }
-  }
-
-  func handle(_ event: AeroSpaceEvent) {
-    switch event {
-    case .bindingTriggered:
-      return
-    case .modeChanged(let mode):
-      if let mode { self.mode = mode }
-      redraw()
-      return
-    case .focusedWorkspaceChanged(let workspace, _):
-      if let screen = state?.screen(receiving: workspace) { show(workspace, onScreen: screen) }
-    case .connected:
-      readMode()
-    default:
-      break
-    }
-    refresh()
+    world.onRevision { [unowned self] model in show(model) }
   }
 
   // MARK: Actions from the bar's views
 
-  /// Switches to `workspace` on screen `index`, showing it at once.
+  /// Switches to the workspace keyed `workspace` (BarState's key: its WorkspaceID's number).
   func switchTo(_ workspace: String, onScreen index: Int) {
-    guard state != nil else { return }
-    show(workspace, onScreen: index)
-    stayPointer(workspace)
-    follow { aeroSpace in
-      _ = try await aeroSpace.run(["workspace", workspace])
-    }
+    guard let raw = UInt64(workspace) else { return }
+    world.send(.focusWorkspace(WorkspaceID(raw)))
   }
 
-  /// Opens `item`'s popup from `screen`'s menu bar, under `x` in screen coordinates; else does
-  /// its action.
   func open(_ item: StatusItem, under x: CGFloat, on screen: NSScreen) {
     Task {
       if let extra = item.menuExtra, await realMenuBar.press(extra, on: screen, under: x) {
@@ -143,12 +103,10 @@ final class Bar: Part {
 
   // MARK: Drawing
 
-  /// Shows `workspace` on screen `index` before AeroSpace is asked again (BarState.show).
-  private func show(_ workspace: String, onScreen index: Int) {
-    guard var state else { return }
-    state.show(workspace, onScreen: index)
-    self.state = state
-    shownChanges += 1
+  /// Draws `model`.
+  private func show(_ model: Model) {
+    state = BarState(model: model, screens: NSScreen.indices)
+    mode = model.mode
     redraw()
   }
 
@@ -189,75 +147,5 @@ final class Bar: Part {
       let bar = screen.panel.frame
       return (bar.minX...bar.maxX).contains(point.x) && (bar.minY...bar.maxY).contains(point.y)
     }
-  }
-
-  // MARK: Reading AeroSpace
-
-  /// Runs `call` after this part's earlier AeroSpace calls; logs its failure.
-  private func follow(_ call: @escaping (AeroSpaceClient) async throws -> Void) {
-    following = Task { [previous = following, aeroSpace, log] in
-      await previous?.value
-      do {
-        try await call(aeroSpace)
-      } catch {
-        log.error("\(error, privacy: .public)")
-      }
-    }
-  }
-
-  private func readMode() {
-    follow { [unowned self] aeroSpace in
-      let current = try await aeroSpace.run(["list-modes", "--current"])
-      if let line = current.split(whereSeparator: \.isNewline).first { mode = String(line) }
-      redraw()
-    }
-  }
-
-  /// Reads AeroSpace's state afresh, once for a burst of calls.
-  private func refresh() {
-    guard !refreshQueued else { return }
-    refreshQueued = true
-    Task { [unowned self] in
-      try? await Task.sleep(for: Self.coalesceDelay)
-      refreshQueued = false
-      follow { [unowned self] aeroSpace in
-        let changes = shownChanges
-        let state = try await Self.readState(aeroSpace)
-        // A workspace was shown meanwhile: this reading may be from before it, and would show the
-        // one left again until the next
-        guard changes == shownChanges else {
-          log.debug("dropped a reading begun before a workspace was shown")
-          return refresh()
-        }
-        self.state = state
-        redraw()
-        titles?.follow(pid: state.focused.flatMap { state.pids[$0.key] })
-      }
-    }
-  }
-
-  private static func readState(_ aeroSpace: AeroSpaceClient) async throws -> BarState {
-    let workspaces = try await aeroSpace.run(
-      ["list-workspaces", "--monitor", "all", "--json", "--format", ListedWorkspace.format],
-      as: [ListedWorkspace].self)
-    let used = try await aeroSpace.run(
-      [
-        "list-workspaces", "--monitor", "all", "--empty", "no", "--json", "--format",
-        ListedWorkspace.format,
-      ], as: [ListedWorkspace].self)
-    let windows = try await aeroSpace.run(
-      ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-      as: [ListedWindow].self)
-    let focused: ListedWindow?
-    do {
-      focused = try await aeroSpace.run(
-        ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self
-      ).first
-    } catch AeroSpaceError.noWindowFocused {
-      focused = nil
-    }
-    return BarState(
-      workspaces: workspaces, used: Set(used.map(\.name)), windows: windows, focused: focused)
   }
 }
