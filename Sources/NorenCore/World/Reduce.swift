@@ -58,7 +58,8 @@ extension Model {
     case .gesture(let gesture): track(gesture, now: now)
     }
     // A special window keeps focus while the special workspace is shown; otherwise the Layout's
-    let keepsSpecial = focusedWindow.flatMap { windows[$0]?.special } == true && !specialShown.isEmpty
+    let keepsSpecial =
+      focusedWindow.flatMap { windows[$0]?.special } == true && !specialShown.isEmpty
     if !keepsSpecial { focusedWindow = layout.focusedWindow }
     if focusedWindow != before.focusedWindow, let window = focusedWindow,
       event.isCommandOrGesture

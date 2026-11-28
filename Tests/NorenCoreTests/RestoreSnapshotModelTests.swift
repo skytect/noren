@@ -20,7 +20,8 @@ import Testing
 
   @Test func `a floating window is named by the workspace it floats over`() {
     var model = model()
-    model.floating = [Floating(window: 9, workspace: model.layout.displays[0].workspaces[0].id)]
+    model.layout.apply(.focusWorkspace(0), at: rest)
+    model.layout.apply(.open(9, float: CGSize(width: 200, height: 100)), at: rest)
 
     #expect(RestoreSnapshot.workspace(of: 9, in: model) == "chat")
   }

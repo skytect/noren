@@ -71,10 +71,9 @@ extension RestoreSnapshot {
   /// display and its place from the top ("display#index"); WorkspaceIDs start afresh with noren.
   /// nil for a window on no workspace.
   public static func workspace(of window: WindowID, in model: Model) -> String? {
-    let floatingOn = model.floating.first { $0.window == window }?.workspace
     for display in model.layout.displays {
       for (index, workspace) in display.workspaces.enumerated()
-      where workspace.id == floatingOn || workspace.windows.contains(window) {
+      where workspace.windows.contains(window) {
         return workspace.name ?? "\(display.id.raw)#\(index)"
       }
     }

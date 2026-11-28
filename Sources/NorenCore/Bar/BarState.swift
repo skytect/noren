@@ -87,7 +87,6 @@ public struct BarState: Equatable, Sendable {
         labels[key] = workspace.name ?? Self.dot
       }
     }
-    for floating in model.floating { add(floating.window, to: String(floating.workspace.raw)) }
     let focused = model.focusedWindow.flatMap { model.windows[$0] }.map { window in
       let key = AppKey(bundleId: window.bundleID, pid: window.pid)
       pids[key] = window.pid

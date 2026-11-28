@@ -10,13 +10,14 @@ import Testing
     var layout = layout([.open(1), .open(2), .open(3)])
     layout.apply(.moveToWorkspace(1), at: 0)
     layout.apply(.focusWorkspace(0), at: 0)
+    let floating = CGRect(x: 300, y: 200, width: 400, height: 300)
+    layout.apply(.open(4, float: floating.size), at: 0)
+    layout.apply(.observe(4, frame: floating), at: 0)
     layout.advance(to: rest)
     var model = Model(layout: layout)
     for id: WindowID in [1, 2, 3, 4] {
       model.windows[id] = Window(id: id, pid: 1, bundleID: nil, appName: "app", title: "")
     }
-    model.windows[4]?.actual = CGRect(x: 300, y: 200, width: 400, height: 300)
-    model.floating = [Floating(window: 4, workspace: layout.displays[0].workspaces[0].id)]
     return model
   }
 

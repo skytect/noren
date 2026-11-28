@@ -19,20 +19,11 @@ public enum WindowHints {
 }
 
 extension WindowHints {
-  /// The windows to letter in niri mode at `now`: the tiles where they settle on the workspaces
-  /// shown, then the windows floating over those workspaces, where the window server has them.
-  /// Windows in the special workspace get none.
+  /// The windows to letter in niri mode at `now`: the tiled and floating windows where they settle
+  /// on the workspaces shown. Windows in the special workspace get none.
   public static func windows(in model: Model, at now: Double) -> [(id: WindowID, frame: CGRect)] {
-    let tiles = model.layout.placements(at: now).filter(\.isTargetVisible).map {
-      (id: $0.window, frame: $0.target)
-    }
-    let shown = Set(model.layout.displays.map { $0.workspaces[$0.activeWorkspace].id })
-    let floating = model.floating.compactMap { floating -> (id: WindowID, frame: CGRect)? in
-      guard shown.contains(floating.workspace), let window = model.windows[floating.window],
-        !window.special, let frame = window.actual
-      else { return nil }
-      return (floating.window, frame)
-    }
-    return (tiles + floating).filter { model.windows[$0.id]?.special != true }
+    model.layout.placements(at: now).filter {
+      $0.isTargetVisible && model.windows[$0.window]?.special != true
+    }.map { (id: $0.window, frame: $0.target) }
   }
 }
