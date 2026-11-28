@@ -36,7 +36,7 @@ extension Config: Decodable {
     case bar, status, strip, stay, pointer, border, drag, dwindle, placement, swallow, appear
     case displays
     case restore, layers
-    case cursors, motion, duplicates, dim, battery, hints, special, sticky
+    case cursors, motion, duplicates, dim, battery, hints, overview, special, sticky
     case focusRules = "focusRule"
   }
 
@@ -63,6 +63,7 @@ extension Config: Decodable {
     dim = try container.value(.dim, default: dim)
     battery = try container.value(.battery, default: battery)
     hints = try container.value(.hints, default: hints)
+    overview = try container.value(.overview, default: overview)
     special = try container.value(.special, default: special)
     sticky = try container.value(.sticky, default: sticky)
     focusRules = try container.value(.focusRules, default: focusRules)

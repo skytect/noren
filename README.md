@@ -7,7 +7,8 @@ manager, which comes inside it:
 - AeroSpace, built with fixes it does not have yet, and a Hyprland-like config on the Alt key
   that it runs with until you write your own ([assets/aerospace.toml](assets/aerospace.toml));
 - a bar over the menu bar: AeroSpace's workspaces, the focused app, status items and the clock;
-- a strip that follows three-finger swipes between workspaces;
+- a strip that follows three-finger swipes between workspaces, and an overview of every
+  workspace's windows a swipe up away;
 - a border around the focused window;
 - focus kept on a workspace whose last window closed, and the pointer following keyboard focus;
 - Alt+drag to move a window, in any app, and new windows nesting as in a dwindle layout;
@@ -61,7 +62,8 @@ are signed with one certificate, so their permissions carry over.
 
 noren asks for three permissions: Accessibility (window titles on the bar, the border, dragging
 windows, closing extra windows on restore), Input Monitoring (trackpad swipes) and Screen
-Recording (the still cover over the screen while a new window is placed). AeroSpace asks for
+Recording (the still cover over the screen while a new window is placed, and the overview's
+pictures of windows). AeroSpace asks for
 Accessibility of its own.
 
 [examples/nix-darwin](examples/nix-darwin) is one whole setup as a nix-darwin flake: noren with
@@ -94,8 +96,9 @@ The same binary runs a few one-shot commands instead of the app: `noren sidecar`
 disconnect an iPad as a screen), `noren lock` (lock the screen), `noren display-mode` (list or
 change the built-in screen's size), `noren resize` (move the edge an arrow points at),
 `noren special` and `noren pin` (the special workspace and pinned windows), `noren hints` (a letter
-on each window, typed to focus it), `noren workspace next|prev` (the next workspace with windows) and `noren keys` (the running AeroSpace's bindings as a cheat
-sheet). Any other argument prints the usage.
+on each window, typed to focus it), `noren overview` (every workspace with windows, to go to one),
+`noren workspace next|prev` (the next workspace with windows) and `noren keys` (the running
+AeroSpace's bindings as a cheat sheet). Any other argument prints the usage.
 
 ## The Dock payload
 

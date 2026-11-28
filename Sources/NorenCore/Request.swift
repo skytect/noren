@@ -12,6 +12,9 @@ public enum Request: Equatable, Sendable {
   case togglePin
   /// Puts a letter on each window on screen, to focus one by typing it; again, takes them away
   case toggleHints
+  /// Shows every workspace with windows, to go to one by clicking it or typing its name; again,
+  /// takes it away
+  case toggleOverview
   /// Goes to the next workspace with windows on the focused screen, or the one before; carrying
   /// the focused window along, and then also to the first empty workspace after the last used one
   case stepWorkspace(forward: Bool, carrying: Bool)
@@ -26,6 +29,7 @@ public enum Request: Equatable, Sendable {
     case ["special", "send"]: self = .sendToSpecial
     case ["pin"]: self = .togglePin
     case ["hints"]: self = .toggleHints
+    case ["overview"]: self = .toggleOverview
     case ["workspace", "next"]: self = .stepWorkspace(forward: true, carrying: false)
     case ["workspace", "prev"]: self = .stepWorkspace(forward: false, carrying: false)
     case ["workspace", "next", "move"]: self = .stepWorkspace(forward: true, carrying: true)
@@ -41,6 +45,7 @@ public enum Request: Equatable, Sendable {
     case .sendToSpecial: ["special", "send"]
     case .togglePin: ["pin"]
     case .toggleHints: ["hints"]
+    case .toggleOverview: ["overview"]
     case .stepWorkspace(let forward, let carrying):
       ["workspace", forward ? "next" : "prev"] + (carrying ? ["move"] : [])
     }

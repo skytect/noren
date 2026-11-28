@@ -7,6 +7,7 @@ import Testing
     #expect(Request(arguments: ["special", "send"]) == .sendToSpecial)
     #expect(Request(arguments: ["pin"]) == .togglePin)
     #expect(Request(arguments: ["hints"]) == .toggleHints)
+    #expect(Request(arguments: ["overview"]) == .toggleOverview)
     #expect(
       Request(arguments: ["workspace", "prev"]) == .stepWorkspace(forward: false, carrying: false))
     #expect(

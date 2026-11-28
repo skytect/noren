@@ -35,6 +35,7 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[bat
 | `[layers]` | Floating windows kept above tiled ones; a fullscreen window covers them (needs the [Dock payload](dock.md)) |
 | `[special]` | The special workspace, as Hyprland's scratchpad: `noren special` shows its windows over the focused workspace, `noren special send` puts the focused window in it or takes it out |
 | `[hints]` | `noren hints`: a letter on each window on screen; typing one focuses its window, Escape takes them away |
+| `[overview]` | Every workspace with windows, with a picture of each window: a three-finger swipe up (with `[strip]`) or `noren overview` shows it; a click on a workspace, or typing its name, goes there; a swipe down or Escape takes it away. The pictures need Screen Recording; without it, each window shows its app's icon |
 | `[sticky]` | Windows pinned to every workspace, floating: `noren pin` pins the focused one or unpins it |
 | `[motion]` | Windows gliding to where AeroSpace puts them, the screen panning on a workspace switch, and growing in as they appear (needs the [Dock payload](dock.md)). Turned off, or with Reduce Motion on, they move at once |
 | `[dim]` | The windows under the focused one shown darker (needs the [Dock payload](dock.md)). Off unless `enable = true` |
@@ -179,8 +180,9 @@ that do no harm when nothing was entered.
 ## Trackpads
 
 The strip follows three-finger swipes on every trackpad, which needs the Input Monitoring
-permission. Turn off macOS's own three-finger swipe between full-screen apps (Trackpad settings,
-More Gestures), or both follow the same swipe.
+permission; swipes up and down open and close the overview. Turn off macOS's own three-finger
+swipes between full-screen apps and to Mission Control (Trackpad settings, More Gestures), or
+both follow the same swipe.
 
 macOS stops sending a trackpad's touches after sleep, a screen lock, or the trackpad settings
 being applied again. noren attaches the trackpads afresh after the first two by itself. Whatever

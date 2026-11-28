@@ -43,7 +43,7 @@ final class Special: Part {
     switch request {
     case .toggleSpecial: next { [self] in shown == nil ? await show() : await hide() }
     case .sendToSpecial: next { [self] in await send() }
-    case .togglePin, .toggleHints, .stepWorkspace: break
+    case .togglePin, .toggleHints, .toggleOverview, .stepWorkspace: break
     }
   }
 
