@@ -59,13 +59,17 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   }
   // Always made: turned off, it puts back the system's cursors it replaced
   parts.append(Cursors(config: config.cursors))
+  // Always made: turned off, it tells the Dock payload so
+  parts.append(Motion(config: config.motion))
   if config.displays.enable {
     parts.append(Displays(config: config.displays))
   }
   // After every part that opens windows: the payload hides none of noren's own while Appear's port
   // is not there yet
   if config.appear.enable {
-    let made = Appear(config: config.appear, aeroSpace: aeroSpace, wakeBorder: { border?.wake() })
+    let made = Appear(
+      config: config.appear, glides: config.motion.enable, aeroSpace: aeroSpace,
+      wakeBorder: { border?.wake() })
     appear = made
     parts.append(made)
   }

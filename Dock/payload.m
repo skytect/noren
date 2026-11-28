@@ -33,6 +33,7 @@
 #import <dlfcn.h>
 
 #import "DockProtocol.h"
+#import "glide.h"
 
 // The window server's notification of a new window
 static const uint32_t kWindowCreated = 1325;
@@ -167,8 +168,10 @@ static void Show(uint32_t window, BOOL fade) {
   __block int step = 0;
   dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gQueue);
   dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, (uint64_t)(kFadeFrame * NSEC_PER_SEC), 0);
+  NORGlideGrow(window, 0);
   dispatch_source_set_event_handler(timer, ^{
     step++;
+    NORGlideGrow(window, (double)step / steps);
     SetSystemAlpha(window, (float)step / steps);
     if (step < steps) return;
     // Cancelling lets go of this handler, and with it the timer
@@ -275,6 +278,13 @@ static CFDataRef Received(CFMessagePortRef port, SInt32 message, CFDataRef data,
     return NULL;
   }
   NSData *bytes = (__bridge NSData *)data;
+  if (message == NORMessageLayout) {
+    // Windows hidden as they open, or fading in, show where they are
+    NSMutableSet<NSNumber *> *appearing = [NSMutableSet setWithArray:gHeld.allKeys];
+    [appearing addObjectsFromArray:gFades.allKeys];
+    NORGlideLayout(bytes, appearing);
+    return NULL;
+  }
   const uint32_t *windows = bytes.bytes;
   for (NSUInteger i = 0; i < bytes.length / sizeof(uint32_t); i++) {
     switch (message) {
@@ -329,6 +339,9 @@ __attribute__((constructor)) static void NORDockPayloadStart(void) {
   gQueue = dispatch_queue_create("noren.dock", DISPATCH_QUEUE_SERIAL);
   gHeld = [NSMutableDictionary dictionary];
   gFades = [NSMutableDictionary dictionary];
+  if (!NORGlideStart(skyLight, gConnection, gQueue)) {
+    NSLog(@"noren: SkyLight calls not found; windows move without motion");
+  }
 
   gPort = CFMessagePortCreateLocal(NULL, CFSTR(NOR_DOCK_PORT), Received, NULL, NULL);
   if (gPort) {

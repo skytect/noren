@@ -21,7 +21,8 @@
 // before the window.
 //
 // Hiding the new window alone still shows the others make room for it, twice when Dwindle nests
-// it. So the screen in use is covered too, with a still capture of itself taken as the window is
+// it. With motion on (Motion.swift), they glide there, and the new window grows in. Without it, or
+// with Reduce Motion on, the screen in use is covered too, with a still capture of itself taken as the window is
 // held (ScreenCaptureKit; Screen Recording), until the last held window is shown and the windows
 // on the screen have stopped moving (the ones making room may still be on their way): then the
 // cover fades out, one change instead of the moves between. A capture that comes back after its
@@ -53,6 +54,8 @@ final class Appear: Part {
   private let aeroSpace: AeroSpaceClient
   /// Has the border look at the focused window again: one it left alone may have appeared
   private let wakeBorder: () -> Void
+  /// Whether the windows making room for a new one glide there: then no cover is needed
+  private let glides: Bool
   /// The floating apps the config names, or nil to read them from AeroSpace's config
   private let configuredFloatingApps: [String]?
   /// Bundle ids of the apps whose windows float
@@ -76,7 +79,11 @@ final class Appear: Part {
   private var displays: [CGDirectDisplayID: SCDisplay] = [:]
   private var screensObserver: (any NSObjectProtocol)?
 
-  init(config: AppearConfig, aeroSpace: AeroSpaceClient, wakeBorder: @escaping () -> Void) {
+  init(
+    config: AppearConfig, glides: Bool, aeroSpace: AeroSpaceClient,
+    wakeBorder: @escaping () -> Void
+  ) {
+    self.glides = glides
     self.aeroSpace = aeroSpace
     self.wakeBorder = wakeBorder
     configuredFloatingApps = config.floatingApps
@@ -156,7 +163,9 @@ final class Appear: Part {
         continue
       }
       hold(window, for: .seconds(NOR_HOLD_LIMIT + NOR_FADE))
-      coverScreen(for: window)
+      if !glides || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        coverScreen(for: window)
+      }
       unchecked.insert(window)
     }
     Task {

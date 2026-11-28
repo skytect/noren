@@ -1,0 +1,121 @@
+diff --git a/Sources/AppBundle/layout/layoutRecursive.swift b/Sources/AppBundle/layout/layoutRecursive.swift
+index 807de64..80ec24f 100644
+--- a/Sources/AppBundle/layout/layoutRecursive.swift
++++ b/Sources/AppBundle/layout/layoutRecursive.swift
+@@ -46,7 +46,7 @@ extension TreeNode {
+                     } else {
+                         lastAppliedLayoutPhysicalRect = physicalRect
+                         window.isFullscreen = false
+-                        window.setAxFrame(point, CGSize(width: width, height: height))
++                        NorenGlide.setFrame(window, point, CGSize(width: width, height: height))
+                     }
+                 }
+             case .tilingContainer(let container):
+diff --git a/Sources/AppBundle/layout/norenGlide.swift b/Sources/AppBundle/layout/norenGlide.swift
+new file mode 100644
+index 0000000..a28c0a6
+--- /dev/null
++++ b/Sources/AppBundle/layout/norenGlide.swift
+@@ -0,0 +1,67 @@
++import AppKit
++import Common
++
++/// noren's Dock payload moves windows with motion (Dock/glide.m in noren). While AeroSpace lays out
++/// its workspaces, the frames it gives windows are gathered instead of set; once the layout is done
++/// the payload is told the new frames and covers each window that moves with a still image of
++/// itself, which glides there, and only then are the frames set, in the order they were given.
++/// Without the payload, the frames are set as before. Nothing is told while a mouse button is down:
++/// a window the mouse drags or resizes, and the ones making room for it, follow the pointer at once.
++@MainActor
++enum NorenGlide {
++    /// The payload's port and message, as noren's NorenPrivate/DockProtocol.h has them
++    private static let port = "local.noren.dock" as CFString
++    private static let layoutMessage: Int32 = 7
++    /// How long AeroSpace waits for the payload, in seconds: to hand it the frames, then for its
++    /// covers to be up
++    private static let sendTimeout: CFTimeInterval = 0.05
++    private static let replyTimeout: CFTimeInterval = 0.25
++
++    private static var layouts = 0
++    private static var frames: [(window: Window, topLeft: Point?, size: CGSize?)] = []
++
++    static func beginLayout() {
++        layouts += 1
++    }
++
++    static func endLayout() {
++        layouts -= 1
++        if layouts > 0 { return }
++        let gathered = frames
++        frames = []
++        if !isLeftMouseButtonDown { tellPayload(gathered) }
++        for frame in gathered {
++            frame.window.setAxFrame(frame.topLeft, frame.size)
++        }
++    }
++
++    /// Sets `window`'s frame, or gathers it while a layout is under way
++    static func setFrame(_ window: Window, _ topLeft: Point?, _ size: CGSize?) {
++        guard layouts > 0 else {
++            window.setAxFrame(topLeft, size)
++            return
++        }
++        frames.removeAll { $0.window === window }
++        frames.append((window, topLeft, size))
++    }
++
++    /// The payload's data: a NORFrame for each window given a whole frame
++    private static func tellPayload(_ gathered: [(window: Window, topLeft: Point?, size: CGSize?)]) {
++        var data = Data()
++        for frame in gathered {
++            guard let topLeft = frame.topLeft, let size = frame.size,
++                  let window = frame.window as? MacWindow,
++                  let native = window.macApp.nativeWindowId(of: window.windowId) else { continue }
++            for word in [native, 0] { withUnsafeBytes(of: word) { data.append(contentsOf: $0) } }
++            for value in [topLeft.x, topLeft.y, size.width, size.height] {
++                withUnsafeBytes(of: Double(value)) { data.append(contentsOf: $0) }
++            }
++        }
++        guard !data.isEmpty, let remote = CFMessagePortCreateRemote(nil, port) else { return }
++        var reply: Unmanaged<CFData>?
++        _ = CFMessagePortSendRequest(
++            remote, layoutMessage, data as CFData, sendTimeout, replyTimeout,
++            CFRunLoopMode.defaultMode.rawValue, &reply)
++        reply?.release()
++    }
++}
+diff --git a/Sources/AppBundle/layout/refresh.swift b/Sources/AppBundle/layout/refresh.swift
+index db57757..f16eaab 100644
+--- a/Sources/AppBundle/layout/refresh.swift
++++ b/Sources/AppBundle/layout/refresh.swift
+@@ -152,6 +152,8 @@ enum OptimalHideCorner {
+ 
+ @MainActor
+ private func layoutWorkspaces() async throws {
++    NorenGlide.beginLayout()
++    defer { NorenGlide.endLayout() }
+     if !TrayMenuModel.shared.isEnabled {
+         for workspace in Workspace.all {
+             workspace.allLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
+diff --git a/Sources/AppBundle/tree/MacWindow.swift b/Sources/AppBundle/tree/MacWindow.swift
+index 0353f1a..05fe4a7 100644
+--- a/Sources/AppBundle/tree/MacWindow.swift
++++ b/Sources/AppBundle/tree/MacWindow.swift
+@@ -171,7 +171,7 @@ final class MacWindow: Window {
+                 let onePixelOffset = macApp.appId == .zoom ? .zero : Point(x: 1, y: 1)
+                 p = nodeMonitorInfo.visibleRect.bottomRightCorner - onePixelOffset
+         }
+-        setAxFrame(p, nil)
++        NorenGlide.setFrame(self, p, nil)
+     }
+ 
+     @MainActor
+@@ -194,7 +194,7 @@ final class MacWindow: Window {
+                 newX = newX.coerce(in: workspaceRect.minX ... max(workspaceRect.minX, workspaceRect.maxX - windowWidth))
+                 newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
+ 
+-                setAxFrame(Point(x: newX, y: newY), nil)
++                NorenGlide.setFrame(self, Point(x: newX, y: newY), nil)
+             case .macosNativeFullscreenWindow, .macosNativeHiddenAppWindow, .macosNativeMinimizedWindow,
+                  .macosPopupWindow, .tiling, .rootTilingContainer, .shimContainerRelation: break
+         }

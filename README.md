@@ -13,7 +13,8 @@ manager, which comes inside it:
 - Alt+drag to move a window, in any app, and new windows nesting as in a dwindle layout;
 - the screens kept where they belong, and the apps and their windows brought back after a restart;
 - commands run as focus moves into and out of chosen windows;
-- its own cursors in every app, glass in the border's blue to purple.
+- its own cursors in every app, glass in the border's blue to purple;
+- windows that glide to their places and grow in as they open.
 
 Every part can be turned off; see [docs/configuration.md](docs/configuration.md).
 

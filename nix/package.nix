@@ -61,9 +61,9 @@ stdenv.mkDerivation (finalAttrs: {
 
   # The Dock is arm64e, so its payload and the loader that starts a thread in it are too
   postBuild = ''
-    $CC -arch arm64e -O2 -fobjc-arc -Wall -Werror -shared -o dock-payload.dylib Dock/payload.m \
+    $CC -arch arm64e -O2 -fobjc-arc -Wall -Werror -shared -o dock-payload.dylib Dock/payload.m Dock/glide.m \
       -I Sources/NorenPrivate \
-      -framework Foundation -framework CoreGraphics
+      -framework Foundation -framework CoreGraphics -framework AppKit
     $CC -arch arm64e -O2 -fobjc-arc -Wall -Werror -o noren-dock Dock/inject.m \
       -framework Foundation
     for size in 16 32 128 256 512; do

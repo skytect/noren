@@ -18,6 +18,7 @@ public struct Config: Equatable, Sendable {
   public var restore = PartConfig()
   public var layers = PartConfig()
   public var cursors = PartConfig()
+  public var motion = PartConfig()
   public var special = PartConfig()
   public var sticky = StickyConfig()
   public var focusRules: [FocusRule] = []

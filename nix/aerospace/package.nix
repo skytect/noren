@@ -43,11 +43,14 @@ let
   # And external-drag (noren's own): noren's modifier drag takes the press before macOS sees it, so
   # AeroSpace read the button as up and laid the dragged window back in its tile at every move;
   # noren's local.noren.drag.began and .ended notifications stand for the button meanwhile.
+  # And window-glide (noren's own): the frames a layout gives windows are told to noren's Dock
+  # payload before they are set, so it can glide the windows there (Dock/glide.m).
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
     ./monitor-geometry.patch
     ./external-drag.patch
+    ./window-glide.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),

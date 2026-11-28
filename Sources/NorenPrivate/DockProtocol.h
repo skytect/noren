@@ -1,6 +1,7 @@
-// What the noren app and its Dock payload (Dock/payload.m) say to each other about windows, over
-// two CFMessagePorts in the user's session. A message's data is an array of uint32_t window server
-// ids (CGWindowID), but NORMessageMove's: one NORMove. Neither side waits for a reply.
+// What the noren app, its bundled AeroSpace and its Dock payload (Dock/payload.m) say to each other
+// about windows, over two CFMessagePorts in the user's session. A message's data is an array of
+// uint32_t window server ids (CGWindowID), but NORMessageMove's, one NORMove, and NORMessageLayout's,
+// an array of NORFrame. Only AeroSpace waits for a reply, to NORMessageLayout.
 #ifndef NOREN_DOCK_PROTOCOL_H
 #define NOREN_DOCK_PROTOCOL_H
 
@@ -19,6 +20,7 @@ typedef CF_ENUM(SInt32, NORMessage) {
   NORMessageMove = 4,    // noren to payload: move a window (Ctrl+drag)
   NORMessageBelow = 5,   // noren to payload: put these under the other windows
   NORMessageNormal = 6,  // noren to payload: bring these back among the others
+  NORMessageLayout = 7,  // AeroSpace to payload: these windows are about to get these frames
 };
 
 // A window to move, and where its top-left corner goes, in the window server's global coordinates
@@ -28,6 +30,22 @@ typedef struct {
   double x;
   double y;
 } NORMove;
+
+// A window and the frame AeroSpace is about to give it, in the same coordinates as NORMove's
+typedef struct {
+  uint32_t window;
+  uint32_t reserved;
+  double x;
+  double y;
+  double width;
+  double height;
+} NORFrame;
+
+// noren's user defaults key (domain local.noren) saying whether windows move with motion: they
+// glide to new frames and grow in as they appear. Missing, they do. noren posts the distributed
+// notification NOR_MOTION_CHANGED after changing it.
+#define NOR_MOTION_KEY "motion"
+#define NOR_MOTION_CHANGED "local.noren.motion"
 
 // How long the payload keeps a window hidden at most, in seconds: it shows the window itself after
 // this
