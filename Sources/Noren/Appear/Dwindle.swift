@@ -100,6 +100,7 @@ final class Dwindle: Part {
   /// workspace instead, if it has another.
   private func nest(_ window: UInt32, appOpened: Bool) async {
     let windows: [ListedWindow]
+    let listing = ContinuousClock.now
     do {
       windows = try await aeroSpace.run(
         ["list-windows", "--all", "--json", "--format", ListedWindow.format],
@@ -108,6 +109,7 @@ final class Dwindle: Part {
       log.error("could not list the windows: \(error, privacy: .public)")
       return
     }
+    log.notice("window \(window) listed in \(listing.duration(to: .now), privacy: .public)")
     if !terminals.isEmpty,
       let terminal = Swallowing.swallowed(
         by: window, among: windows, terminals: terminals, parent: Self.parent),
