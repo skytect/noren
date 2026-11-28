@@ -1,11 +1,14 @@
 // Dragging the gap between tiled windows resizes them (GapHit says which), as Hyprland's
 // resize_on_border does; where gaps cross, both ways. Drag's event tap hands over a plain press
-// that lands on no window, and the drag after it; each move becomes `aerospace resize` on the
-// window left of or above the gap, which AeroSpace takes from or gives to its neighbours. Moves
-// come faster than AeroSpace answers, so they add up while a resize is under way and go as one.
-// A resize that leaves a window spilling over its neighbour or off the screen, its app keeping it
-// at the least size it allows, is taken back by that much (NorenCore/TileSpill): the gap stops
-// right at that size, and goes no further that way until the drag turns back.
+// that lands on no window, and the drag after it. The gap follows the pointer: where it was grabbed
+// is kept as an offset from the right and bottom edges of the windows before the gap, and each
+// resize asks `aerospace resize` for the distance from that edge to the pointer now, never a sum
+// of moves, so it cannot drift from the pointer. Moves come faster than AeroSpace answers; while a
+// resize is under way the pointer just moves, and the next one goes from where it is then.
+// A resize that leaves a window spilling over its neighbour or off the screen, past where it did
+// as the drag began, its app keeping it at the least size it allows, is taken back by that much
+// (NorenCore/TileSpill): the gap stops right at that size, and goes again once the pointer is back
+// on the other side of it.
 //
 // Over a gap the pointer is a resize arrow. Only the app under the pointer may set the cursor, the
 // desktop here, unless the window server lets noren's connection set it in the background
@@ -24,13 +27,15 @@ final class GapResize {
   private var tiled: [(id: UInt32, nativeId: CGWindowID)] = []
   /// The latest listing; each waits for the one before
   private var listing: Task<Void, Never>?
-  /// The resize under way: its gap, and the pointer when it last moved
-  private var resizing: (hit: GapHit, last: CGPoint)?
-  /// Points dragged and not yet sent to AeroSpace
-  private var pending = CGVector.zero
+  /// The resize under way: its gap, and where the pointer was grabbed from its edges
+  private var resizing: (hit: GapHit, grab: CGVector)?
+  /// The pointer now, which the gap follows
+  private var pointer = CGPoint.zero
   /// The way, -1 or 1 on each axis, the gap can go no further: an app's least size is there
   private var stopped = CGVector.zero
-  /// Sending `pending`, nil when nothing is
+  /// The tiled windows' frames as the drag began: how far windows spill is measured against it
+  private var startFrames: [CGWindowID: CGRect] = [:]
+  /// Resizing towards the pointer, nil when nothing is
   private var sending: Task<Void, Never>?
   /// Whether noren set the cursor, and so must give it back
   private var cursorSet = false
@@ -74,7 +79,10 @@ final class GapResize {
 
   /// Starts resizing `hit`'s windows from `point`
   func begin(_ hit: GapHit, at point: CGPoint) {
-    resizing = (hit, point)
+    startFrames = WindowFrames.of(tiled.map(\.nativeId))
+    let edge = edges(of: hit)
+    resizing = (hit, CGVector(dx: point.x - (edge.x ?? 0), dy: point.y - (edge.y ?? 0)))
+    pointer = point
     showCursor(for: hit)
   }
 
@@ -82,64 +90,96 @@ final class GapResize {
 
   /// Follows the pointer to `point`
   func drag(to point: CGPoint) {
-    guard let (hit, last) = resizing else { return }
-    resizing = (hit, point)
-    let dx = hit.width == nil ? 0 : point.x - last.x
-    let dy = hit.height == nil ? 0 : point.y - last.y
-    // Turning back lets the gap go again; on towards an app's least size it stays
-    if dx != 0, dx.sign != stopped.dx.sign || stopped.dx == 0 { stopped.dx = 0 }
-    if dy != 0, dy.sign != stopped.dy.sign || stopped.dy == 0 { stopped.dy = 0 }
-    if stopped.dx == 0 { pending.dx += dx }
-    if stopped.dy == 0 { pending.dy += dy }
+    guard let (hit, _) = resizing else { return }
+    pointer = point
     showCursor(for: hit)
-    if sending == nil { send(hit) }
+    if sending == nil { send() }
   }
 
   func end() {
     resizing = nil
-    pending = .zero
+    startFrames = [:]
     stopped = .zero
     hover(at: Self.pointer)
   }
 
-  /// Sends what was dragged until nothing more is, whole points at a time
-  private func send(_ hit: GapHit) {
+  /// Resizes until the gap is under the pointer, whole points at a time, or stopped there
+  private func send() {
     sending = Task {
-      while true {
-        let dx = pending.dx.rounded(.towardZero)
-        let dy = pending.dy.rounded(.towardZero)
+      while let (hit, grab) = resizing {
+        let edge = edges(of: hit)
+        let dx = Self.allowed(edge.x.map { pointer.x - grab.dx - $0 } ?? 0, &stopped.dx)
+        let dy = Self.allowed(edge.y.map { pointer.y - grab.dy - $0 } ?? 0, &stopped.dy)
         guard dx != 0 || dy != 0 else { break }
-        pending.dx -= dx
-        pending.dy -= dy
         if let id = hit.width, dx != 0, await !resize(id, "width", dx) {
-          stopped.dx = dx > 0 ? 1 : -1
-          pending.dx = 0
+          stopped.dx = dx.sign == .plus ? 1 : -1
         }
         if let id = hit.height, dy != 0, await !resize(id, "height", dy) {
-          stopped.dy = dy > 0 ? 1 : -1
-          pending.dy = 0
+          stopped.dy = dy.sign == .plus ? 1 : -1
         }
+        // The next distance is read from where the windows are: wait a moment for them to get there.
+        // A resize AeroSpace did not carry out stops the gap that way too, so this never spins.
+        let moved = await edges(of: hit, changedFrom: edge)
+        if dx != 0, moved.x == edge.x { stopped.dx = dx.sign == .plus ? 1 : -1 }
+        if dy != 0, moved.y == edge.y { stopped.dy = dy.sign == .plus ? 1 : -1 }
       }
       sending = nil
     }
   }
 
-  /// Resizes `window` by `by` points; false when that went past an app's least size, and was taken
-  /// back as far as it went past
+  /// `distance` in whole points, or 0 when it goes on the way the gap is `stopped`; going back
+  /// the other way lets it go again
+  private static func allowed(_ distance: CGFloat, _ stopped: inout CGFloat) -> CGFloat {
+    let whole = distance.rounded(.towardZero)
+    if stopped != 0, whole * stopped < 0 { stopped = 0 }
+    return whole * stopped > 0 ? 0 : whole
+  }
+
+  /// `hit`'s edges once either differs from `before`, or after 60 ms: an app takes its new size
+  /// a moment after AeroSpace sets it
+  private func edges(of hit: GapHit, changedFrom before: (x: CGFloat?, y: CGFloat?)) async -> (
+    x: CGFloat?, y: CGFloat?
+  ) {
+    for _ in 0..<12 {
+      let now = edges(of: hit)
+      if now.x != before.x || now.y != before.y { return now }
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    return edges(of: hit)
+  }
+
+  /// The right edge of `hit`'s window left of the gap and the bottom edge of its window above it,
+  /// as the window server has them now
+  private func edges(of hit: GapHit) -> (x: CGFloat?, y: CGFloat?) {
+    let native = { (id: UInt32?) in id.flatMap { id in self.tiled.first { $0.id == id }?.nativeId }
+    }
+    let frames = WindowFrames.of([native(hit.width), native(hit.height)].compactMap { $0 })
+    return (
+      native(hit.width).flatMap { frames[$0]?.maxX },
+      native(hit.height).flatMap { frames[$0]?.maxY }
+    )
+  }
+
+  /// Resizes `window` by `by` points at once; false when the windows now spill further than
+  /// when the drag began, past an app's least size, and were taken back by as much. Frames are read
+  /// without waiting, so an app slow to take its size is caught at a later step; only after a take
+  /// back does it wait for them to settle, so it is not counted twice.
   private func resize(_ window: UInt32, _ dimension: String, _ by: CGFloat) async -> Bool {
     let windows = tiled.map(\.nativeId)
-    let before = WindowFrames.of(windows)
     do {
       _ = try await aeroSpace.run(
         ["resize", "--window-id", String(window), dimension, Self.amount(by)])
-      let after = await Self.settled(windows)
+      let now = WindowFrames.of(windows)
       let overshoot = TileSpill.overshoot(
-        from: windows.compactMap { before[$0] }, to: windows.compactMap { after[$0] },
+        from: windows.compactMap { startFrames[$0] }, to: windows.compactMap { now[$0] },
         screens: WindowFrames.screens(), along: dimension == "width" ? .width : .height)
       guard overshoot > 0 else { return true }
-      let back = min(CGFloat(overshoot), abs(by)) * (by > 0 ? -1 : 1)
       _ = try await aeroSpace.run(
-        ["resize", "--window-id", String(window), dimension, Self.amount(back)])
+        [
+          "resize", "--window-id", String(window), dimension,
+          Self.amount(CGFloat(overshoot) * (by > 0 ? -1 : 1)),
+        ])
+      _ = await Self.settled(windows)
       return false
     } catch {
       log.error("could not resize window \(window): \(error, privacy: .public)")
