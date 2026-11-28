@@ -9,6 +9,10 @@
 // the slowest app on either workspace; so after a swipe the next strip is the same one with the
 // workspace swiped to focused, until AeroSpace's own answer comes.
 //
+// `noren workspace next|prev` steps through the same strip from the keyboard: the workspaces with
+// windows and the focused one, so empty ones are skipped. With `move`, the focused window goes
+// along, and the strip ends with its spare empty workspace, to carry a window to a fresh one.
+//
 // macOS's own three-finger swipe between Spaces and full-screen apps should be off, or both
 // follow the same swipe.
 import AppKit
@@ -66,6 +70,28 @@ final class Strip: Part {
         log.error("could not read the visible workspaces: \(error, privacy: .public)")
       }
       flash(await workspaces(withSpare: false))
+    }
+  }
+
+  func handle(_ request: Request) {
+    guard case .stepWorkspace(let forward, let carrying) = request else { return }
+    following = Task { [previous = following] in
+      await previous?.value
+      await step(forward: forward, carrying: carrying)
+    }
+  }
+
+  private func step(forward: Bool, carrying: Bool) async {
+    guard let strip = await workspaces(withSpare: carrying) else { return }
+    let index = strip.focused + (forward ? 1 : -1)
+    guard strip.names.indices.contains(index) else { return }
+    let workspace = strip.names[index]
+    do {
+      if carrying { _ = try await aeroSpace.run(["move-node-to-workspace", workspace]) }
+      _ = try await aeroSpace.run(["workspace", workspace])
+    } catch {
+      log.error(
+        "could not step to workspace \(workspace, privacy: .public): \(error, privacy: .public)")
     }
   }
 

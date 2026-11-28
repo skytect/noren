@@ -7,6 +7,11 @@ import Testing
     #expect(Request(arguments: ["special", "send"]) == .sendToSpecial)
     #expect(Request(arguments: ["pin"]) == .togglePin)
     #expect(Request(arguments: ["hints"]) == .toggleHints)
+    #expect(
+      Request(arguments: ["workspace", "prev"]) == .stepWorkspace(forward: false, carrying: false))
+    #expect(
+      Request(arguments: ["workspace", "next", "move"])
+        == .stepWorkspace(forward: true, carrying: true))
   }
 
   @Test func `words that name no request are none`() {
@@ -16,5 +21,7 @@ import Testing
 
   @Test func `a request travels as the words that make it`() {
     #expect(Request(arguments: Request.sendToSpecial.arguments) == .sendToSpecial)
+    let step = Request.stepWorkspace(forward: true, carrying: true)
+    #expect(Request(arguments: step.arguments) == step)
   }
 }
