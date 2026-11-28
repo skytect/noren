@@ -117,18 +117,20 @@ final class HotKeys: Part {
     }
   }
 
-  /// Reports, once at start, each binding whose command is neither a request nor a command
+  /// Reports, once at start and in one message, the bindings whose command is neither a request
+  /// nor a command; those keys do nothing
   private func reportUnknownCommands() {
-    for (mode, bindings) in keys.modes {
-      for binding in bindings {
+    let unknown = keys.modes.sorted { $0.key < $1.key }.flatMap { mode, bindings in
+      bindings.compactMap { binding -> String? in
         guard case .command(let words) = binding.action, Request(arguments: words) == nil,
           !Commands.runsAlone(words[0])
-        else { continue }
-        Problems.report(
-          "[keys] \(mode) \(binding.chord): \"\(words.joined(separator: " "))\" is no noren command"
-        )
+        else { return nil }
+        return "\(mode) \(binding.chord) (\(words.joined(separator: " ")))"
       }
     }
+    guard !unknown.isEmpty else { return }
+    Problems.report(
+      "[keys] binds commands noren does not have: \(unknown.joined(separator: ", "))")
   }
 
   private static func carbonModifiers(_ modifiers: KeyChord.Modifiers) -> UInt32 {
