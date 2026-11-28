@@ -32,10 +32,10 @@
 // A window hidden in a corner cannot be captured (the window server gives the sliver on screen), so
 // each window's latest capture is kept (gShots, the kShotsKept latest), and a window panning in
 // shows the one taken as it last left or moved. One with none, none being kept since the Dock
-// started, is panned in itself, live: hidden until its app has it where AeroSpace put it, then shown
-// there through a transform that carries it in from the side. Not sooner: the window server shifts a
-// window's transform along with the window when its app moves it, so a move during the pan would
-// jump it.
+// started, is panned in itself, live: hidden until its app has it where AeroSpace put it, then
+// shown there through a transform that carries it in from the side. Not sooner: the window server
+// shifts a window's transform along with the window when its app moves it, so a move during the pan
+// would jump it.
 //
 // A window closing leaves its last image behind, which shrinks a little and fades out, quicker than
 // a window grows in. The window server says a window is gone (notification 1326) only once it is:
@@ -48,10 +48,10 @@
 #import "glide.h"
 
 #import <AppKit/AppKit.h>
-#import <dlfcn.h>
 #import <mach/mach_time.h>
 
 #import "DockProtocol.h"
+#import "skylight.h"
 
 // A glide has settled once it is this close to its target, in points, and this slow, in points a
 // second
@@ -67,9 +67,7 @@ static const double kArrival = 1.0;
 static const NSUInteger kShotsKept = 24;
 // How often the covers step
 static const NSTimeInterval kFrame = 1.0 / 120;
-// How long a cover stays after its window shows again: the window server may take a frame or two to
-// draw a window back in, and the cover keeps the place meanwhile
-static const NSTimeInterval kCoverLinger = 1.0 / 30;
+const NSTimeInterval NORCoverLinger = 1.0 / 30;
 // The scale a window grows in from, and the one a closing window's image shrinks to
 static const double kGrowFrom = 0.96;
 // How long a closing window's image takes to fade out, in seconds: quicker than a window grows in
@@ -82,85 +80,42 @@ static const double kCoverLimit = 2.0;
 static const uint64_t kCoverTag = 1ULL << 46;
 static const uint64_t kNoShadowTag = 1ULL << 3;
 
-typedef CGError (*SLSGetWindowBoundsFunction)(int, uint32_t, CGRect *);
-typedef CGError (*SLSGetWindowLevelFunction)(int, uint32_t, int *);
-typedef int (*SLSGetWindowSubLevelFunction)(int, uint32_t);
-typedef CFArrayRef (*SLSHWCaptureWindowListFunction)(int, uint32_t *, int, uint32_t);
-typedef CGError (*CGSNewRegionWithRectFunction)(const CGRect *, CFTypeRef *);
-typedef CFTypeRef (*CGRegionCreateEmptyRegionFunction)(void);
-typedef CGError (*SLSNewWindowWithOpaqueShapeAndContextFunction)(int, int, CFTypeRef, CFTypeRef,
-                                                                  int, uint64_t *, float, float,
-                                                                  int, uint32_t *, void *);
-typedef CGError (*SLSReleaseWindowFunction)(int, uint32_t);
-typedef CGError (*SLSOrderWindowFunction)(int, uint32_t, int, uint32_t);
-typedef CGError (*SLSSetWindowEventShapeFunction)(int, uint32_t, CFTypeRef);
-typedef CGError (*SLSSetWindowTagsFunction)(int, uint32_t, uint64_t *, int);
-typedef CGError (*SLSSetWindowOpacityFunction)(int, uint32_t, bool);
-typedef CGError (*SLSSetWindowResolutionFunction)(int, uint32_t, double);
-typedef CGError (*SLSSetWindowLevelFunction)(int, uint32_t, int);
-typedef CGContextRef (*SLWindowContextCreateFunction)(int, uint32_t, CFDictionaryRef);
-typedef CFTypeRef (*SLSTransactionCreateFunction)(int);
-typedef CGError (*SLSTransactionCommitFunction)(CFTypeRef, int);
-typedef CGError (*SLSTransactionSetWindowTransformFunction)(CFTypeRef, uint32_t, int, int,
-                                                             CGAffineTransform);
-typedef CGError (*SLSTransactionOrderWindowGroupFunction)(CFTypeRef, uint32_t, int, uint32_t);
-typedef CGError (*SLSTransactionSetWindowSystemAlphaFunction)(CFTypeRef, uint32_t, float);
-typedef CGError (*SLSGetWindowTransformFunction)(int, uint32_t, CGAffineTransform *);
-typedef CGError (*SLSSetWindowClipShapeFunction)(int, uint32_t, CFTypeRef);
+@interface NORCover ()
+@property(nonatomic, readwrite) uint32_t window;
+@property(nonatomic, readwrite) uint32_t drawn;
+@property(nonatomic, readwrite) CGRect home;
+@property(nonatomic) CGContextRef context;
+@end
 
-static SLSGetWindowBoundsFunction gGetBounds;
-static SLSGetWindowLevelFunction gGetLevel;
-static SLSGetWindowSubLevelFunction gGetSubLevel;
-static SLSHWCaptureWindowListFunction gCapture;
-static CGSNewRegionWithRectFunction gNewRegion;
-static CGRegionCreateEmptyRegionFunction gEmptyRegion;
-static SLSNewWindowWithOpaqueShapeAndContextFunction gNewWindow;
-static SLSReleaseWindowFunction gReleaseWindow;
-static SLSOrderWindowFunction gOrderWindow;
-static SLSSetWindowEventShapeFunction gSetEventShape;
-static SLSSetWindowTagsFunction gSetTags;
-static SLSSetWindowOpacityFunction gSetOpacity;
-static SLSSetWindowResolutionFunction gSetResolution;
-static SLSSetWindowLevelFunction gSetLevel;
-static SLSSetWindowLevelFunction gSetSubLevel;
-static SLWindowContextCreateFunction gContextCreate;
-static SLSTransactionCreateFunction gTransactionCreate;
-static SLSTransactionCommitFunction gCommit;
-static SLSTransactionSetWindowTransformFunction gSetTransform;
-static SLSTransactionOrderWindowGroupFunction gOrderGroup;
-static SLSTransactionSetWindowSystemAlphaFunction gSetSystemAlpha;
-static SLSGetWindowTransformFunction gGetTransform;
-static SLSSetWindowClipShapeFunction gSetClip;
+@implementation NORCover
+- (void)dealloc {
+  if (_context) CGContextRelease(_context);
+}
+@end
 
 // A window gliding under its cover
 @interface NORGlide : NSObject {
  @public
   uint32_t window;
-  uint32_t cover;
-  CGContextRef context;
-  CGRect home;        // the cover's own frame: where the window was when captured, as large as
-                      // the larger of that frame and the one it was first aimed at
-  double now[4];      // the frame the cover shows: x, y, width, height
-  double speed[4];    // and how fast each changes, a second
+  NORCover *cover;  // nil for a live one, and once taken away
+  double now[4];    // the frame the cover shows: x, y, width, height
+  double speed[4];  // and how fast each changes, a second
   double target[4];
   CGRect aimedFrom;   // the real window's frame when the cover was last aimed
   BOOL realAimed;     // aimed at where the real window really is, after settling
   NORFrameKind kind;  // gliding, sliding in or sliding out
   // The screen it shows on, or slides off
   CGDirectDisplayID display;
-  BOOL live;          // panning in itself, through its transform, with no cover (cover is 0)
-  BOOL arrived;       // a live one: its app has it where it goes, and the pan is under way
-  CGRect start;       // a live one: where its pan starts
-  BOOL closing;       // its window is gone, and the cover fades out where it was
-  CGSize closedAt;    // a closing one: the size it showed as its window went
-  uint64_t aimedAt;   // mach time
+  BOOL live;         // panning in itself, through its transform, with no cover
+  BOOL arrived;      // a live one: its app has it where it goes, and the pan is under way
+  CGRect start;      // a live one: where its pan starts
+  BOOL closing;      // its window is gone, and the cover fades out where it was
+  CGSize closedAt;   // a closing one: the size it showed as its window went
+  uint64_t aimedAt;  // mach time
 }
 @end
 
 @implementation NORGlide
-- (void)dealloc {
-  if (context) CGContextRelease(context);
-}
 @end
 
 // A window's latest capture
@@ -278,34 +233,29 @@ static void Step(double *value, double *speed, double target, double dt) {
   *speed = (*speed - omega * rate * dt) * decay;
 }
 
-// The transform that shows a window whose frame is `frame` at `shown`, both in global coordinates:
-// the window server's transforms map the screen to the window
-static CGAffineTransform Showing(CGRect frame, CGRect shown) {
-  return CGAffineTransformConcat(
-      CGAffineTransformMakeTranslation(-shown.origin.x, -shown.origin.y),
-      CGAffineTransformMakeScale(frame.size.width / shown.size.width,
-                                 frame.size.height / shown.size.height));
+CGAffineTransform NORShowing(CGRect frame, CGRect shown) {
+  return CGAffineTransformConcat(CGAffineTransformMakeTranslation(-shown.origin.x, -shown.origin.y),
+                                 CGAffineTransformMakeScale(frame.size.width / shown.size.width,
+                                                            frame.size.height / shown.size.height));
 }
 
-// Clips `glide`'s cover to `size` from its top-left, in its own coordinates
-static void Clip(NORGlide *glide, CGSize size) {
+// Clips `cover` to `size` from its top-left, in its own coordinates
+static void Clip(NORCover *cover, CGSize size) {
   CGRect shown = {CGPointZero, size};
   CFTypeRef region = NULL;
-  if (gNewRegion(&shown, &region) != kCGErrorSuccess || !region) return;
-  gSetClip(gConnection, glide->cover, region);
+  if (CGSNewRegionWithRect(&shown, &region) != kCGErrorSuccess || !region) return;
+  SLSSetWindowClipShape(gConnection, cover.drawn, region);
   CFRelease(region);
 }
 
-// The transform that shows `glide`'s cover as it is at `size`, unstretched and clipped to it
-// (stretched only where `size` is larger than the cover), then scaled to fill `shown`
-static CGAffineTransform Cropping(NORGlide *glide, CGSize size, CGRect shown) {
-  CGSize home = glide->home.size;
-  Clip(glide, CGSizeMake(MIN(size.width, home.width), MIN(size.height, home.height)));
+CGAffineTransform NORCoverCropping(NORCover *cover, CGSize size, CGRect shown) {
+  CGSize home = cover.home.size;
+  Clip(cover, CGSizeMake(MIN(size.width, home.width), MIN(size.height, home.height)));
   return CGAffineTransformConcat(
       CGAffineTransformMakeTranslation(-shown.origin.x, -shown.origin.y),
-      CGAffineTransformMakeScale(MIN(home.width / size.width, 1) * size.width / shown.size.width,
-                                 MIN(home.height / size.height, 1) * size.height /
-                                     shown.size.height));
+      CGAffineTransformMakeScale(
+          MIN(home.width / size.width, 1) * size.width / shown.size.width,
+          MIN(home.height / size.height, 1) * size.height / shown.size.height));
 }
 
 static void SetTarget(NORGlide *glide, CGRect frame) {
@@ -331,7 +281,8 @@ static void Aim(NORGlide *glide, CGRect frame, BOOL starting) {
   SetTarget(glide, frame);
   SetOff(glide, starting);
   CGRect real;
-  glide->aimedFrom = gGetBounds(gConnection, glide->window, &real) == kCGErrorSuccess ? real : frame;
+  glide->aimedFrom =
+      SLSGetWindowBounds(gConnection, glide->window, &real) == kCGErrorSuccess ? real : frame;
   glide->realAimed = NO;
   glide->aimedAt = mach_absolute_time();
 }
@@ -356,11 +307,12 @@ static BOOL Pan(CGDirectDisplayID display, double *offset, double *speed) {
 uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int subLevel,
                               CGContextRef *context) {
   CFTypeRef region = NULL;
-  if (gNewRegion(&frame, &region) != kCGErrorSuccess || !region) return 0;
-  CFTypeRef empty = gEmptyRegion();
+  if (CGSNewRegionWithRect(&frame, &region) != kCGErrorSuccess || !region) return 0;
+  CFTypeRef empty = CGRegionCreateEmptyRegion();
   uint64_t tags = kCoverTag;
   uint32_t drawn = 0;
-  gNewWindow(gConnection, 2, region, empty, 13 | (1 << 18), &tags, 0, 0, 64, &drawn, NULL);
+  SLSNewWindowWithOpaqueShapeAndContext(gConnection, 2, region, empty, 13 | (1 << 18), &tags, 0, 0,
+                                        64, &drawn, NULL);
   CFRelease(region);
   if (!drawn) {
     if (empty) CFRelease(empty);
@@ -368,18 +320,18 @@ uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int su
   }
   // Clicks go through to whatever is under it
   if (empty) {
-    gSetEventShape(gConnection, drawn, empty);
+    SLSSetWindowEventShape(gConnection, drawn, empty);
     CFRelease(empty);
   }
   uint64_t noShadow = kNoShadowTag;
-  gSetTags(gConnection, drawn, &noShadow, 64);
-  gSetOpacity(gConnection, drawn, false);
-  gSetResolution(gConnection, drawn, resolution);
-  gSetLevel(gConnection, drawn, level);
-  gSetSubLevel(gConnection, drawn, subLevel);
-  *context = gContextCreate(gConnection, drawn, NULL);
+  SLSSetWindowTags(gConnection, drawn, &noShadow, 64);
+  SLSSetWindowOpacity(gConnection, drawn, false);
+  SLSSetWindowResolution(gConnection, drawn, resolution);
+  SLSSetWindowLevel(gConnection, drawn, level);
+  SLSSetWindowSubLevel(gConnection, drawn, subLevel);
+  *context = SLWindowContextCreate(gConnection, drawn, NULL);
   if (!*context) {
-    gReleaseWindow(gConnection, drawn);
+    SLSReleaseWindow(gConnection, drawn);
     return 0;
   }
   return drawn;
@@ -387,39 +339,44 @@ uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int su
 
 void NORDrawnWindowOrderUnder(uint32_t drawn, uint32_t window) {
   if (!window) {
-    gOrderWindow(gConnection, drawn, 0, 0);
+    SLSOrderWindow(gConnection, drawn, 0, 0);
     return;
   }
   int level = 0;
-  if (gGetLevel(gConnection, window, &level) != kCGErrorSuccess) {
-    gOrderWindow(gConnection, drawn, 0, 0);
+  if (SLSGetWindowLevel(gConnection, window, &level) != kCGErrorSuccess) {
+    SLSOrderWindow(gConnection, drawn, 0, 0);
     return;
   }
-  gSetLevel(gConnection, drawn, level);
-  gSetSubLevel(gConnection, drawn, gGetSubLevel(gConnection, window));
-  gOrderWindow(gConnection, drawn, -1, window);
+  SLSSetWindowLevel(gConnection, drawn, level);
+  SLSSetWindowSubLevel(gConnection, drawn, SLSGetWindowSubLevel(gConnection, window));
+  SLSOrderWindow(gConnection, drawn, -1, window);
 }
 
 void NORDrawnWindowRelease(uint32_t drawn, CGContextRef context) {
   // Ordered out before it is let go: letting go alone may leave it on screen
-  gOrderWindow(gConnection, drawn, 0, 0);
+  SLSOrderWindow(gConnection, drawn, 0, 0);
   if (context) CGContextRelease(context);
-  gReleaseWindow(gConnection, drawn);
+  SLSReleaseWindow(gConnection, drawn);
+}
+
+void NORCoverRelease(NORCover *cover) {
+  if (!cover.drawn) return;
+  // Out of its window's group first, then out and let go
+  CFTypeRef out = SLSTransactionCreate(gConnection);
+  if (out) {
+    SLSTransactionOrderWindowGroup(out, cover.drawn, 0, cover.window);
+    SLSTransactionCommit(out, 0);
+    CFRelease(out);
+  }
+  NORDrawnWindowRelease(cover.drawn, cover.context);
+  cover.drawn = 0;
+  cover.context = NULL;
 }
 
 // Takes `glide`'s cover away, if it is still up
 static void ReleaseCover(NORGlide *glide) {
-  if (!glide->cover) return;
-  // Out of its window's group first, then out and let go
-  CFTypeRef out = gTransactionCreate(gConnection);
-  if (out) {
-    gOrderGroup(out, glide->cover, 0, glide->window);
-    gCommit(out, 0);
-    CFRelease(out);
-  }
-  NORDrawnWindowRelease(glide->cover, glide->context);
-  glide->cover = 0;
-  glide->context = NULL;
+  NORCoverRelease(glide->cover);
+  glide->cover = nil;
 }
 
 // Shows `glide`'s window again, and takes its cover away a moment later (at once for a window that
@@ -428,14 +385,14 @@ static void ReleaseCover(NORGlide *glide) {
 static void Finish(NORGlide *glide) {
   [gGlides removeObjectForKey:@(glide->window)];
   if (glide->live) {
-    CFTypeRef transaction = gTransactionCreate(gConnection);
+    CFTypeRef transaction = SLSTransactionCreate(gConnection);
     if (!transaction) return;
     CGRect real;
-    if (gGetBounds(gConnection, glide->window, &real) == kCGErrorSuccess) {
-      gSetTransform(transaction, glide->window, 0, 0, Showing(real, real));
+    if (SLSGetWindowBounds(gConnection, glide->window, &real) == kCGErrorSuccess) {
+      SLSTransactionSetWindowTransform(transaction, glide->window, 0, 0, NORShowing(real, real));
     }
-    gSetSystemAlpha(transaction, glide->window, 1);
-    gCommit(transaction, 0);
+    SLSTransactionSetWindowSystemAlpha(transaction, glide->window, 1);
+    SLSTransactionCommit(transaction, 0);
     CFRelease(transaction);
     NORGlideKeep(glide->window);
     return;
@@ -444,27 +401,25 @@ static void Finish(NORGlide *glide) {
     ReleaseCover(glide);
     return;
   }
-  CFTypeRef transaction = gTransactionCreate(gConnection);
+  CFTypeRef transaction = SLSTransactionCreate(gConnection);
   if (transaction) {
-    gSetSystemAlpha(transaction, glide->window, 1);
-    gCommit(transaction, 0);
+    SLSTransactionSetWindowSystemAlpha(transaction, glide->window, 1);
+    SLSTransactionCommit(transaction, 0);
     CFRelease(transaction);
   }
   if (glide->kind == NORFrameLeave) {
     ReleaseCover(glide);
     return;
   }
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCoverLinger * NSEC_PER_SEC)), gQueue,
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NORCoverLinger * NSEC_PER_SEC)), gQueue,
                  ^{
                    ReleaseCover(glide);
                    NORGlideKeep(glide->window);
                  });
 }
 
-// A still capture of `window`, NULL when the window server gives none; it may take tens of
-// milliseconds for a large window
-static CGImageRef Capture(uint32_t window) {
-  CFArrayRef list = gCapture(gConnection, &window, 1, (1 << 11) | (1 << 8));
+CGImageRef NORCapture(uint32_t window) {
+  CFArrayRef list = SLSHWCaptureWindowList(gConnection, &window, 1, (1 << 11) | (1 << 8));
   if (!list) return NULL;
   CGImageRef image = NULL;
   if (CFArrayGetCount(list) > 0) image = (CGImageRef)CFRetain(CFArrayGetValueAtIndex(list, 0));
@@ -476,12 +431,12 @@ static CGImageRef Capture(uint32_t window) {
 // grows, mostly
 static void FillEdge(CGContextRef context, CGImageRef image, CGRect area) {
   size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
-  CGImageRef pixel = CGImageCreateWithImageInRect(
-      image, CGRectMake(width > 8 ? width - 8 : 0, height / 2, 1, 1));
+  CGImageRef pixel =
+      CGImageCreateWithImageInRect(image, CGRectMake(width > 8 ? width - 8 : 0, height / 2, 1, 1));
   uint8_t rgba[4] = {0};
   CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-  CGContextRef one = CGBitmapContextCreate(rgba, 1, 1, 8, 4, space,
-                                           (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGContextRef one =
+      CGBitmapContextCreate(rgba, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
   if (one && pixel) CGContextDrawImage(one, CGRectMake(0, 0, 1, 1), pixel);
   if (one) CGContextRelease(one);
   if (pixel) CGImageRelease(pixel);
@@ -491,34 +446,41 @@ static void FillEdge(CGContextRef context, CGImageRef image, CGRect area) {
   CGContextFillRect(context, area);
 }
 
-// A cover for `window`, at `frame`, showing `image`, at the window's level, large enough to show
-// it at `reach` too without stretching it; nil when the window server makes none
-static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize reach) {
+NORCover *NORCoverCreate(uint32_t window, CGRect frame, CGImageRef image, CGSize reach) {
   int level = 0;
-  gGetLevel(gConnection, window, &level);
-  CGRect home = {frame.origin, {MAX(frame.size.width, reach.width),
-                                MAX(frame.size.height, reach.height)}};
+  SLSGetWindowLevel(gConnection, window, &level);
+  CGRect home = {frame.origin,
+                 {MAX(frame.size.width, reach.width), MAX(frame.size.height, reach.height)}};
   CGContextRef context = NULL;
-  uint32_t cover =
-      NORDrawnWindowCreate(home, (double)CGImageGetWidth(image) / frame.size.width, level,
-                           gGetSubLevel(gConnection, window), &context);
+  uint32_t cover = NORDrawnWindowCreate(home, (double)CGImageGetWidth(image) / frame.size.width,
+                                        level, SLSGetWindowSubLevel(gConnection, window), &context);
   if (!cover) return nil;
   CGRect local = {CGPointZero, home.size};
   CGContextClearRect(context, local);
   if (!CGSizeEqualToSize(home.size, frame.size)) FillEdge(context, image, local);
   // At the top-left: the context's y grows up
-  CGContextDrawImage(context,
-                     CGRectMake(0, home.size.height - frame.size.height, frame.size.width,
-                                frame.size.height),
-                     image);
+  CGContextDrawImage(
+      context,
+      CGRectMake(0, home.size.height - frame.size.height, frame.size.width, frame.size.height),
+      image);
   CGContextFlush(context);
+  NORCover *made = [NORCover new];
+  made.window = window;
+  made.drawn = cover;
+  made.context = context;
+  made.home = home;
+  Clip(made, frame.size);
+  return made;
+}
 
+// A glide of `window` under a cover (NORCoverCreate) from `frame`; nil when the window server
+// makes no cover
+static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize reach) {
+  NORCover *cover = NORCoverCreate(window, frame, image, reach);
+  if (!cover) return nil;
   NORGlide *glide = [NORGlide new];
   glide->window = window;
   glide->cover = cover;
-  glide->context = context;
-  glide->home = home;
-  Clip(glide, frame.size);
   glide->now[0] = frame.origin.x;
   glide->now[1] = frame.origin.y;
   glide->now[2] = frame.size.width;
@@ -547,7 +509,7 @@ static void Tick(void) {
   gLastTick = now;
   NSMutableArray<NORGlide *> *finished = [NSMutableArray array];
   NSMutableArray<NORGlide *> *arriving = [NSMutableArray array];
-  CFTypeRef transaction = gTransactionCreate(gConnection);
+  CFTypeRef transaction = SLSTransactionCreate(gConnection);
   if (!transaction) return;
   for (NORGlide *glide in gGlides.allValues) {
     double elapsed = Seconds(glide->aimedAt, now);
@@ -555,15 +517,16 @@ static void Tick(void) {
       for (int i = 0; i < 4; i++) Step(&glide->now[i], &glide->speed[i], glide->target[i], dt);
       CGRect shown = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
       // As it was when its window went, shrinking
-      gSetTransform(transaction, glide->cover, 0, 0, Cropping(glide, glide->closedAt, shown));
+      SLSTransactionSetWindowTransform(transaction, glide->cover.drawn, 0, 0,
+                                       NORCoverCropping(glide->cover, glide->closedAt, shown));
       // Eased out: most of it gone at once
       double left = MAX(1 - elapsed / kCloseFade, 0);
-      gSetSystemAlpha(transaction, glide->cover, (float)(left * left));
+      SLSTransactionSetWindowSystemAlpha(transaction, glide->cover.drawn, (float)(left * left));
       if (left == 0) [finished addObject:glide];
       continue;
     }
     CGRect real;
-    if (gGetBounds(gConnection, glide->window, &real) != kCGErrorSuccess) {
+    if (SLSGetWindowBounds(gConnection, glide->window, &real) != kCGErrorSuccess) {
       // Closed meanwhile; the window server may not have said so yet (NORGlideClose)
       if (glide->live) {
         [finished addObject:glide];
@@ -572,8 +535,8 @@ static void Tick(void) {
       }
       continue;
     }
-    CGRect aimed = CGRectMake(glide->target[0], glide->target[1], glide->target[2],
-                              glide->target[3]);
+    CGRect aimed =
+        CGRectMake(glide->target[0], glide->target[1], glide->target[2], glide->target[3]);
     if (glide->live && !glide->arrived) {
       if (glide->kind == NORFrameLeave) {
         // Left again before it came: it shows once in its corner, never passing through
@@ -601,14 +564,15 @@ static void Tick(void) {
       settled = settled && fabs(glide->now[i] - glide->target[i]) < kSettledDistance &&
                 fabs(glide->speed[i]) < kSettledSpeed;
     }
-    CGRect shown = CGRectMake(glide->now[0], glide->now[1], MAX(glide->now[2], 1),
-                              MAX(glide->now[3], 1));
+    CGRect shown =
+        CGRectMake(glide->now[0], glide->now[1], MAX(glide->now[2], 1), MAX(glide->now[3], 1));
     if (glide->live) {
-      gSetTransform(transaction, glide->window, 0, 0, Showing(real, shown));
+      SLSTransactionSetWindowTransform(transaction, glide->window, 0, 0, NORShowing(real, shown));
       if (settled) [finished addObject:glide];
       continue;
     }
-    gSetTransform(transaction, glide->cover, 0, 0, Cropping(glide, shown.size, shown));
+    SLSTransactionSetWindowTransform(transaction, glide->cover.drawn, 0, 0,
+                                     NORCoverCropping(glide->cover, shown.size, shown));
     // Not into a corner: a window hidden there meanwhile (moved to another workspace, with no
     // switch to pan) has its cover go where it was aimed
     if (settled && moved && glide->kind != NORFrameLeave && !glide->realAimed &&
@@ -635,10 +599,10 @@ static void Tick(void) {
     CGRect real =
         CGRectMake(glide->target[0], glide->target[1], glide->target[2], glide->target[3]);
     CGRect shown = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
-    gSetTransform(transaction, glide->window, 0, 0, Showing(real, shown));
-    gSetSystemAlpha(transaction, glide->window, 1);
+    SLSTransactionSetWindowTransform(transaction, glide->window, 0, 0, NORShowing(real, shown));
+    SLSTransactionSetWindowSystemAlpha(transaction, glide->window, 1);
   }
-  gCommit(transaction, 0);
+  SLSTransactionCommit(transaction, 0);
   CFRelease(transaction);
   for (NORGlide *glide in finished) Finish(glide);
   if (gGlides.count == 0) {
@@ -678,7 +642,7 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
                  Move *move) {
   NSNumber *key = @(frame->window);
   CGRect bounds;
-  if (gGetBounds(gConnection, frame->window, &bounds) != kCGErrorSuccess) {
+  if (SLSGetWindowBounds(gConnection, frame->window, &bounds) != kCGErrorSuccess) {
     ForgetShot(key);
     return NO;
   }
@@ -812,7 +776,7 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     }
   }
   dispatch_apply(captures, DISPATCH_APPLY_AUTO, ^(size_t i) {
-    if (!images[i] && !planned[i].live) images[i] = Capture(planned[i].window);
+    if (!images[i] && !planned[i].live) images[i] = NORCapture(planned[i].window);
   });
   NSMutableArray<NORGlide *> *started = [NSMutableArray arrayWithCapacity:captures];
   // The windows of live pans a new glide takes on from, to show through their own transform
@@ -852,32 +816,35 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   free(planned);
   if (started.count == 0) return;
 
-  CFTypeRef transaction = gTransactionCreate(gConnection);
+  CFTypeRef transaction = SLSTransactionCreate(gConnection);
   if (!transaction) return;
   for (NSNumber *window in unpanned) {
     CGRect real;
-    if (gGetBounds(gConnection, window.unsignedIntValue, &real) == kCGErrorSuccess) {
-      gSetTransform(transaction, window.unsignedIntValue, 0, 0, Showing(real, real));
+    if (SLSGetWindowBounds(gConnection, window.unsignedIntValue, &real) == kCGErrorSuccess) {
+      SLSTransactionSetWindowTransform(transaction, window.unsignedIntValue, 0, 0,
+                                       NORShowing(real, real));
     }
   }
   for (NORGlide *glide in started) {
-    if (!glide->live) gOrderGroup(transaction, glide->cover, 1, glide->window);
-    gSetSystemAlpha(transaction, glide->window, 0);
+    if (!glide->live)
+      SLSTransactionOrderWindowGroup(transaction, glide->cover.drawn, 1, glide->window);
+    SLSTransactionSetWindowSystemAlpha(transaction, glide->window, 0);
   }
-  gCommit(transaction, 0);
+  SLSTransactionCommit(transaction, 0);
   CFRelease(transaction);
   StartTicking();
 }
 
 BOOL NORWindowShown(uint32_t window) {
   CGRect frame;
-  return gGlides && gGetBounds(gConnection, window, &frame) == kCGErrorSuccess && OnScreen(frame);
+  return gGlides && SLSGetWindowBounds(gConnection, window, &frame) == kCGErrorSuccess &&
+         OnScreen(frame);
 }
 
 BOOL NORGlidePlaced(uint32_t window) {
   NSValue *target = gTargets[@(window)];
   CGRect frame;
-  if (!target || gGetBounds(gConnection, window, &frame) != kCGErrorSuccess) return NO;
+  if (!target || SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) return NO;
   CGRect to = target.rectValue;
   return fabs(frame.origin.x - to.origin.x) <= 1 && fabs(frame.origin.y - to.origin.y) <= 1 &&
          OnScreen(frame);
@@ -886,15 +853,16 @@ BOOL NORGlidePlaced(uint32_t window) {
 void NORGlideKeep(uint32_t window) {
   if (!gGlides || !Moves()) return;
   CGRect frame;
-  if (gGetBounds(gConnection, window, &frame) != kCGErrorSuccess || !OnScreen(frame)) return;
+  if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess || !OnScreen(frame))
+    return;
   // Off the payload's queue, which answers AeroSpace
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    CGImageRef image = Capture(window);
+    CGImageRef image = NORCapture(window);
     if (!image) return;
     dispatch_async(gQueue, ^{
       CGRect now;
       // Only of the window as it is, shown: not if it moved meanwhile, or is under a cover
-      if (!gGlides[@(window)] && gGetBounds(gConnection, window, &now) == kCGErrorSuccess &&
+      if (!gGlides[@(window)] && SLSGetWindowBounds(gConnection, window, &now) == kCGErrorSuccess &&
           CGRectEqualToRect(now, frame)) {
         KeepShot(window, image, frame, YES);
       }
@@ -925,7 +893,7 @@ void NORGlideClose(uint32_t window) {
   if (!glide) return;
   gGlides[key] = glide;
   // In front of its level: the window it stood for, mostly the focused one, is gone
-  gOrderWindow(gConnection, glide->cover, 1, 0);
+  SLSOrderWindow(gConnection, glide->cover.drawn, 1, 0);
   FadeOut(glide);
   StartTicking();
 }
@@ -939,34 +907,35 @@ void NORGlideRepair(void) {
   CFTypeRef transaction = NULL;
   for (NSDictionary *info in windows) {
     // The Dock's own windows (covers, shades) are where they are drawn
-    if ([info[(id)kCGWindowLayer] intValue] != 0 || [info[(id)kCGWindowOwnerPID] intValue] == dock) {
+    if ([info[(id)kCGWindowLayer] intValue] != 0 ||
+        [info[(id)kCGWindowOwnerPID] intValue] == dock) {
       continue;
     }
     uint32_t window = [info[(id)kCGWindowNumber] unsignedIntValue];
     if (gGlides[@(window)]) continue;
     CGRect frame;
     CGAffineTransform now;
-    if (gGetBounds(gConnection, window, &frame) != kCGErrorSuccess ||
-        gGetTransform(gConnection, window, &now) != kCGErrorSuccess) {
+    if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess ||
+        SLSGetWindowTransform(gConnection, window, &now) != kCGErrorSuccess) {
       continue;
     }
-    CGAffineTransform own = Showing(frame, frame);
+    CGAffineTransform own = NORShowing(frame, frame);
     if (fabs(now.a - own.a) < 0.001 && fabs(now.d - own.d) < 0.001 && fabs(now.b) < 0.001 &&
         fabs(now.c) < 0.001 && fabs(now.tx - own.tx) < 0.5 && fabs(now.ty - own.ty) < 0.5) {
       continue;
     }
-    if (!transaction) transaction = gTransactionCreate(gConnection);
+    if (!transaction) transaction = SLSTransactionCreate(gConnection);
     if (!transaction) return;
-    gSetTransform(transaction, window, 0, 0, own);
+    SLSTransactionSetWindowTransform(transaction, window, 0, 0, own);
   }
   if (!transaction) return;
-  gCommit(transaction, 0);
+  SLSTransactionCommit(transaction, 0);
   CFRelease(transaction);
 }
 
 void NORGlideGrow(uint32_t window, double progress) {
   CGRect frame;
-  if (gGetBounds(gConnection, window, &frame) != kCGErrorSuccess) return;
+  if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) return;
   CGRect shown = frame;
   if (progress < 1 && Moves()) {
     // The glide's spring, from kGrowFrom to 1 over the fade
@@ -974,48 +943,17 @@ void NORGlideGrow(uint32_t window, double progress) {
     double t = progress * NOR_FADE;
     // Setting off at speed, as a glide does (Aim)
     double scale = 1 - (1 - kGrowFrom) * exp(-omega * t);
-    shown = CGRectInset(frame, frame.size.width * (1 - scale) / 2,
-                        frame.size.height * (1 - scale) / 2);
+    shown =
+        CGRectInset(frame, frame.size.width * (1 - scale) / 2, frame.size.height * (1 - scale) / 2);
   }
-  CFTypeRef transaction = gTransactionCreate(gConnection);
+  CFTypeRef transaction = SLSTransactionCreate(gConnection);
   if (!transaction) return;
-  gSetTransform(transaction, window, 0, 0, Showing(frame, shown));
-  gCommit(transaction, 0);
+  SLSTransactionSetWindowTransform(transaction, window, 0, 0, NORShowing(frame, shown));
+  SLSTransactionCommit(transaction, 0);
   CFRelease(transaction);
 }
 
-BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
-  gGetBounds = dlsym(skyLight, "SLSGetWindowBounds");
-  gGetLevel = dlsym(skyLight, "SLSGetWindowLevel");
-  gGetSubLevel = dlsym(skyLight, "SLSGetWindowSubLevel");
-  gCapture = dlsym(skyLight, "SLSHWCaptureWindowList");
-  gNewRegion = dlsym(RTLD_DEFAULT, "CGSNewRegionWithRect");
-  gEmptyRegion = dlsym(RTLD_DEFAULT, "CGRegionCreateEmptyRegion");
-  gNewWindow = dlsym(skyLight, "SLSNewWindowWithOpaqueShapeAndContext");
-  gReleaseWindow = dlsym(skyLight, "SLSReleaseWindow");
-  gOrderWindow = dlsym(skyLight, "SLSOrderWindow");
-  gSetEventShape = dlsym(skyLight, "SLSSetWindowEventShape");
-  gSetTags = dlsym(skyLight, "SLSSetWindowTags");
-  gSetOpacity = dlsym(skyLight, "SLSSetWindowOpacity");
-  gSetResolution = dlsym(skyLight, "SLSSetWindowResolution");
-  gSetLevel = dlsym(skyLight, "SLSSetWindowLevel");
-  gSetSubLevel = dlsym(skyLight, "SLSSetWindowSubLevel");
-  gContextCreate = dlsym(skyLight, "SLWindowContextCreate");
-  gTransactionCreate = dlsym(skyLight, "SLSTransactionCreate");
-  gCommit = dlsym(skyLight, "SLSTransactionCommit");
-  gSetTransform = dlsym(skyLight, "SLSTransactionSetWindowTransform");
-  gOrderGroup = dlsym(skyLight, "SLSTransactionOrderWindowGroup");
-  gSetSystemAlpha = dlsym(skyLight, "SLSTransactionSetWindowSystemAlpha");
-  gGetTransform = dlsym(skyLight, "SLSGetWindowTransform");
-  gSetClip = dlsym(skyLight, "SLSSetWindowClipShape");
-  if (!gGetBounds || !gGetLevel || !gGetSubLevel || !gCapture || !gNewRegion || !gEmptyRegion ||
-      !gNewWindow || !gReleaseWindow || !gOrderWindow || !gSetEventShape || !gSetTags ||
-      !gSetOpacity || !gSetResolution ||
-      !gSetLevel || !gSetSubLevel || !gContextCreate || !gTransactionCreate || !gCommit ||
-      !gSetTransform || !gOrderGroup || !gSetSystemAlpha || !gGetTransform ||
-      !gSetClip) {
-    return NO;
-  }
+void NORGlideStart(int connection, dispatch_queue_t queue) {
   gConnection = connection;
   gQueue = queue;
   mach_timebase_info(&gTimebase);
@@ -1035,5 +973,4 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
                                                              });
                                                            }];
   });
-  return YES;
 }

@@ -1,11 +1,14 @@
 // What the noren app, its bundled AeroSpace and its Dock payload (Dock/payload.m) say to each other
 // about windows, over two CFMessagePorts in the user's session. A message's data is an array of
 // uint32_t window server ids (CGWindowID), but NORMessageMove's, one NORMove, NORMessageLayout's,
-// an array of NORFrame, and NORMessageShade's, one NORShade. Only AeroSpace waits for a reply, to NORMessageLayout.
+// an array of NORFrame, NORMessageShade's, one NORShade, NORMessageEngine's, noren's pid (int32_t),
+// NORMessageCommit's, an array of NOROp, and NORMessageFacts', an array of NORFact. Only AeroSpace
+// waits for a reply, to NORMessageLayout.
 #ifndef NOREN_DOCK_PROTOCOL_H
 #define NOREN_DOCK_PROTOCOL_H
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
 
 // The payload's port, in the Dock: noren's messages to the payload arrive here
 #define NOR_DOCK_PORT "local.noren.dock"
@@ -16,13 +19,16 @@
 typedef CF_ENUM(SInt32, NORMessage) {
   NORMessageHeld = 1,  // payload to noren: these new windows are hidden until noren says otherwise
   NORMessageShow = 2,  // noren to payload: show these at once, if hidden
-  NORMessageReveal = 3,  // noren to payload: fade these in over NOR_FADE, if hidden
-  NORMessageMove = 4,    // noren to payload: move a window (Ctrl+drag)
-  NORMessageBelow = 5,   // noren to payload: put these under the other windows
-  NORMessageNormal = 6,  // noren to payload: bring these back among the others
-  NORMessageLayout = 7,  // AeroSpace to payload: these windows are about to get these frames
-  NORMessageShade = 8,   // noren to payload: dim the windows under this one
-  NORMessagePlace = 9,   // noren to payload: show these at once when where AeroSpace put them
+  NORMessageReveal = 3,   // noren to payload: fade these in over NOR_FADE, if hidden
+  NORMessageMove = 4,     // noren to payload: move a window (Ctrl+drag)
+  NORMessageBelow = 5,    // noren to payload: put these under the other windows
+  NORMessageNormal = 6,   // noren to payload: bring these back among the others
+  NORMessageLayout = 7,   // AeroSpace to payload: these windows are about to get these frames
+  NORMessageShade = 8,    // noren to payload: dim the windows under this one
+  NORMessagePlace = 9,    // noren to payload: show these at once when where AeroSpace put them
+  NORMessageEngine = 10,  // noren to payload: noren's engine places windows, until its pid ends
+  NORMessageCommit = 11,  // noren to payload: one display frame's window changes, applied together
+  NORMessageFacts = 12,   // payload to noren, with the engine on: what the window server said
 };
 
 // The window to dim the others under (0: none, and nothing is dimmed), how dark (0 to 1), and
@@ -60,6 +66,55 @@ typedef struct {
   double width;
   double height;
 } NORFrame;
+
+// What a NOROp changes about its window; each change reads only its own fields
+typedef CF_OPTIONS(uint16_t, NOROpChange) {
+  NOROpMove = 1 << 0,     // its top-left goes to `origin`, moved by the window server
+  NOROpAlpha = 1 << 1,    // its system alpha, the window server's own factor, goes to `alpha`
+  NOROpEvents = 1 << 2,   // clicks, scrolls and hovers go through it when `passThrough` is 1
+  NOROpOrder = 1 << 3,    // ordered `order` against `relative`
+  NOROpPresent = 1 << 4,  // seen at `presented`: its cover there if it has one, else its transform
+  NOROpCover = 1 << 5,    // a still capture of it as it is now covers it, and it goes to alpha 0
+  NOROpUncover = 1 << 6,  // its cover comes down at once: show the window in an earlier commit
+};
+
+// A change to one window in a NORMessageCommit, in the same coordinates as NORMove's. Every op of
+// one commit is applied in one window server transaction, so they show in the same frame; a
+// cover goes up before the transaction and comes down after it. `presented` the window's own
+// frame shows it as it is: no transform. A transform only scales down.
+typedef struct {
+  uint32_t window;
+  NOROpChange changes;
+  int16_t order;      // 1 above `relative`, -1 below it, 0 out of the screen
+  uint32_t relative;  // 0: the top or bottom of the window's level
+  float alpha;
+  uint32_t passThrough;
+  CGPoint origin;
+  CGRect presented;
+} NOROp;
+
+// What the window server said about a window
+typedef CF_ENUM(uint16_t, NORFactKind) {
+  NORFactCreated = 0,    // it was made (notification 1325)
+  NORFactDestroyed = 1,  // it is gone (1326); `frame` is zero
+  NORFactMoved = 2,      // its top-left changed
+  NORFactResized = 3,    // its size changed
+  NORFactFront = 4,      // its app came to the front, and it is that app's front window
+};
+
+typedef CF_OPTIONS(uint16_t, NORFactFlags) {
+  NORFactDocument = 1 << 0,  // a standalone document window, not a sheet, panel or child
+  NORFactHidden = 1 << 1,    // the payload hid it as it was made: alpha 0, clicks through it
+};
+
+// A NORMessageFacts entry: `frame` is the window's, in NORMove's coordinates, when the payload
+// heard of it. The payload sends what it heard once a turn of the Dock's run loop.
+typedef struct {
+  uint32_t window;
+  NORFactKind kind;
+  NORFactFlags flags;
+  CGRect frame;
+} NORFact;
 
 // noren's user defaults key (domain local.noren) saying whether windows move with motion: they
 // glide to new frames, grow in as they appear and fade out as they close. Missing, they do. noren
