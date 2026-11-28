@@ -229,7 +229,9 @@ command = "mode main"
   `enter`, `esc`, `tab`, `space`, `backspace`, `left`, `right`, `up`, `down`, `minus`, `equal`,
   `leftSquareBracket`, `rightSquareBracket`, `semicolon`, `quote`, `comma`, `period`, `slash`,
   `backslash`, `backtick`, `home`, `end`, `pageUp`, `pageDown`, `forwardDelete`, `keypadEnter`.
-- `command`: a `noren` command, the same words as on the command line.
+- `command`: one of niri's actions by its niri name (`focus-column-left`, `focus-workspace 2`,
+  `switch-preset-column-width`; `noren keys` lists the ones bound), or any other `noren` command,
+  the same words as on the command line (`lock`, `mode main`).
 - `run`: a program and its arguments, run without a shell; a program that is not a path is looked
   up on `PATH`. For a shell, run it: `["/bin/sh", "-c", "..."]`.
 
