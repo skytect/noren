@@ -7,14 +7,15 @@
 // an app raises its windows over the ring. The level's cost: a window on the same level overlapping
 // the focused one shows the ring over it. A window AeroSpace fills its monitor with has no ring.
 //
-// The focused window comes from AeroSpace, asked after each focus event for the window server's
-// id of it (%{window-id-native}; the events' windowId is AeroSpace's own numbering); its frame and
-// stacking from the window server. Nothing is looked at while nothing happens: the ring is fitted
-// again when Accessibility says the window moved, resized, minimized or closed, or its app hid
-// (WindowWatch), and after any AeroSpace event. For a moment after each of those, and while the
-// mouse drags, the frame is followed every frame of the display too, in case the notifications come too far
-// apart to keep the ring on a window being dragged or resized, and because the window server may
-// report a window's new corners a moment after it moved.
+// The focused window comes from Focus, told as soon as it is known; its frame and stacking from the
+// window server. Nothing is looked at while nothing happens: the ring is fitted again when the
+// window server says the window moved, resized, was raised, hidden (minimized, or its app hidden),
+// shown or closed (WindowEvents), and after any AeroSpace event. Those notifications come from the
+// window server itself, not the window's app, so they keep up with an app slow to answer
+// Accessibility, and none is missed for a change the app does not report. For a moment after each
+// of those, and while the mouse drags, the frame is followed every frame of the display too, in
+// case the notifications come too far apart to keep the ring on a window being dragged or resized,
+// and because the window server may report a window's new corners a moment after it moved.
 //
 // A new window the Dock payload holds hidden gets its ring only once it has faded in (Appear).
 //
@@ -38,7 +39,6 @@
 import AppKit
 import NorenCore
 import NorenPrivate
-import os
 
 final class Border: Part {
   /// How long the ring follows every frame after something moved the window, or may have
@@ -52,18 +52,14 @@ final class Border: Part {
   /// already has may nudge its window by a point
   private static let moveSlack: CGFloat = 2
 
-  private let log = Logger(subsystem: "local.noren", category: "border")
   private let config: BorderConfig
-  private let aeroSpace: AeroSpaceClient
+  private let focus: Focus
   private let isHeld: (CGWindowID) -> Bool
   /// Whether windows glide under the Dock payload's covers (Motion): only then does the ring wait
   private let glides: Bool
   private let ring: Ring
   /// The focused window, nil when none is or it fills its monitor
   private var target: CGWindowID?
-  /// Accessibility's notifications about the focused window
-  private var watch: WindowWatch?
-  private var reportedUntrusted = false
   /// Calls on every frame of the ring's screen while the ring follows the window closely, nil
   /// otherwise: in step with the display, at its rate (120 Hz on ProMotion), so the ring keeps up
   private var frames: CADisplayLink?
@@ -75,24 +71,28 @@ final class Border: Part {
   /// Until when Drag counts as moving the window: it takes the mouse from every other app, so
   /// macOS reads the button as up
   private var draggedUntil = Date.distantPast
-  /// The latest read of the focused window; each waits for the one before, so the ring ends on
-  /// the window focused last
-  private var following: Task<Void, Never>?
 
   /// `isHeld` tells whether the Dock payload holds a new window hidden, or it is still fading in.
   init(
-    config: BorderConfig, glides: Bool, aeroSpace: AeroSpaceClient,
-    isHeld: @escaping (CGWindowID) -> Bool
+    config: BorderConfig, glides: Bool, focus: Focus, isHeld: @escaping (CGWindowID) -> Bool
   ) {
     self.config = config
     self.glides = glides
-    self.aeroSpace = aeroSpace
+    self.focus = focus
     self.isHeld = isHeld
     ring = Ring(width: config.width)
   }
 
   func start() {
     applyColors()
+    focus.observe { [unowned self] in retarget($0) }
+    WindowEvents.observe { [unowned self] event in
+      switch event {
+      case .changed(let window), .reordered(let window):
+        if window == target { follow() }
+      case .frontChanged: break
+      }
+    }
     if config.color == nil {
       // The accent colour can change while noren runs
       NotificationCenter.default.addObserver(
@@ -120,10 +120,8 @@ final class Border: Part {
         movedAt = Date()
         ring.leave()
       }
-      readFocusedWindow()
-    // A binding may have made the window fill its monitor, or float it
-    case .connected, .focusChanged, .bindingTriggered:
-      readFocusedWindow()
+    // Focus reads the focused window and tells
+    case .connected, .focusChanged, .bindingTriggered: break
     default: wake()
     }
   }
@@ -156,38 +154,12 @@ final class Border: Part {
     ring.setColors(start: start, end: end)
   }
 
-  private func readFocusedWindow() {
-    following = Task { [previous = following] in
-      await previous?.value
-      retarget(await aeroSpace.focusedWindow(log: log))
-    }
-  }
-
   private func retarget(_ window: CGWindowID?) {
     if window != target {
       target = window
       lastFrame = nil
-      watch?.stop()
-      watch = window.flatMap(watchWindow)
     }
     wake()
-  }
-
-  /// Starts Accessibility's notifications about `window`; nil when they cannot start.
-  private func watchWindow(_ window: CGWindowID) -> WindowWatch? {
-    guard AXIsProcessTrusted() else {
-      if !reportedUntrusted {
-        reportedUntrusted = true
-        Problems.report(
-          "noren needs Accessibility for the border to follow windows; until then it moves only"
-            + " on AeroSpace's events")
-      }
-      return nil
-    }
-    guard let pid = Self.windowInfo(window)?[kCGWindowOwnerPID as String] as? pid_t else {
-      return nil
-    }
-    return WindowWatch(window: window, pid: pid) { [unowned self] in follow() }
   }
 
   /// Fits the ring, and keeps doing so every frame until the moment of following is over.

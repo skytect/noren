@@ -1,0 +1,73 @@
+// The window server's notifications about other apps' windows, the numbers JankyBorders takes them
+// by (src/events.h): a window moved (806), resized (807), raised or lowered (808), shown again
+// (815), hidden (816, minimized or its app hidden) or closed (804); and another process frontmost
+// (1508). They come from the window server itself, a few milliseconds after the change, with no
+// call into the window's app: as fast for an app slow to answer Accessibility (Chromium's take up
+// to a second to say which window has focus) as for any other.
+//
+// Every notification but 1508 is sent only for the windows the connection asked about, and each
+// ask replaces the one before (SLSRequestNotificationsForWindows), so the ask is in one place:
+// watchWindowsOnScreen, for every app window on screen. The handlers run on the main thread: the
+// window server's messages come in on the main run loop.
+import AppKit
+
+/// What the window server says happened to the windows on screen.
+enum WindowEvent {
+  /// `window` moved, resized, was shown or hidden, or closed
+  case changed(CGWindowID)
+  /// `window` moved in the stacking order: raised, as a click on it does
+  case reordered(CGWindowID)
+  /// Another process is frontmost
+  case frontChanged
+}
+
+enum WindowEvents {
+  private static let changes: [UInt32] = [804, 806, 807, 815, 816]
+  private static let reorder: UInt32 = 808
+  private static let front: UInt32 = 1508
+  private static var handlers: [(WindowEvent) -> Void] = []
+
+  /// Calls `handler` for each notification from now on.
+  static func observe(_ handler: @escaping (WindowEvent) -> Void) {
+    guard let skyLight = SkyLight.shared else { return }
+    if handlers.isEmpty {
+      for event in changes + [reorder, front] {
+        skyLight.register(
+          { event, data, length, _ in
+            // The window's id leads the data of each notification about one window
+            let window = length >= 4 ? data?.loadUnaligned(as: CGWindowID.self) : nil
+            MainActor.assumeIsolated { WindowEvents.deliver(event, window: window) }
+          }, for: event)
+      }
+    }
+    handlers.append(handler)
+    watchWindowsOnScreen()
+  }
+
+  /// Asks for the notifications about every app window on screen now, noren's own aside.
+  static func watchWindowsOnScreen() {
+    guard let skyLight = SkyLight.shared,
+      let windows = CGWindowListCopyWindowInfo(
+        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    else { return }
+    let own = ProcessInfo.processInfo.processIdentifier
+    skyLight.requestNotifications(
+      for: windows.compactMap {
+        guard $0[kCGWindowLayer as String] as? Int == 0,
+          $0[kCGWindowOwnerPID as String] as? pid_t != own
+        else { return nil }
+        return $0[kCGWindowNumber as String] as? CGWindowID
+      })
+  }
+
+  private static func deliver(_ number: UInt32, window: CGWindowID?) {
+    let event: WindowEvent
+    switch (number, window) {
+    case (front, _): event = .frontChanged
+    case (reorder, let window?): event = .reordered(window)
+    case (_, let window?): event = .changed(window)
+    default: return
+    }
+    for handler in handlers { handler(event) }
+  }
+}

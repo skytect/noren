@@ -1,7 +1,8 @@
 // The private SkyLight calls noren uses on windows, looked up at run time: the window server's
 // corner radii of a window (the border's corners); its sublevel, its place among the windows of its
 // level (Layers' Dock payload puts tiled windows at the backstop sublevel; noren may set its own
-// windows'); and leave to set the cursor over other apps' windows (GapResize).
+// windows'); leave to set the cursor over other apps' windows (GapResize); the window server's
+// notifications about windows and the frontmost process (WindowEvents).
 import AppKit
 
 /// The SkyLight calls that read windows.
@@ -18,6 +19,19 @@ struct SkyLight {
   private typealias SetWindowSubLevel = @convention(c) (Int32, UInt32, Int32) -> Int32
   private typealias SetConnectionProperty =
     @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+  /// A notification's handler: its number, its data and the data's length, and the context it
+  /// was registered with
+  typealias NotifyProc =
+    @convention(c) (UInt32, UnsafeMutableRawPointer?, Int, UnsafeMutableRawPointer?) -> Void
+  private typealias RegisterNotifyProc =
+    @convention(c) (NotifyProc, UInt32, UnsafeMutableRawPointer?) -> Int32
+  private typealias RequestNotificationsForWindows =
+    @convention(c) (Int32, UnsafePointer<UInt32>?, Int32) -> Int32
+  private typealias GetFrontProcess =
+    @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>) -> Int32
+  private typealias GetConnectionIDForPSN =
+    @convention(c) (Int32, UnsafePointer<ProcessSerialNumber>, UnsafeMutablePointer<Int32>) -> Int32
+  private typealias ConnectionGetPID = @convention(c) (Int32, UnsafeMutablePointer<pid_t>) -> Int32
 
   private let mainConnection: MainConnectionID
   private let queryWindows: QueryWindows
@@ -27,6 +41,11 @@ struct SkyLight {
   private let getSubLevel: GetWindowSubLevel
   private let setSubLevel: SetWindowSubLevel
   private let setConnectionProperty: SetConnectionProperty
+  private let registerNotifyProc: RegisterNotifyProc
+  private let requestNotifications: RequestNotificationsForWindows
+  private let getFrontProcess: GetFrontProcess
+  private let connectionForProcess: GetConnectionIDForPSN
+  private let connectionPID: ConnectionGetPID
 
   /// The calls, or nil when SkyLight or one of them is missing, which is reported.
   static let shared = load()
@@ -52,12 +71,22 @@ struct SkyLight {
       let getSubLevel = symbol("SLSGetWindowSubLevel", as: GetWindowSubLevel.self),
       let setSubLevel = symbol("SLSSetWindowSubLevel", as: SetWindowSubLevel.self),
       let setConnectionProperty = symbol(
-        "SLSSetConnectionProperty", as: SetConnectionProperty.self)
+        "SLSSetConnectionProperty", as: SetConnectionProperty.self),
+      let registerNotifyProc = symbol("SLSRegisterNotifyProc", as: RegisterNotifyProc.self),
+      let requestNotifications = symbol(
+        "SLSRequestNotificationsForWindows", as: RequestNotificationsForWindows.self),
+      let getFrontProcess = symbol("_SLPSGetFrontProcess", as: GetFrontProcess.self),
+      let connectionForProcess = symbol(
+        "SLSGetConnectionIDForPSN", as: GetConnectionIDForPSN.self),
+      let connectionPID = symbol("SLSConnectionGetPID", as: ConnectionGetPID.self)
     else { return nil }
     return SkyLight(
       mainConnection: mainConnection, queryWindows: queryWindows, copyWindows: copyWindows,
       advance: advance, cornerRadii: cornerRadii, getSubLevel: getSubLevel,
-      setSubLevel: setSubLevel, setConnectionProperty: setConnectionProperty)
+      setSubLevel: setSubLevel, setConnectionProperty: setConnectionProperty,
+      registerNotifyProc: registerNotifyProc, requestNotifications: requestNotifications,
+      getFrontProcess: getFrontProcess, connectionForProcess: connectionForProcess,
+      connectionPID: connectionPID)
   }
 
   /// The window server's radius for `window` when it rounds all four corners alike, else 0.
@@ -91,5 +120,31 @@ struct SkyLight {
     let connection = mainConnection()
     _ = setConnectionProperty(
       connection, connection, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+  }
+
+  /// Calls `proc` for each of the window server's notifications numbered `event`
+  func register(_ proc: NotifyProc, for event: UInt32) {
+    _ = registerNotifyProc(proc, event, nil)
+  }
+
+  /// Asks for the notifications about `windows` (moved, resized, reordered, shown, hidden,
+  /// closed), and no longer about any other window
+  func requestNotifications(for windows: [CGWindowID]) {
+    _ = windows.withUnsafeBufferPointer {
+      requestNotifications(mainConnection(), $0.baseAddress, Int32($0.count))
+    }
+  }
+
+  /// The process the window server has frontmost, the one whose window has the keyboard; nil if
+  /// it cannot tell
+  func frontProcess() -> pid_t? {
+    var process = ProcessSerialNumber()
+    var connection: Int32 = 0
+    var pid: pid_t = 0
+    guard getFrontProcess(&process) == 0,
+      connectionForProcess(mainConnection(), &process, &connection) == 0,
+      connectionPID(connection, &pid) == 0, pid > 0
+    else { return nil }
+    return pid
   }
 }

@@ -13,13 +13,16 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   // Made last, below
   var appear: Appear?
   let pointer = config.pointer.enable ? Pointer(aeroSpace: aeroSpace) : nil
-  let border =
+  // Read once for the parts that mark the focused window
+  let focus = config.border.enable || config.dim.enable ? Focus(aeroSpace: aeroSpace) : nil
+  let border = focus.flatMap { focus in
     config.border.enable
-    ? Border(
-      config: config.border, glides: config.motion.enable, aeroSpace: aeroSpace,
-      isHeld: { appear?.holds($0) ?? false })
-    : nil
-  let shade = config.dim.enable ? Shade(config: config.dim, aeroSpace: aeroSpace) : nil
+      ? Border(
+        config: config.border, glides: config.motion.enable, focus: focus,
+        isHeld: { appear?.holds($0) ?? false })
+      : nil
+  }
+  let shade = focus.flatMap { config.dim.enable ? Shade(config: config.dim, focus: $0) : nil }
   let overview = config.overview.enable ? Overview(aeroSpace: aeroSpace) : nil
 
   if config.bar.enable {
@@ -36,6 +39,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   }
   if let pointer {
     parts.append(pointer)
+  }
+  if let focus {
+    parts.append(focus)
   }
   if let border {
     parts.append(border)
