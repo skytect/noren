@@ -74,7 +74,7 @@ final class GapResize {
 
   /// The gap at `point` (the window server's coordinates), if a press there resizes
   func hit(at point: CGPoint) -> GapHit? {
-    GapHit(at: point, among: tiles())
+    GapHit(at: point, among: tiles(), screens: WindowFrames.screens())
   }
 
   /// Starts resizing `hit`'s windows from `point`

@@ -2,7 +2,8 @@
 // gap is no window's, so macOS gives it to the desktop. A gap counts where a window ends on one
 // side of the point and another begins on the other, no further apart than `reach`; it is found
 // from the windows' frames, so it follows AeroSpace's gaps whatever they are. Where gaps cross, the
-// press resizes both ways.
+// press resizes both ways. A gap lies within one screen: the strip between windows on two
+// screens, one above the other, holds the bar, not a gap.
 import CoreGraphics
 
 /// The windows a press in a gap resizes: the one whose right edge, and the one whose bottom edge,
@@ -28,9 +29,13 @@ public struct GapHit: Equatable, Sendable {
   /// The window above a horizontal gap, whose height the press changes
   public let height: UInt32?
 
-  /// The gap at `point` among `tiles`, nil when the point is in a window or in no gap.
-  public init?(at point: CGPoint, among tiles: [Tile]) {
-    guard !tiles.contains(where: { $0.frame.contains(point) }) else { return nil }
+  /// The gap at `point` among `tiles` on `screens` (their frames, in the same coordinates), nil
+  /// when the point is in a window, in no gap or on no screen.
+  public init?(at point: CGPoint, among tiles: [Tile], screens: [CGRect]) {
+    guard !tiles.contains(where: { $0.frame.contains(point) }),
+      let screen = screens.first(where: { $0.contains(point) })
+    else { return nil }
+    let tiles = tiles.filter { screen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
     let reach = Self.reach
     // Alongside a window: within its span, give or take a gap, so a crossing counts on both sides
     func beside(_ low: CGFloat, _ high: CGFloat, _ value: CGFloat) -> Bool {
