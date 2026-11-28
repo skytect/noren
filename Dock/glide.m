@@ -33,7 +33,7 @@
 static const double kSettledDistance = 0.5;
 static const double kSettledSpeed = 20;
 // How long a settled cover waits for its window to move, and how long any glide lasts at most, in
-// seconds
+// seconds; a window panning in waits the longest, as its app may be slow to bring it back
 static const double kMoveWait = 0.4;
 static const double kLongest = 0.8;
 // How many windows' latest captures are kept for panning back in
@@ -61,6 +61,8 @@ typedef CGError (*SLSNewWindowWithOpaqueShapeAndContextFunction)(int, int, CFTyp
                                                                   int, uint64_t *, float, float,
                                                                   int, uint32_t *, void *);
 typedef CGError (*SLSReleaseWindowFunction)(int, uint32_t);
+typedef CGError (*SLSOrderWindowFunction)(int, uint32_t, int, uint32_t);
+typedef CGError (*SLSSetWindowEventShapeFunction)(int, uint32_t, CFTypeRef);
 typedef CGError (*SLSSetWindowTagsFunction)(int, uint32_t, uint64_t *, int);
 typedef CGError (*SLSSetWindowOpacityFunction)(int, uint32_t, bool);
 typedef CGError (*SLSSetWindowResolutionFunction)(int, uint32_t, double);
@@ -81,6 +83,8 @@ static CGSNewRegionWithRectFunction gNewRegion;
 static CGRegionCreateEmptyRegionFunction gEmptyRegion;
 static SLSNewWindowWithOpaqueShapeAndContextFunction gNewWindow;
 static SLSReleaseWindowFunction gReleaseWindow;
+static SLSOrderWindowFunction gOrderWindow;
+static SLSSetWindowEventShapeFunction gSetEventShape;
 static SLSSetWindowTagsFunction gSetTags;
 static SLSSetWindowOpacityFunction gSetOpacity;
 static SLSSetWindowResolutionFunction gSetResolution;
@@ -230,8 +234,15 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image) {
   uint32_t cover = 0;
   gNewWindow(gConnection, 2, region, empty, 13 | (1 << 18), &tags, 0, 0, 64, &cover, NULL);
   CFRelease(region);
-  if (empty) CFRelease(empty);
-  if (!cover) return nil;
+  if (!cover) {
+    if (empty) CFRelease(empty);
+    return nil;
+  }
+  // Clicks go through to whatever is under it
+  if (empty) {
+    gSetEventShape(gConnection, cover, empty);
+    CFRelease(empty);
+  }
   uint64_t noShadow = kNoShadowTag;
   gSetTags(gConnection, cover, &noShadow, 64);
   gSetOpacity(gConnection, cover, false);
@@ -273,10 +284,19 @@ static void Finish(NORGlide *glide) {
     gCommit(transaction, 0);
     CFRelease(transaction);
   }
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(linger * NSEC_PER_SEC)), gQueue,
-                 ^{
-                   gReleaseWindow(gConnection, glide->cover);
-                 });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(linger * NSEC_PER_SEC)), gQueue, ^{
+    // Ordered out before it is let go: letting go alone may leave it on screen
+    CFTypeRef out = gTransactionCreate(gConnection);
+    if (out) {
+      gOrderGroup(out, glide->cover, 0, glide->window);
+      gCommit(out, 0);
+      CFRelease(out);
+    }
+    gOrderWindow(gConnection, glide->cover, 0, 0);
+    CGContextRelease(glide->context);
+    glide->context = NULL;
+    gReleaseWindow(gConnection, glide->cover);
+  });
 }
 
 static void Tick(void) {
@@ -310,7 +330,8 @@ static void Tick(void) {
         !Close(real, aimed) && elapsed < kLongest) {
       glide->realAimed = YES;
       SetTarget(glide, real);
-    } else if ((settled && (moved || elapsed > kMoveWait)) || elapsed > kLongest) {
+    } else if ((settled && (moved || (glide->kind != NORFrameEnter && elapsed > kMoveWait))) ||
+               elapsed > kLongest) {
       [finished addObject:glide];
     }
   }
@@ -368,10 +389,16 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
       if (frame->direction == 0 || !OnScreen(to) || !gShots[key]) return NO;
       move->from = CGRectOffset(to, frame->direction * SlideDistance(to), 0);
       return YES;
-    case NORFrameLeave:
-      if (frame->direction == 0 || !OnScreen(bounds)) return NO;
-      move->to = CGRectOffset(bounds, -frame->direction * SlideDistance(bounds), 0);
+    case NORFrameLeave: {
+      // A window still coming in leaves from where its cover is, the real one maybe not there yet
+      NORGlide *glide = gGlides[key];
+      CGRect shown = glide ? CGRectMake(glide->now[0], glide->now[1], glide->now[2],
+                                        glide->now[3])
+                           : bounds;
+      if (frame->direction == 0 || !OnScreen(shown)) return NO;
+      move->to = CGRectOffset(shown, -frame->direction * SlideDistance(shown), 0);
       return YES;
+    }
   }
   return NO;
 }
@@ -384,7 +411,11 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
       [NSMutableDictionary dictionaryWithCapacity:count];
   Move *planned = calloc(MAX(count, 1), sizeof(Move));
   size_t captures = 0;
-  for (NSUInteger i = 0; i < count; i++) {
+  // A window named twice is moved once, by its last frame
+  NSMutableSet<NSNumber *> *seen = [NSMutableSet setWithCapacity:count];
+  for (NSUInteger i = count; i-- > 0;) {
+    if ([seen containsObject:@(frames[i].window)]) continue;
+    [seen addObject:@(frames[i].window)];
     Move move;
     if (!Plan(&frames[i], targets, &move) || !moves || [skip containsObject:@(move.window)]) {
       continue;
@@ -424,6 +455,8 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     NORGlide *glide = Cover(planned[i].window, planned[i].from, images[i]);
     CGImageRelease(images[i]);
     if (!glide) continue;
+    NORGlide *under = gGlides[@(planned[i].window)];
+    if (under) Finish(under);
     glide->kind = planned[i].kind;
     Aim(glide, planned[i].to);
     gGlides[@(planned[i].window)] = glide;
@@ -472,6 +505,8 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gEmptyRegion = dlsym(RTLD_DEFAULT, "CGRegionCreateEmptyRegion");
   gNewWindow = dlsym(skyLight, "SLSNewWindowWithOpaqueShapeAndContext");
   gReleaseWindow = dlsym(skyLight, "SLSReleaseWindow");
+  gOrderWindow = dlsym(skyLight, "SLSOrderWindow");
+  gSetEventShape = dlsym(skyLight, "SLSSetWindowEventShape");
   gSetTags = dlsym(skyLight, "SLSSetWindowTags");
   gSetOpacity = dlsym(skyLight, "SLSSetWindowOpacity");
   gSetResolution = dlsym(skyLight, "SLSSetWindowResolution");
@@ -484,7 +519,7 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gOrderGroup = dlsym(skyLight, "SLSTransactionOrderWindowGroup");
   gSetSystemAlpha = dlsym(skyLight, "SLSTransactionSetWindowSystemAlpha");
   if (!gGetBounds || !gGetLevel || !gGetSubLevel || !gCapture || !gNewRegion || !gEmptyRegion ||
-      !gNewWindow || !gReleaseWindow || !gSetTags || !gSetOpacity || !gSetResolution ||
+      !gNewWindow || !gReleaseWindow || !gOrderWindow || !gSetEventShape || !gSetTags || !gSetOpacity || !gSetResolution ||
       !gSetLevel || !gSetSubLevel || !gContextCreate || !gTransactionCreate || !gCommit ||
       !gSetTransform || !gOrderGroup || !gSetSystemAlpha) {
     return NO;

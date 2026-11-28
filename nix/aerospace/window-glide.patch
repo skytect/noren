@@ -13,10 +13,10 @@ index 807de64..80ec24f 100644
              case .tilingContainer(let container):
 diff --git a/Sources/AppBundle/layout/norenGlide.swift b/Sources/AppBundle/layout/norenGlide.swift
 new file mode 100644
-index 0000000..f566eee
+index 0000000..7e7420f
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenGlide.swift
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,119 @@
 +import AppKit
 +import Common
 +
@@ -67,7 +67,10 @@ index 0000000..f566eee
 +    private static func endLayout() {
 +        layouts -= 1
 +        if layouts > 0 { return }
-+        let gathered = frames + leaving.map { ($0, nil, nil, Kind.leave) }
++        // A window laid out after all (its workspace shown meanwhile) is not leaving
++        let laidOut = Set(frames.map { ObjectIdentifier($0.window) })
++        let gathered = frames + leaving.filter { !laidOut.contains(ObjectIdentifier($0)) }
++            .map { ($0, nil, nil, Kind.leave) }
 +        frames = []
 +        leaving = []
 +        entering = []
