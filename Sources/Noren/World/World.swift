@@ -1,0 +1,106 @@
+// noren's niri mode: the one owner of the Model (NorenCore/World, docs/niri-architecture.md).
+// Every input arrives here as an Event and is reduced at once; the effects go to apps through the
+// windows part, and once a display frame what changed goes to the Dock as one Frame. Parts read
+// `model` and hear of each new revision; they change things only by sending a Command.
+import AppKit
+import NorenCore
+import QuartzCore
+import os
+
+final class World {
+  private let log = Logger(subsystem: "local.noren", category: "world")
+  private let config: WorldConfig
+  private(set) var model: Model
+  private var committer = Committer()
+  private var revisionObservers: [(Model) -> Void] = []
+  private var link: CADisplayLink?
+  /// How windows out of view are hidden: one choice for all (Effect.swift)
+  var hideMethod = HideMethod.transparent
+  /// Sends a Frame to the Dock payload; nil while there is no payload
+  var commit: ((Frame) -> Void)?
+  /// Asks an app, over Accessibility, for a size, focus or close
+  var perform: ((Effect) -> Void)?
+
+  init(config: WorldConfig) {
+    self.config = config
+    model = Model(config: config)
+  }
+
+  /// Calls `observer` with the model after each change, and once now.
+  func onRevision(_ observer: @escaping (Model) -> Void) {
+    revisionObservers.append(observer)
+    observer(model)
+  }
+
+  func send(_ command: Command) {
+    handle(.command(command))
+  }
+
+  func handle(_ event: Event) {
+    let now = CACurrentMediaTime()
+    switch event {
+    case .dockReady: committer.reset()
+    case .observed(let fact) where fact.kind == .tagsChanged: committer.forget(fact.window)
+    default: break
+    }
+    let revision = model.revision
+    let effects = model.reduce(event, at: now, config: config)
+    for effect in effects { perform?(effect) }
+    if model.revision != revision {
+      for observer in revisionObservers { observer(model) }
+    }
+    wake()
+  }
+
+  /// Steps frames until everything is still and shown.
+  private func wake() {
+    if let link {
+      link.isPaused = false
+      return
+    }
+    guard let screen = NSScreen.screens.first else { return }
+    let link = screen.displayLink(target: self, selector: #selector(step))
+    link.add(to: .main, forMode: .common)
+    self.link = link
+  }
+
+  @objc private func step(_ link: CADisplayLink) {
+    let now = CACurrentMediaTime()
+    model.layout.advance(to: now)
+    let ops = committer.ops(for: model.shown(at: now), in: model, at: now)
+    if !ops.isEmpty, let commit {
+      commit(Frame(hideMethod: hideMethod, ops: ops))
+    }
+    if ops.isEmpty && committer.isIdle && model.layout.isSettled(at: now) {
+      link.isPaused = true
+    }
+  }
+}
+
+extension World {
+  /// Tells the model of the displays now attached, and again whenever they change.
+  func followDisplays() {
+    handle(.displays(Self.displayFacts()))
+    NotificationCenter.default.addObserver(
+      forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.handle(.displays(Self.displayFacts())) }
+    }
+  }
+
+  /// Each screen in the window server's coordinates: top-left at the main screen's top-left, y
+  /// down. A display is known by its name and serial, which survive unplugging it.
+  static func displayFacts() -> [DisplayFacts] {
+    guard let main = NSScreen.screens.first else { return [] }
+    func flipped(_ rect: CGRect) -> CGRect {
+      CGRect(
+        x: rect.minX, y: main.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
+    }
+    return NSScreen.screens.map { screen in
+      let number = screen.displayID
+      return DisplayFacts(
+        id: DisplayID("\(screen.localizedName) \(CGDisplaySerialNumber(number))"), number: number,
+        frame: flipped(screen.frame), workArea: flipped(screen.visibleFrame))
+    }
+  }
+}
