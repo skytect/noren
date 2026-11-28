@@ -39,10 +39,11 @@ import Testing
     #expect(resize.arguments == ["resize", "height", "+30"])
   }
 
-  @Test func `the undo of a resize moves the edge back`() {
+  @Test func `taking a resize back moves the edge back by that much, at most all the way`() {
     let resize = EdgeResize(.left, by: 20, focused: right, others: [left])
 
-    #expect(resize.undo == ["resize", "width", "-20"])
+    #expect(resize.takingBack(5) == ["resize", "width", "-5"])
+    #expect(resize.takingBack(50) == ["resize", "width", "-20"])
   }
 
   @Test func `a window beside but not alongside is no neighbour`() {

@@ -3,9 +3,9 @@
 // that lands on no window, and the drag after it; each move becomes `aerospace resize` on the
 // window left of or above the gap, which AeroSpace takes from or gives to its neighbours. Moves
 // come faster than AeroSpace answers, so they add up while a resize is under way and go as one.
-// A resize that leaves a window spilling over its neighbour, its app keeping it at the least size
-// it allows, is taken back (NorenCore/TileOverlap), and the gap goes no further that way until the
-// drag turns back.
+// A resize that leaves a window spilling over its neighbour or off the screen, its app keeping it
+// at the least size it allows, is taken back by that much (NorenCore/TileSpill): the gap stops
+// right at that size, and goes no further that way until the drag turns back.
 //
 // Over a gap the pointer is a resize arrow. Only the app under the pointer may set the cursor, the
 // desktop here, unless the window server lets noren's connection set it in the background
@@ -124,8 +124,8 @@ final class GapResize {
     }
   }
 
-  /// Resizes `window` by `by` points; false when that went past an app's least size and was taken
-  /// back
+  /// Resizes `window` by `by` points; false when that went past an app's least size, and was taken
+  /// back as far as it went past
   private func resize(_ window: UInt32, _ dimension: String, _ by: CGFloat) async -> Bool {
     let windows = tiled.map(\.nativeId)
     let before = WindowFrames.of(windows)
@@ -133,12 +133,13 @@ final class GapResize {
       _ = try await aeroSpace.run(
         ["resize", "--window-id", String(window), dimension, Self.amount(by)])
       let after = await Self.settled(windows)
-      guard
-        TileOverlap.grew(
-          from: windows.compactMap { before[$0] }, to: windows.compactMap { after[$0] })
-      else { return true }
+      let overshoot = TileSpill.overshoot(
+        from: windows.compactMap { before[$0] }, to: windows.compactMap { after[$0] },
+        screens: WindowFrames.screens(), along: dimension == "width" ? .width : .height)
+      guard overshoot > 0 else { return true }
+      let back = min(CGFloat(overshoot), abs(by)) * (by > 0 ? -1 : 1)
       _ = try await aeroSpace.run(
-        ["resize", "--window-id", String(window), dimension, Self.amount(-by)])
+        ["resize", "--window-id", String(window), dimension, Self.amount(back)])
       return false
     } catch {
       log.error("could not resize window \(window): \(error, privacy: .public)")

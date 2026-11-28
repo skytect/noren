@@ -24,6 +24,14 @@ nonisolated enum WindowFrames {
     return frames
   }
 
+  /// The screens' frames, in the same coordinates
+  static func screens() -> [CGRect] {
+    var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(16, &displays, &count) == .success else { return [] }
+    return displays.prefix(Int(count)).map(CGDisplayBounds)
+  }
+
   /// The ones of `windows` that still exist, on screen or not
   static func existing(_ windows: [CGWindowID]) -> Set<CGWindowID> {
     Set(descriptions(windows).compactMap { $0[kCGWindowNumber as String] as? CGWindowID })

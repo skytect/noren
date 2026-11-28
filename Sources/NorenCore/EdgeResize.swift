@@ -59,9 +59,14 @@ public struct EdgeResize: Equatable, Sendable {
     Self.arguments(dimension, points)
   }
 
-  /// The arguments of the resize that takes this one back
-  public var undo: [String] {
-    Self.arguments(dimension, -points)
+  /// The arguments of the resize that takes `points` of this one back, at most all of it
+  public func takingBack(_ points: Int) -> [String] {
+    Self.arguments(dimension, (self.points > 0 ? -1 : 1) * min(points, abs(self.points)))
+  }
+
+  /// The axis it resizes along
+  public var axis: TileSpill.Axis {
+    dimension == .width ? .width : .height
   }
 
   private static func arguments(_ dimension: Dimension, _ points: Int) -> [String] {
