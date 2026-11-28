@@ -6,6 +6,8 @@
 //   noren sidecar list          the iPads Sidecar can use, marking connected ones
 //   noren lock                  locks the screen at once, as Lock Screen in the Apple menu does
 //   noren lock check            only looks the lock function up (exit 0 when it is there)
+//   noren displays-off          puts every display to sleep, once hands are off the keys
+//   noren displays-off check    only looks the display sleep function up
 //   noren display-mode          lists the sizes the built-in screen offers ("Looks like" in
 //                               Displays settings), marking the current one
 //   noren display-mode W H      changes to that size, in points (the sharpest mode of that size,
@@ -27,6 +29,7 @@ enum Commands {
     usage: noren                                    (the app)
            noren sidecar [list]
            noren lock [check]
+           noren displays-off [check]
            noren display-mode [WIDTH HEIGHT]
            noren resize left|right|up|down [POINTS]
            noren special [send]
@@ -41,6 +44,7 @@ enum Commands {
     switch name {
     case "sidecar": Sidecar.run(arguments)
     case "lock": Lock.run(arguments)
+    case "displays-off": DisplaysOff.run(arguments)
     case "display-mode": DisplayModeCommand.run(arguments)
     case "resize": Resize.run(arguments)
     case "keys": Keys.run(arguments)
