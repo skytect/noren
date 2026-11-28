@@ -20,10 +20,7 @@
 //                               there
 //   noren workspace next|prev [move]  the next or previous workspace with windows on the focused
 //                               screen; with move, the focused window goes along
-//   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
-//                               way ARROW (left, right, up, down) points, by POINTS (20)
-//   noren keys                  the key bindings, as a cheat sheet: noren.toml's [keys], or
-//                               without them the running AeroSpace's
+//   noren keys                  the key bindings, as a cheat sheet: noren.toml's [keys]
 //   noren mode NAME             changes the key bindings to those of mode NAME in [keys]
 //   noren ACTION [ARGS]         one of niri's actions, by its name, as [keys] binds them:
 //                               focus-column-left, move-column-to-workspace 2, ...
@@ -41,7 +38,6 @@ enum Commands {
            noren lock [check]
            noren displays-off [check]
            noren display-mode [WIDTH HEIGHT]
-           noren resize left|right|up|down [POINTS]
            noren special [send]
            noren pin
            noren hints
@@ -57,8 +53,8 @@ enum Commands {
   /// The commands run in their own process, by name
   private static let commands: [String: @MainActor ([String]) -> Int32] = [
     "sidecar": Sidecar.run, "lock": Lock.run, "displays-off": DisplaysOff.run,
-    "display-mode": DisplayModeCommand.run, "resize": Resize.run, "keys": Keys.run,
-    "close": Close.run, "wallpaper": WallpaperCommand.run,
+    "display-mode": DisplayModeCommand.run, "keys": Keys.run,
+    "wallpaper": WallpaperCommand.run,
   ]
 
   /// Runs the command `name` with `arguments`, and returns its exit status.

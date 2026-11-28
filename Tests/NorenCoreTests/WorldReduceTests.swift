@@ -128,4 +128,24 @@ import Testing
     #expect(unchanged == revision)
     #expect(model.revision == revision + 1)
   }
+
+  @Test func `closing an app's last window quits it when it is one to quit, else closes it`() {
+    let config = WorldConfig(layout: LayoutOptions().withoutMotion, quitApps: ["chat"])
+    var model = world()
+    let chat = WindowFacts(
+      id: 1, pid: 7, bundleID: "chat", appName: "Chat", title: "", kind: .tile,
+      frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+    var second = chat
+    second.id = 2
+    _ = model.reduce(.windowAppeared(chat), at: 1, config: config)
+    _ = model.reduce(.windowAppeared(second), at: 2, config: config)
+
+    let notLast = model.reduce(.command(.closeWindow(2)), at: 3, config: config)
+    _ = model.reduce(
+      .observed(WindowFact(window: 2, kind: .destroyed, frame: .zero)), at: 4, config: config)
+    let last = model.reduce(.command(.closeWindow(1)), at: 5, config: config)
+
+    #expect(notLast.contains(.close(2)))
+    #expect(last.contains(.quit(pid: 7)))
+  }
 }

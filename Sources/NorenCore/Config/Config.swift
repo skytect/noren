@@ -103,11 +103,6 @@ public struct CloseConfig: Equatable, Sendable {
 
   public init() {}
 
-  /// The AeroSpace command that closes the focused window, which belongs to the app `appId`.
-  public func command(app appId: String?) -> [String] {
-    guard let appId, quitApps.contains(appId) else { return ["close"] }
-    return ["close", "--quit-if-last-window"]
-  }
 }
 
 /// A part with nothing to set but whether it runs.
