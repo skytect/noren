@@ -188,7 +188,7 @@ final class Special: Part {
 /// windows and the floating ones, fading in and out quickly with a strong ease-out
 private final class Dim {
   private static let opacity = 0.35
-  private static let fade: TimeInterval = 0.15
+  private static let fade: TimeInterval = 0.1
   private static let easeOut = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
 
   private var window: NSWindow?

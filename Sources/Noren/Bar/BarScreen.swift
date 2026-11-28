@@ -11,7 +11,7 @@ import QuartzCore
 
 final class BarScreen {
   /// How long the backdrop, and the bar coming back over the menu bar, take to fade.
-  private static let fade: TimeInterval = 0.15
+  private static let fade: TimeInterval = 0.1
   /// Two over the desktop icons: over the shade macOS draws under the menu bar (the window
   /// server's "underbelly", one over the icons), which would show through the gaps between
   /// windows, and under every app's windows.

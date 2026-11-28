@@ -10,7 +10,7 @@ final class StripPanel {
   /// Above the bottom of the screen
   private static let bottom: CGFloat = 84
   private static let fadeIn: TimeInterval = 0.1
-  private static let fadeOut: TimeInterval = 0.25
+  private static let fadeOut: TimeInterval = 0.15
   private static let slide: TimeInterval = 0.3
 
   private let panel: NSPanel

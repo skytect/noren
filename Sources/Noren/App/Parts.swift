@@ -49,7 +49,7 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
     parts.append(Layers(aeroSpace: aeroSpace, wakeBorder: { border?.wake() }))
   }
   if config.drag.enable {
-    parts.append(Drag(config: config.drag, aeroSpace: aeroSpace, moved: { border?.follow() }))
+    parts.append(Drag(config: config.drag, aeroSpace: aeroSpace, moved: { border?.dragged() }))
   }
   if config.sticky.enable {
     parts.append(Sticky(config: config.sticky, aeroSpace: aeroSpace))

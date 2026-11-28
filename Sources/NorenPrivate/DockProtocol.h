@@ -31,10 +31,20 @@ typedef struct {
   double y;
 } NORMove;
 
-// A window and the frame AeroSpace is about to give it, in the same coordinates as NORMove's
+// How a window gets the frame AeroSpace gives it
+typedef CF_ENUM(uint16_t, NORFrameKind) {
+  NORFrameTile = 0,   // laid out where it is shown: it glides there
+  NORFrameEnter = 1,  // back from a corner on a workspace switch: it slides in
+  NORFrameLeave = 2,  // hidden in a corner on a workspace switch: it slides out
+};
+
+// A window and the frame AeroSpace is about to give it, in the same coordinates as NORMove's. A
+// width and height of 0 keep the window's own size. `direction` is 1 for a switch forward in the
+// workspaces' order (the windows slide left), -1 backward, 0 for no switch.
 typedef struct {
   uint32_t window;
-  uint32_t reserved;
+  NORFrameKind kind;
+  int16_t direction;
   double x;
   double y;
   double width;
@@ -51,6 +61,8 @@ typedef struct {
 // this
 #define NOR_HOLD_LIMIT 1.0
 // How long a reveal's fade takes, in seconds
-#define NOR_FADE 0.15
+#define NOR_FADE 0.1
+// The glide's spring response, in seconds: a glide is all but over this long after it starts
+#define NOR_GLIDE_RESPONSE 0.12
 
 #endif

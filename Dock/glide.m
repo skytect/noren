@@ -4,14 +4,19 @@
 // one above it in its window group, and the real window's system alpha goes to 0. AeroSpace then
 // moves the real window, and the cover's transform carries the capture from the old frame to the
 // new one on a critically damped spring: no overshoot, and a new target for a window still gliding
-// re-aims its cover from where it is, its velocity kept. Once the real window has moved, the cover
-// aims at where it really is, as an app may round the size it is given (a terminal, to whole
-// cells). When the cover has settled, the real window shows again and the cover goes.
+// re-aims its cover from where it is, its velocity kept. When the cover has settled and the real
+// window has moved, the cover goes on to where the window really is, if that is elsewhere: an app
+// may round the size it is given (a terminal, to whole cells). Not sooner: Accessibility sets a
+// frame in steps (size, position, size again), and the steps between are no place to aim at. Then
+// the real window shows again, and a moment later the cover goes.
 //
 // AeroSpace lays out every window on every refresh, mostly to where it already is. A window glides
-// only when its target differs from the one it was given last, and only on screen: a window coming
-// from or going to a corner, where AeroSpace hides another workspace's windows, moves at once. So
-// does every window while motion is off: noren's setting (NOR_MOTION_KEY), or Reduce Motion.
+// only when its target differs from the one it was given last, and only on screen. A workspace
+// switch has AeroSpace hide the old workspace's windows in a corner and bring the new one's back:
+// the windows leaving slide a little the way the switch goes and fade out, the ones coming slide in
+// from the other side and fade in, all on the same spring, the cover of one leaving staying where
+// its window was, not going to the corner. Every window moves at once while motion is off: noren's
+// setting (NOR_MOTION_KEY), or Reduce Motion.
 #import "glide.h"
 
 #import <AppKit/AppKit.h>
@@ -20,8 +25,6 @@
 
 #import "DockProtocol.h"
 
-// The spring's response, in seconds: about how long a glide takes to cover most of its way
-static const double kResponse = 0.2;
 // A glide has settled once it is this close to its target, in points, and this slow, in points a
 // second
 static const double kSettledDistance = 0.5;
@@ -32,8 +35,13 @@ static const double kMoveWait = 0.4;
 static const double kLongest = 0.8;
 // How often the covers step
 static const NSTimeInterval kFrame = 1.0 / 120;
+// How long a cover stays after its window shows again: the window server may take a frame or two to
+// draw a window back in, and the cover keeps the place meanwhile
+static const NSTimeInterval kCoverLinger = 1.0 / 30;
 // The scale a window grows in from
 static const double kGrowFrom = 0.96;
+// How far a window slides on a workspace switch, as a share of its screen's width
+static const double kSlide = 0.15;
 // The cover's tags at creation, as yabai's proxies (window_manager_create_window_proxy), and "no
 // shadow", as the payload gives every app window
 static const uint64_t kCoverTag = 1ULL << 46;
@@ -60,6 +68,7 @@ typedef CGError (*SLSTransactionSetWindowTransformFunction)(CFTypeRef, uint32_t,
                                                              CGAffineTransform);
 typedef CGError (*SLSTransactionOrderWindowGroupFunction)(CFTypeRef, uint32_t, int, uint32_t);
 typedef CGError (*SLSTransactionSetWindowSystemAlphaFunction)(CFTypeRef, uint32_t, float);
+typedef CGError (*SLSTransactionSetWindowAlphaFunction)(CFTypeRef, uint32_t, float);
 
 static SLSGetWindowBoundsFunction gGetBounds;
 static SLSGetWindowLevelFunction gGetLevel;
@@ -80,6 +89,7 @@ static SLSTransactionCommitFunction gCommit;
 static SLSTransactionSetWindowTransformFunction gSetTransform;
 static SLSTransactionOrderWindowGroupFunction gOrderGroup;
 static SLSTransactionSetWindowSystemAlphaFunction gSetSystemAlpha;
+static SLSTransactionSetWindowAlphaFunction gSetAlpha;
 
 // A window gliding under its cover
 @interface NORGlide : NSObject {
@@ -92,7 +102,9 @@ static SLSTransactionSetWindowSystemAlphaFunction gSetSystemAlpha;
   double speed[4];    // and how fast each changes, a second
   double target[4];
   CGRect aimedFrom;   // the real window's frame when the cover was last aimed
-  BOOL moved;         // the real window has left aimedFrom since
+  BOOL realAimed;     // aimed at where the real window really is, after settling
+  NORFrameKind kind;  // gliding, sliding in or sliding out
+  double slide;       // how far a slide goes, in points
   uint64_t aimedAt;   // mach time
 }
 @end
@@ -123,6 +135,17 @@ static BOOL Close(CGRect a, CGRect b) {
          fabs(a.size.width - b.size.width) <= 1 && fabs(a.size.height - b.size.height) <= 1;
 }
 
+// How far a window at `frame` slides: a share of its screen's width
+static double SlideDistance(CGRect frame) {
+  CGDirectDisplayID display;
+  uint32_t count = 0;
+  CGPoint centre = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+  if (CGGetDisplaysWithPoint(centre, 1, &display, &count) != kCGErrorSuccess || count == 0) {
+    display = CGMainDisplayID();
+  }
+  return CGDisplayBounds(display).size.width * kSlide;
+}
+
 // Whether at least half of `frame` is on a screen
 static BOOL OnScreen(CGRect frame) {
   double area = frame.size.width * frame.size.height;
@@ -150,7 +173,7 @@ static void ReadMotion(void) {
 
 // One step of `dt` seconds of a critically damped spring at `value`, moving at `speed`, to `target`
 static void Step(double *value, double *speed, double target, double dt) {
-  double omega = 2 * M_PI / kResponse;
+  double omega = 2 * M_PI / NOR_GLIDE_RESPONSE;
   double offset = *value - target;
   double rate = *speed + omega * offset;
   double decay = exp(-omega * dt);
@@ -178,7 +201,7 @@ static void Aim(NORGlide *glide, CGRect frame) {
   SetTarget(glide, frame);
   CGRect real;
   glide->aimedFrom = gGetBounds(gConnection, glide->window, &real) == kCGErrorSuccess ? real : frame;
-  glide->moved = NO;
+  glide->realAimed = NO;
   glide->aimedAt = mach_absolute_time();
 }
 
@@ -224,17 +247,21 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image) {
   return glide;
 }
 
-// Shows `glide`'s window again and takes its cover away
+// Shows `glide`'s window again, and takes its cover away a moment later (at once for a window that
+// left: it is in its corner)
 static void Finish(NORGlide *glide) {
+  [gGlides removeObjectForKey:@(glide->window)];
+  NSTimeInterval linger = glide->kind == NORFrameLeave ? 0 : kCoverLinger;
   CFTypeRef transaction = gTransactionCreate(gConnection);
   if (transaction) {
     gSetSystemAlpha(transaction, glide->window, 1);
-    gOrderGroup(transaction, glide->cover, 0, glide->window);
     gCommit(transaction, 0);
     CFRelease(transaction);
   }
-  gReleaseWindow(gConnection, glide->cover);
-  [gGlides removeObjectForKey:@(glide->window)];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(linger * NSEC_PER_SEC)), gQueue,
+                 ^{
+                   gReleaseWindow(gConnection, glide->cover);
+                 });
 }
 
 static void Tick(void) {
@@ -251,8 +278,7 @@ static void Tick(void) {
       [finished addObject:glide];
       continue;
     }
-    if (!glide->moved && !Close(real, glide->aimedFrom)) glide->moved = YES;
-    if (glide->moved) SetTarget(glide, real);
+    BOOL moved = !Close(real, glide->aimedFrom);
     BOOL settled = YES;
     for (int i = 0; i < 4; i++) {
       Step(&glide->now[i], &glide->speed[i], glide->target[i], dt);
@@ -262,8 +288,19 @@ static void Tick(void) {
     CGRect shown = CGRectMake(glide->now[0], glide->now[1], MAX(glide->now[2], 1),
                               MAX(glide->now[3], 1));
     gSetTransform(transaction, glide->cover, 0, 0, Showing(glide->home, shown));
+    if (glide->kind != NORFrameTile) {
+      // How far along the slide is, from where it fades to where it is clear or gone
+      double along = 1 - MIN(fabs(glide->now[0] - glide->target[0]) / glide->slide, 1);
+      gSetAlpha(transaction, glide->cover, glide->kind == NORFrameEnter ? along : 1 - along);
+    }
     double elapsed = Seconds(glide->aimedAt, now);
-    if ((settled && (glide->moved || elapsed > kMoveWait)) || elapsed > kLongest) {
+    CGRect aimed = CGRectMake(glide->target[0], glide->target[1], glide->target[2],
+                              glide->target[3]);
+    if (settled && moved && glide->kind != NORFrameLeave && !glide->realAimed &&
+        !Close(real, aimed) && elapsed < kLongest) {
+      glide->realAimed = YES;
+      SetTarget(glide, real);
+    } else if ((settled && (moved || elapsed > kMoveWait)) || elapsed > kLongest) {
       [finished addObject:glide];
     }
   }
@@ -289,44 +326,75 @@ static void StartTicking(void) {
   dispatch_resume(ticker);
 }
 
+// A window to cover: where its cover starts, where it goes, and how
+typedef struct {
+  uint32_t window;
+  CGRect from;
+  CGRect to;
+  NORFrameKind kind;
+  double slide;
+} Move;
+
+// The move for `frame`, if it moves with motion; `targets` takes the frame a window on screen gets
+static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue *> *targets,
+                 Move *move) {
+  NSNumber *key = @(frame->window);
+  CGRect bounds;
+  if (gGetBounds(gConnection, frame->window, &bounds) != kCGErrorSuccess) return NO;
+  CGRect to = CGRectMake(frame->x, frame->y, frame->width, frame->height);
+  if (to.size.width <= 0 || to.size.height <= 0) to.size = bounds.size;
+  if (frame->kind != NORFrameLeave) targets[key] = [NSValue valueWithRect:to];
+  *move = (Move){.window = frame->window, .from = bounds, .to = to, .kind = frame->kind};
+  switch (frame->kind) {
+    case NORFrameTile: {
+      NSValue *last = gTargets[key];
+      return last && !Close(last.rectValue, to) && !Close(bounds, to) && OnScreen(bounds) &&
+             OnScreen(to);
+    }
+    case NORFrameEnter:
+      if (frame->direction == 0 || !OnScreen(to)) return NO;
+      move->slide = SlideDistance(to);
+      move->from = CGRectOffset(to, frame->direction * move->slide, 0);
+      move->from.size = bounds.size;
+      return YES;
+    case NORFrameLeave:
+      if (frame->direction == 0 || !OnScreen(bounds)) return NO;
+      move->slide = SlideDistance(bounds);
+      move->to = CGRectOffset(bounds, -frame->direction * move->slide, 0);
+      return YES;
+  }
+  return NO;
+}
+
 void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   const NORFrame *frames = data.bytes;
   NSUInteger count = data.length / sizeof(NORFrame);
   BOOL moves = Moves();
   NSMutableDictionary<NSNumber *, NSValue *> *targets =
       [NSMutableDictionary dictionaryWithCapacity:count];
-  // The windows to capture, where each is and where it goes
-  uint32_t *windows = calloc(MAX(count, 1), sizeof(uint32_t));
-  CGRect *from = calloc(MAX(count, 1), sizeof(CGRect));
-  CGRect *to = calloc(MAX(count, 1), sizeof(CGRect));
+  Move *planned = calloc(MAX(count, 1), sizeof(Move));
   size_t captures = 0;
   for (NSUInteger i = 0; i < count; i++) {
-    NSNumber *key = @(frames[i].window);
-    CGRect frame = CGRectMake(frames[i].x, frames[i].y, frames[i].width, frames[i].height);
-    targets[key] = [NSValue valueWithRect:frame];
-    NSValue *last = gTargets[key];
-    if (!moves || !last || Close(last.rectValue, frame) || [skip containsObject:key]) continue;
-    NORGlide *glide = gGlides[key];
+    Move move;
+    if (!Plan(&frames[i], targets, &move) || !moves || [skip containsObject:@(move.window)]) {
+      continue;
+    }
+    NORGlide *glide = gGlides[@(move.window)];
     if (glide) {
-      Aim(glide, frame);
+      // Under way: on from where its cover is
+      glide->kind = move.kind;
+      glide->slide = move.slide;
+      Aim(glide, move.to);
       continue;
     }
-    CGRect bounds;
-    if (gGetBounds(gConnection, frames[i].window, &bounds) != kCGErrorSuccess ||
-        Close(bounds, frame) || !OnScreen(bounds) || !OnScreen(frame)) {
-      continue;
-    }
-    windows[captures] = frames[i].window;
-    from[captures] = bounds;
-    to[captures] = frame;
-    captures++;
+    planned[captures++] = move;
   }
   gTargets = targets;
 
   // A capture takes tens of milliseconds for a large window: all at once
   CGImageRef *images = calloc(MAX(captures, 1), sizeof(CGImageRef));
   dispatch_apply(captures, DISPATCH_APPLY_AUTO, ^(size_t i) {
-    uint32_t window = windows[i];
+    uint32_t window = planned[i].window;
     CFArrayRef list = gCapture(gConnection, &window, 1, (1 << 11) | (1 << 8));
     if (!list) return;
     if (CFArrayGetCount(list) > 0) {
@@ -337,22 +405,23 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   NSMutableArray<NORGlide *> *started = [NSMutableArray arrayWithCapacity:captures];
   for (size_t i = 0; i < captures; i++) {
     if (!images[i]) continue;
-    NORGlide *glide = Cover(windows[i], from[i], images[i]);
+    NORGlide *glide = Cover(planned[i].window, planned[i].from, images[i]);
     CGImageRelease(images[i]);
     if (!glide) continue;
-    Aim(glide, to[i]);
-    gGlides[@(windows[i])] = glide;
+    glide->kind = planned[i].kind;
+    glide->slide = planned[i].slide;
+    Aim(glide, planned[i].to);
+    gGlides[@(planned[i].window)] = glide;
     [started addObject:glide];
   }
   free(images);
-  free(windows);
-  free(from);
-  free(to);
+  free(planned);
   if (started.count == 0) return;
 
   CFTypeRef transaction = gTransactionCreate(gConnection);
   if (!transaction) return;
   for (NORGlide *glide in started) {
+    if (glide->kind == NORFrameEnter) gSetAlpha(transaction, glide->cover, 0);
     gOrderGroup(transaction, glide->cover, 1, glide->window);
     gSetSystemAlpha(transaction, glide->window, 0);
   }
@@ -367,7 +436,7 @@ void NORGlideGrow(uint32_t window, double progress) {
   CGRect shown = frame;
   if (progress < 1 && Moves()) {
     // The glide's spring, from kGrowFrom to 1 over the fade
-    double omega = 2 * M_PI / kResponse;
+    double omega = 2 * M_PI / NOR_GLIDE_RESPONSE;
     double t = progress * NOR_FADE;
     double scale = 1 - (1 - kGrowFrom) * (1 + omega * t) * exp(-omega * t);
     shown = CGRectInset(frame, frame.size.width * (1 - scale) / 2,
@@ -400,10 +469,11 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gSetTransform = dlsym(skyLight, "SLSTransactionSetWindowTransform");
   gOrderGroup = dlsym(skyLight, "SLSTransactionOrderWindowGroup");
   gSetSystemAlpha = dlsym(skyLight, "SLSTransactionSetWindowSystemAlpha");
+  gSetAlpha = dlsym(skyLight, "SLSTransactionSetWindowAlpha");
   if (!gGetBounds || !gGetLevel || !gGetSubLevel || !gCapture || !gNewRegion || !gEmptyRegion ||
       !gNewWindow || !gReleaseWindow || !gSetTags || !gSetOpacity || !gSetResolution ||
       !gSetLevel || !gSetSubLevel || !gContextCreate || !gTransactionCreate || !gCommit ||
-      !gSetTransform || !gOrderGroup || !gSetSystemAlpha) {
+      !gSetTransform || !gOrderGroup || !gSetSystemAlpha || !gSetAlpha) {
     return NO;
   }
   gConnection = connection;

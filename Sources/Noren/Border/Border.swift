@@ -18,12 +18,15 @@
 //
 // A new window the Dock payload holds hidden gets its ring only once it has faded in (Appear).
 //
-// The ring moves the way its window does. Focus going to another window glides it there, quickly
-// (focus moves many times a day). A window changing size draws the ring into itself, thinning and
-// clearing, and once the size holds the ring comes back out over it, instead of trailing every step
-// of the reshape; a window only moving, as one dragged, is followed frame by frame. With Reduce
-// Motion the glide is a jump and the ring only fades in and out. The ring is drawn in a window
-// covering its window's screen, so all of this runs on the GPU, not by resizing a window.
+// The ring keeps out of the way of motion. Focus going to another window moves it there at once
+// (focus moves many times a day). A window the pointer drags or resizes is followed frame by
+// frame. A window moved any other way, as AeroSpace re-tiling it, glides there under the Dock
+// payload's cover (Dock/glide.m) while its frame is already the new one: the ring leaves at once
+// and fades back in, quickly, once the frame has held for as long as a glide takes
+// (NOR_GLIDE_RESPONSE), instead of jumping ahead of the window or trailing every step. So too on a
+// workspace switch, while the workspace's windows slide in. The ring is
+// drawn in a window covering its window's screen, so it moves on the GPU, not by resizing a
+// window.
 //
 // Each corner follows the window's own (CornerRadii works them out again each time the ring is
 // fitted): a window's corners can differ, a bottom one near the screen's rounded corner from the
@@ -34,13 +37,17 @@
 // Hyprland's gradient borders do: one gradient, with the four pieces as its mask.
 import AppKit
 import NorenCore
+import NorenPrivate
 import os
 
 final class Border: Part {
   /// How long the ring follows every frame after something moved the window, or may have
   private static let followAfterEvent: TimeInterval = 0.5
-  /// Frames a reshaped window's size must hold for before the ring comes back out over it
-  private static let settleFrames = 3
+  /// How long a window's frame must hold, after a move the pointer did not make, before the ring
+  /// comes back over it: as long as the payload's glide takes
+  private static let settle: TimeInterval = NOR_GLIDE_RESPONSE
+  /// How long after Drag's last move the window counts as moved by the pointer
+  private static let dragMoveHold: TimeInterval = 0.1
 
   private let log = Logger(subsystem: "local.noren", category: "border")
   private let config: BorderConfig
@@ -56,12 +63,13 @@ final class Border: Part {
   /// otherwise: in step with the display, at its rate (120 Hz on ProMotion), so the ring keeps up
   private var frames: CADisplayLink?
   private var followUntil = Date.distantPast
-  /// The next fit glides the ring over from the window it was on
-  private var glideNext = false
-  /// The focused window's size at the last fit, to tell a reshape from a move
-  private var lastSize: CGSize?
-  /// Frames the window's size has held for while the ring is drawn into it
-  private var steadyFrames = 0
+  /// The focused window's frame at the last fit, to tell when it moves
+  private var lastFrame: CGRect?
+  /// When the focused window last moved without the pointer moving it
+  private var movedAt = Date.distantPast
+  /// Until when Drag counts as moving the window: it takes the mouse from every other app, so
+  /// macOS reads the button as up
+  private var draggedUntil = Date.distantPast
   /// The latest read of the focused window; each waits for the one before, so the ring ends on
   /// the window focused last
   private var following: Task<Void, Never>?
@@ -99,8 +107,13 @@ final class Border: Part {
 
   func handle(_ event: AeroSpaceEvent) {
     switch event {
+    case .focusedWorkspaceChanged:
+      // The workspace's windows slide in (Dock/glide.m): the ring waits for them
+      movedAt = Date()
+      ring.leave()
+      readFocusedWindow()
     // A binding may have made the window fill its monitor, or float it
-    case .connected, .focusChanged, .focusedWorkspaceChanged, .bindingTriggered:
+    case .connected, .focusChanged, .bindingTriggered:
       readFocusedWindow()
     default: wake()
     }
@@ -113,9 +126,15 @@ final class Border: Part {
     tick()
   }
 
+  /// Follows the window every frame for a moment, a window the pointer moves, without fitting the
+  /// ring now if it already is. Called by Drag for each move of a window it drags: it takes those
+  /// mouse events from every other app, the global monitor below included.
+  func dragged() {
+    draggedUntil = Date(timeIntervalSinceNow: Self.dragMoveHold)
+    follow()
+  }
+
   /// Follows the window every frame for a moment, without fitting the ring now if it already is.
-  /// Called too by Drag for each move of a window it drags: it takes those mouse events from
-  /// every other app, the global monitor below included.
   func follow() {
     followUntil = Date(timeIntervalSinceNow: Self.followAfterEvent)
     if frames == nil { tick() }
@@ -156,8 +175,7 @@ final class Border: Part {
   private func retarget(_ window: CGWindowID?) {
     if window != target {
       target = window
-      glideNext = true
-      lastSize = nil
+      lastFrame = nil
       watch?.stop()
       watch = window.flatMap(watchWindow)
     }
@@ -194,35 +212,31 @@ final class Border: Part {
   }
 
   /// Fits the ring over the focused window's edge, or hides it when there is nothing to ring. A
-  /// window changing size has the ring drawn into it until its size has held for `settleFrames`
-  /// frames, then the ring comes back out over it; one only moving (dragged) is followed as it
-  /// goes; another window has the ring glide over to it.
+  /// window the pointer moves is followed as it goes; one moved otherwise has the ring leave until
+  /// its frame has held for `settle`.
   private func fit() {
     guard let target, !isHeld(target), let frame = Self.frame(of: target) else {
       ring.hide()
-      lastSize = nil
+      lastFrame = nil
       return
     }
-    let resized = lastSize.map { $0 != frame.size } ?? false
-    lastSize = frame.size
-    if resized {
-      steadyFrames = 0
-      ring.retractIntoWindow()
+    let moved = lastFrame.map { $0 != frame } ?? false
+    lastFrame = frame
+    let now = Date()
+    let byPointer = NSEvent.pressedMouseButtons != 0 || draggedUntil > now
+    if moved, !byPointer {
+      movedAt = now
+      ring.leave()
       // Followed until it holds still
-      followUntil = max(followUntil, Date(timeIntervalSinceNow: Self.followAfterEvent))
+      followUntil = max(followUntil, now.addingTimeInterval(Self.followAfterEvent))
       return
     }
-    if ring.isRetracted {
-      steadyFrames += 1
-      guard steadyFrames >= Self.settleFrames else { return }
-    }
-    let motion: Ring.Motion = glideNext ? .glide : ring.isRetracted ? .emerge : .none
-    glideNext = false
+    if ring.isAway, !byPointer, now.timeIntervalSince(movedAt) < Self.settle { return }
     // Asked each time, not only when the frame changes: the window server may report an app's new
     // corners a moment after its window has moved
     ring.show(
       frame: frame, corners: CornerRadii.of(target, frame: frame),
-      below: SkyLight.shared?.isBelow(target) ?? false, motion: motion)
+      below: SkyLight.shared?.isBelow(target) ?? false)
   }
 
   /// The window server's description of `window`, nil if it is gone.
@@ -255,22 +269,9 @@ private final class Ring {
   private static let level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 1)
   /// Over a tiled window Layers put under the others: the normal level, one sublevel above it
   private static let subLevelBelow = SkyLight.below + 1
-  /// Moving to another window: quick, as focus moves many times a day
-  private static let glide: CFTimeInterval = 0.12
-  /// Drawing into the window as it reshapes, and back out once it has
-  private static let retract: CFTimeInterval = 0.1
-  private static let emerge: CFTimeInterval = 0.15
+  /// Coming back over a window that has moved
+  private static let fadeIn: CFTimeInterval = 0.08
   private static let easeOut = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
-
-  /// How the ring gets to where it is shown next
-  enum Motion {
-    /// At once: the window moved under it
-    case none
-    /// Sliding and reshaping from where it was: another window has focus
-    case glide
-    /// Coming back out of the window, thin and clear to full: the window has reshaped
-    case emerge
-  }
 
   /// Covers the screen of the window ringed; the ring is drawn in it, so it moves and reshapes on
   /// the GPU instead of the window being resized
@@ -286,8 +287,8 @@ private final class Ring {
   private var shownCorners: WindowCorners?
   /// Whether the ring was last shown over a window Layers put under the others
   private var shownBelow: Bool?
-  /// Drawn into its window while the window reshapes
-  private(set) var isRetracted = false
+  /// Clear, out of the way of its window moving
+  private(set) var isAway = false
 
   init(width: CGFloat) {
     self.width = width
@@ -333,30 +334,29 @@ private final class Ring {
     return link
   }
 
-  /// Fits the ring over `frame` with `corners`, getting there by `motion`, and orders it in if it
-  /// is out. A glide from nowhere, or onto another screen, is at once.
-  func show(frame: CGRect, corners: WindowCorners, below: Bool, motion: Motion) {
+  /// Fits the ring over `frame` with `corners` at once, orders it in if it is out, and fades it
+  /// back in if it is away.
+  func show(frame: CGRect, corners: WindowCorners, below: Bool) {
     let ordered = !window.isVisible
     if below != shownBelow {
       window.level = below ? .normal : Self.level
     }
     let screen = NSScreen.screens.first { $0.frame.intersects(frame) }?.frame ?? frame
-    var motion = motion
     if screen != window.frame {
       window.setFrame(screen, display: false)
-      motion = motion == .glide ? .none : motion
     }
-    if ordered || shownFrame == .zero, motion == .glide { motion = .none }
-    let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if frame != shownFrame || corners != shownCorners || motion == .emerge {
+    if frame != shownFrame || corners != shownCorners {
       shownFrame = frame
       shownCorners = corners
-      let ring = frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
-      layOut(ring, corners, animated: motion == .glide && !reduce)
+      layOut(frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY), corners)
     }
-    if motion == .emerge || isRetracted {
-      isRetracted = false
-      set(width: width, opacity: 1, over: Self.emerge, reduce: reduce)
+    if isAway {
+      isAway = false
+      CATransaction.begin()
+      CATransaction.setAnimationDuration(Self.fadeIn)
+      CATransaction.setAnimationTimingFunction(Self.easeOut)
+      gradient.opacity = 1
+      CATransaction.commit()
     }
     if ordered { window.orderFrontRegardless() }
     // After ordering in, which may set the sublevel afresh
@@ -367,13 +367,14 @@ private final class Ring {
     }
   }
 
-  /// Draws the ring into its window, which has begun to reshape: thinning and clearing to nothing
-  func retractIntoWindow() {
-    guard !isRetracted, window.isVisible else { return }
-    isRetracted = true
-    set(
-      width: 0, opacity: 0, over: Self.retract,
-      reduce: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+  /// Clears the ring at once: its window is moving
+  func leave() {
+    guard !isAway else { return }
+    isAway = true
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    gradient.opacity = 0
+    CATransaction.commit()
   }
 
   func hide() {
@@ -381,31 +382,13 @@ private final class Ring {
     shownFrame = .zero
   }
 
-  /// The rings' width and the gradient's opacity, animated over `duration`; with Reduce Motion,
-  /// only the opacity changes and the width is set at once
-  private func set(width: CGFloat, opacity: Float, over duration: CFTimeInterval, reduce: Bool) {
-    CATransaction.begin()
-    CATransaction.setAnimationDuration(duration)
-    CATransaction.setAnimationTimingFunction(Self.easeOut)
-    gradient.opacity = opacity
-    CATransaction.commit()
-    CATransaction.begin()
-    CATransaction.setDisableActions(reduce)
-    CATransaction.setAnimationDuration(duration)
-    CATransaction.setAnimationTimingFunction(Self.easeOut)
-    for ring in rings { ring.borderWidth = reduce ? self.width : width }
-    CATransaction.commit()
-  }
-
   /// Lays the four pieces over `ring`, the window's frame in the ring window's content (origin at
   /// its bottom-left), each ring with its corner's radius.
-  private func layOut(_ ring: CGRect, _ corners: WindowCorners, animated: Bool) {
+  private func layOut(_ ring: CGRect, _ corners: WindowCorners) {
     let bounds = CGRect(origin: .zero, size: ring.size)
     let radii = [corners.topLeft, corners.topRight, corners.bottomLeft, corners.bottomRight]
     CATransaction.begin()
-    CATransaction.setDisableActions(!animated)
-    CATransaction.setAnimationDuration(Self.glide)
-    CATransaction.setAnimationTimingFunction(Self.easeOut)
+    CATransaction.setDisableActions(true)
     gradient.frame = ring
     gradient.mask?.frame = bounds
     for (index, (piece, ring)) in zip(pieces, rings).enumerated() {

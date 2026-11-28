@@ -14,7 +14,7 @@ manager, which comes inside it:
 - the screens kept where they belong, and the apps and their windows brought back after a restart;
 - commands run as focus moves into and out of chosen windows;
 - its own cursors in every app, glass in the border's blue to purple;
-- windows that glide to their places and grow in as they open.
+- windows that glide to their places, slide between workspaces and grow in as they open.
 
 Every part can be turned off; see [docs/configuration.md](docs/configuration.md).
 
