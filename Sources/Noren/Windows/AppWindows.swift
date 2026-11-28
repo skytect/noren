@@ -1,0 +1,323 @@
+// One app's windows through Accessibility, on a thread of the app's own: every call into an app
+// blocks until the app answers, so a slow or hung app holds up only its own thread, never the
+// main one nor another app's. The thread runs the app's AXObserver and does every call the layout
+// makes into the app: reading new windows, setting sizes and focusing.
+//
+// The thread per app, the notifications it follows and the order sizes are set in are
+// AeroSpace's (Sources/AppBundle/tree/MacApp.swift at 4dd2692, MIT, Copyright (c) 2023 Nikita
+// Bobko).
+import AppKit
+import NorenCore
+import NorenPrivate
+import Synchronization
+
+/// One app's windows, read and changed on the app's own thread. Everything but the Mutex is
+/// touched only on that thread.
+nonisolated final class AppWindows: @unchecked Sendable {
+  let pid: pid_t
+  private let bundleID: String?
+  private let policy: WindowTraits.Policy
+  private let rules: WindowRules
+  /// Where the events go, from the app's thread
+  private let sink: @Sendable (AppWindowEvent) -> Void
+
+  private struct Shared {
+    /// The thread's run loop, once it runs
+    var runLoop: RunLoopRef?
+    /// Work handed over before the run loop ran
+    var queued: [@Sendable () -> Void] = []
+    var stopped = false
+    /// The latest size asked for each window, with its generation: a later ask replaces an
+    /// earlier one not yet set, so a slow app skips sizes instead of trailing behind
+    var sizes: [CGWindowID: (size: CGSize, generation: UInt64)] = [:]
+  }
+
+  private let shared = Mutex(Shared())
+
+  // Only on the app's thread
+  private var app: AXUIElement?
+  private var observer: AXObserver?
+  private var elements: [CGWindowID: AXUIElement] = [:]
+
+  /// The notifications on the app that mean it may have a window noren has not seen
+  private static let appNotifications = [
+    kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification,
+    kAXMainWindowChangedNotification,
+  ]
+  /// The notifications on each window
+  private static let windowNotifications = [
+    kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification,
+    kAXWindowDeminiaturizedNotification,
+  ]
+  private static let enhancedUserInterface = "AXEnhancedUserInterface"
+
+  /// Starts following `app`'s windows; each one it has open now is reported as opened.
+  init(
+    _ app: NSRunningApplication, rules: WindowRules,
+    sink: @escaping @Sendable (AppWindowEvent) -> Void
+  ) {
+    pid = app.processIdentifier
+    bundleID = app.bundleIdentifier
+    policy =
+      switch app.activationPolicy {
+      case .regular: .regular
+      case .accessory: .accessory
+      default: .prohibited
+      }
+    self.rules = rules
+    self.sink = sink
+    let thread = Thread { [self] in run() }
+    thread.name = "noren windows \(pid) \(bundleID ?? "")"
+    thread.start()
+  }
+
+  /// Stops following the app and ends its thread.
+  func stop() {
+    let runLoop = shared.withLock { shared in
+      shared.stopped = true
+      shared.queued = []
+      return shared.runLoop
+    }
+    if let runLoop { CFRunLoopStop(runLoop.value) }
+  }
+
+  /// Reads the app's windows again, reporting the ones not seen yet. For a window opened while the
+  /// left button was down, held back then (see `refresh`).
+  func rescan() {
+    perform { [self] in refresh() }
+  }
+
+  /// Gives `window` `size`, unless a later size for it comes first; then reports the size it took
+  /// as `.sized` with `generation`.
+  func setSize(_ size: CGSize, of window: CGWindowID, generation: UInt64) {
+    let drains = shared.withLock { shared in
+      let idle = shared.sizes.isEmpty
+      shared.sizes[window] = (size, generation)
+      return idle
+    }
+    if drains { perform { [self] in applySizes() } }
+  }
+
+  /// Makes `window` the key window and brings it to the front of its app. `previous` is the app's
+  /// key window when the app is already frontmost, else nil.
+  func focus(_ window: CGWindowID, previous: CGWindowID?) {
+    perform { [self] in
+      guard let element = elements[window] else { return }
+      let handoff = previous.flatMap { $0 == window ? nil : $0 }
+      // Raised first when the app is frontmost: raised after the key events, the app snaps back
+      // to its previous window; not raised at all, that window stays in front (AeroSpace #101)
+      if handoff != nil { raise(element) }
+      KeyWindow.make(window, of: pid, releasing: handoff)
+      if handoff == nil { raise(element) }
+    }
+  }
+
+  // MARK: On the app's thread
+
+  private func run() {
+    // However it ends, nothing more is taken for this thread
+    defer {
+      shared.withLock { shared in
+        shared.stopped = true
+        shared.runLoop = nil
+        shared.queued = []
+      }
+    }
+    let app = AXUIElementCreateApplication(pid)
+    self.app = app
+    var made: AXObserver?
+    guard
+      AXObserverCreate(
+        pid,
+        { _, element, notification, context in
+          Unmanaged<AppWindows>.fromOpaque(context!).takeUnretainedValue()
+            .notified(notification as String, element)
+        }, &made) == .success, let observer = made
+    else { return }
+    self.observer = observer
+    let context = Unmanaged.passUnretained(self).toOpaque()
+    let observed = Self.appNotifications.filter {
+      AXObserverAddNotification(observer, app, $0 as CFString, context) == .success
+    }
+    // An app that takes no notification has nothing noren can follow
+    guard !observed.isEmpty else { return }
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
+    let queued = shared.withLock { shared -> [@Sendable () -> Void]? in
+      guard !shared.stopped else { return nil }
+      shared.runLoop = RunLoopRef(value: CFRunLoopGetCurrent())
+      defer { shared.queued = [] }
+      return shared.queued
+    }
+    guard let queued else { return }
+    refresh()
+    for work in queued { work() }
+    CFRunLoopRun()
+    // Stopped: the observer goes before the elements it watches
+    CFRunLoopRemoveSource(
+      CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
+    self.observer = nil
+    elements = [:]
+    self.app = nil
+  }
+
+  /// Runs `work` on the app's thread.
+  private func perform(_ work: @escaping @Sendable () -> Void) {
+    let runLoop = shared.withLock { shared -> RunLoopRef? in
+      guard !shared.stopped else { return nil }
+      if shared.runLoop == nil { shared.queued.append(work) }
+      return shared.runLoop
+    }
+    guard let runLoop else { return }
+    CFRunLoopPerformBlock(runLoop.value, CFRunLoopMode.defaultMode.rawValue, work)
+    CFRunLoopWakeUp(runLoop.value)
+  }
+
+  private func notified(_ notification: String, _ element: AXUIElement) {
+    switch notification {
+    case kAXUIElementDestroyedNotification:
+      guard let window = id(of: element) else { return }
+      elements[window] = nil
+      sink(.closed(window))
+    case kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification:
+      guard let window = id(of: element) else { return }
+      sink(.minimized(window, notification == kAXWindowMiniaturizedNotification))
+    default:
+      refresh()
+    }
+  }
+
+  /// The window `element` is, among those seen; a destroyed window's element can no longer say
+  private func id(of element: AXUIElement) -> CGWindowID? {
+    elements.first { CFEqual($0.value, element) }?.key
+  }
+
+  /// Reports each of the app's windows not seen yet. While the left button is down none is taken:
+  /// a tab being dragged out of a window is a window already, and becomes a real one only once
+  /// dropped (AeroSpace #1001); the button's release rescans.
+  private func refresh() {
+    guard let app, let observer,
+      !CGEventSource.buttonState(.combinedSessionState, button: .left)
+    else { return }
+    let focused = Self.windowID(Self.element(app, kAXFocusedWindowAttribute))
+    for element in Self.elements(app, kAXWindowsAttribute) {
+      guard let window = Self.windowID(element), elements[window] == nil else { continue }
+      let context = Unmanaged.passUnretained(self).toOpaque()
+      let watched = Self.windowNotifications.filter {
+        AXObserverAddNotification(observer, element, $0 as CFString, context) == .success
+      }
+      // A window that cannot say it closed could never leave the layout
+      guard !watched.isEmpty else { continue }
+      elements[window] = element
+      let traits = traits(of: element, window, isAppFocusedWindow: window == focused)
+      sink(
+        .opened(
+          OpenedWindow(
+            id: window, pid: pid, bundleID: bundleID, kind: traits.kind(rules: rules),
+            frame: Self.frame(of: element), title: traits.title)))
+    }
+  }
+
+  private func traits(of element: AXUIElement, _ window: CGWindowID, isAppFocusedWindow: Bool)
+    -> WindowTraits
+  {
+    func button(_ attribute: String) -> WindowTraits.Button {
+      guard let button = Self.element(element, attribute) else { return .absent }
+      return Self.value(button, kAXEnabledAttribute) as Bool? == true ? .enabled : .disabled
+    }
+    return WindowTraits(
+      bundleID: bundleID, policy: policy, level: Self.level(of: window),
+      subrole: Self.value(element, kAXSubroleAttribute),
+      identifier: Self.value(element, kAXIdentifierAttribute),
+      title: Self.value(element, kAXTitleAttribute),
+      close: button(kAXCloseButtonAttribute), fullscreen: button(kAXFullScreenButtonAttribute),
+      zoom: button(kAXZoomButtonAttribute), minimize: button(kAXMinimizeButtonAttribute),
+      isFocused: Self.value(element, kAXFocusedAttribute),
+      isMain: Self.value(element, kAXMainAttribute), isAppFocusedWindow: isAppFocusedWindow)
+  }
+
+  /// Sets every size waiting, latest first won, each reported back with the size the window took.
+  /// Chromium, Firefox and Electron animate each frame change while their
+  /// AXEnhancedUserInterface is on, so it is off meanwhile (yabai 3fe4c77).
+  private func applySizes() {
+    guard let app else { return }
+    let enhanced = Self.value(app, Self.enhancedUserInterface) as Bool? == true
+    if enhanced {
+      AXUIElementSetAttributeValue(app, Self.enhancedUserInterface as CFString, kCFBooleanFalse)
+    }
+    while let (window, ask) = shared.withLock({ $0.sizes.popFirst() }) {
+      guard let element = elements[window] else { continue }
+      var size = ask.size
+      guard let value = AXValueCreate(.cgSize, &size) else { continue }
+      AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+      sink(.sized(window, generation: ask.generation, size: Self.frame(of: element).size))
+    }
+    if enhanced {
+      AXUIElementSetAttributeValue(app, Self.enhancedUserInterface as CFString, kCFBooleanTrue)
+    }
+  }
+
+  private func raise(_ element: AXUIElement) {
+    AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
+    AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+  }
+
+  // MARK: Reading Accessibility
+
+  private static func value<T>(_ element: AXUIElement, _ attribute: String) -> T? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
+    else { return nil }
+    return value as? T
+  }
+
+  private static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+      let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+    else { return nil }
+    return (value as! AXUIElement)
+  }
+
+  private static func elements(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
+    else { return [] }
+    return value as? [AXUIElement] ?? []
+  }
+
+  private static func windowID(_ element: AXUIElement?) -> CGWindowID? {
+    var window: CGWindowID = 0
+    guard let element, _AXUIElementGetWindow(element, &window) == .success, window != 0
+    else { return nil }
+    return window
+  }
+
+  /// The window's frame in the window server's coordinates (y down), or .zero if it will not say
+  private static func frame(of element: AXUIElement) -> CGRect {
+    var origin = CGPoint.zero
+    var size = CGSize.zero
+    var value: CFTypeRef?
+    if AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &value)
+      == .success, let value, CFGetTypeID(value) == AXValueGetTypeID()
+    {
+      AXValueGetValue(value as! AXValue, .cgPoint, &origin)
+    }
+    if AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &value) == .success,
+      let value, CFGetTypeID(value) == AXValueGetTypeID()
+    {
+      AXValueGetValue(value as! AXValue, .cgSize, &size)
+    }
+    return CGRect(origin: origin, size: size)
+  }
+
+  /// The window server's level for `window`, nil when it does not list it
+  private static func level(of window: CGWindowID) -> Int? {
+    let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]]
+    return list?.first?[kCGWindowLayer as String] as? Int
+  }
+}
+
+/// A run loop handed between threads; CFRunLoopPerformBlock and CFRunLoopStop are safe from any.
+nonisolated private struct RunLoopRef: @unchecked Sendable {
+  let value: CFRunLoop
+}
