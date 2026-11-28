@@ -21,6 +21,12 @@ public struct Model: Equatable, Sendable {
   public var focusedWindow: WindowID?
   /// The key binding mode, "main" unless a binding switched it
   public var mode = "main"
+  /// Windows the window server reported created that are not known yet: a window's created fact
+  /// may come before Accessibility finds it
+  var createdUnseen: Set<WindowID> = []
+  /// Windows opened on their app's usual workspace while another was shown: until it is, the
+  /// app's own focus on them is given back
+  var placedQuietly: Set<WindowID> = []
   /// The overview is open
   public var overviewShown = false
   /// The size each window was last asked to take, so each is asked once per change
@@ -63,6 +69,9 @@ public struct Window: Equatable, Sendable, Identifiable {
   public var actual: CGRect?
   /// Floats over every workspace of its display (`noren pin`)
   public var sticky = false
+  /// The window server reported it created while noren ran: opened now, not found already open
+  /// (sticky apps, swallowing and learned placement act only on these)
+  public var opened = false
   /// In the special workspace rather than any other
   public var special = false
   /// A terminal hidden while this window, opened from it, is open (swallowing); it comes back

@@ -54,6 +54,9 @@ public enum LayoutCommand: Equatable, Sendable {
   case focusDisplay(Direction)
   /// Move the focused window to the display that way, and follow it.
   case moveToDisplay(Direction)
+  /// Move a window to a workspace on any display, quietly: the workspaces shown and the focus
+  /// stay as they are.
+  case moveWindow(WindowID, to: WorkspaceID)
   case beginViewGesture
   case endViewGesture
   case beginWorkspaceGesture
@@ -299,6 +302,13 @@ public struct Layout: Equatable, Sendable, Codable {
     case .focusDisplay(let direction):
       if let target = display(toward: direction) { focusedDisplay = target }
     case .moveToDisplay(let direction): moveFocusedWindow(toDisplay: direction, now: now)
+    case .moveWindow(let window, let workspace):
+      guard let (d, w) = locate(window),
+        let td = displays.firstIndex(where: { $0.index(of: workspace) != nil }),
+        let tw = displays[td].index(of: workspace), (d, w) != (td, tw),
+        let removed = displays[d].workspaces[w].remove(window, context(d, now))
+      else { return }
+      displays[td].workspaces[tw].insert(removed, context(td, now))
     case .beginViewGesture: withFocusedWorkspace(now) { $0.beginViewGesture($1) }
     case .endViewGesture: withFocusedWorkspace(now) { $0.endViewGesture($1) }
     case .beginWorkspaceGesture:

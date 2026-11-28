@@ -8,15 +8,11 @@ public struct Config: Equatable, Sendable {
   public var bar = BarConfig()
   public var status = PartConfig()
   public var strip = PartConfig()
-  public var stay = StayConfig()
   public var pointer = PartConfig()
   public var border = BorderConfig()
   public var drag = DragConfig()
-  public var dwindle = PartConfig()
-  public var overflow = PartConfig()
   public var placement = PlacementConfig()
   public var swallow = SwallowConfig()
-  public var appear = AppearConfig()
   public var displays = DisplaysConfig()
   public var restore = PartConfig()
   public var layers = PartConfig()
@@ -70,7 +66,7 @@ public struct DragConfig: Equatable, Sendable {
 }
 
 /// A window an app opens by itself going to the workspace holding most of the app's windows. Off
-/// unless turned on; needs dwindle, which places new windows.
+/// unless turned on.
 public struct PlacementConfig: Equatable, Sendable {
   public var enable = false
 
@@ -78,7 +74,7 @@ public struct PlacementConfig: Equatable, Sendable {
 }
 
 /// A window started from a terminal taking the terminal window's tile. Off until a terminal is
-/// named; needs dwindle, which places new windows.
+/// named.
 public struct SwallowConfig: Equatable, Sendable {
   /// Bundle ids of the terminals whose windows are swallowed
   public var terminals: [String] = []
@@ -148,16 +144,6 @@ public struct BarConfig: Equatable, Sendable {
   public init() {}
 }
 
-/// Staying on a workspace whose last window closed.
-public struct StayConfig: Equatable, Sendable {
-  public var enable = true
-  /// The AeroSpace bindings that close a window; nil for those AeroSpace's config binds to
-  /// `close`.
-  public var closeBindings: [String]?
-
-  public init() {}
-}
-
 /// The focused window's border.
 public struct BorderConfig: Equatable, Sendable {
   public var enable = true
@@ -168,16 +154,6 @@ public struct BorderConfig: Equatable, Sendable {
   public var color: RGB?
   /// The colour at the bottom-right corner, blended from `color` at the top-left; nil for `color`.
   public var colorEnd: RGB?
-
-  public init() {}
-}
-
-/// New windows shown only once in place.
-public struct AppearConfig: Equatable, Sendable {
-  public var enable = true
-  /// Apps whose windows float, so are never hidden while placed; nil for the apps AeroSpace's
-  /// config floats by app id alone.
-  public var floatingApps: [String]?
 
   public init() {}
 }

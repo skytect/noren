@@ -44,7 +44,6 @@ in
         {
           bar.accent = "89b4fa";
           border.width = 3;
-          stay.close-bindings = [ "alt-q" ];
         }
       '';
       description = ''

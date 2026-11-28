@@ -254,7 +254,17 @@ nonisolated final class AppWindows: @unchecked Sendable {
         .windowAppeared(
           WindowFacts(
             id: window, pid: pid, bundleID: bundleID, appName: appName, title: traits.title ?? "",
-            kind: traits.kind(rules: rules), frame: Self.frame(of: element))))
+            kind: traits.kind(rules: rules), frame: Self.frame(of: element),
+            personOpened: Self.personActed())))
+    }
+  }
+
+  /// Whether a key was pressed or a button clicked within WindowFacts.personActedWithin
+  private static func personActed() -> Bool {
+    let kinds: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+    return kinds.contains {
+      CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+        < WindowFacts.personActedWithin
     }
   }
 

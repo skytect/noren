@@ -57,7 +57,7 @@ inputs ──► World (main actor) ──reduce──► Model' + [Effect] ─�
 | Column layout, workspaces, focus and navigation, snap, springs, gesture tracker | engine | `NorenCore/Layout` | `Layout`, `LayoutCommand`, `Placement` |
 | Dock commit and facts | dock | `Dock/`, `NorenPrivate/DockProtocol.h`, `Noren/Shared/DockLink.swift` | sends a `Frame`; turns facts into `Event.observed` |
 | Window discovery, classification, AX sizes and focus, keys | windows | `NorenCore/Windows`, `NorenCore/Keys`, `Noren/Windows` | emits `windowAppeared`/`appFocused`/...; performs `Effect`s; keys emit `Command`s |
-| Bar, border, dim, special, sticky, hints, restore, swallow on the model | flash | the parts' own files | read `Model`; send `Command`s |
+| Bar, border, dim, special, sticky, hints, restore, swallow, focus rules on the model | flash | the parts' own files | read `Model`; send `Command`s |
 
 ### The engine (NorenCore/Layout)
 
@@ -83,3 +83,57 @@ On each display-link tick, the World:
 A window that is placed and classified shows only once its actual size equals its target size.
 Until then it stays held or covered (the Dock rule, from flash's design). Hidden windows have their
 ignore-events tag re-asserted on each frame that touches them, and on a `tagsChanged` fact.
+
+## Focus and new windows
+
+- **Focus** comes from the window server first: the Dock's `front` fact, within milliseconds of a
+  click or a Cmd-Tab. An app's own Accessibility notice (`appFocused`) is the fallback for a change
+  the window server does not report; it can come a second late (Chromium apps).
+- **Opened** means the window server reported the window created (`WindowFact.created`) while noren
+  ran, whether its app was already running or just launched. A window found already open, at start
+  or as Accessibility finds it, is not opened. `Window.opened` says which; `OpenedWindows` hands
+  each opened window to a part once. Sticky apps, swallowing and learned placement act only on
+  these.
+- **Learned placement** (`[placement]`) happens as the window opens: a window its app opened by
+  itself, with no key or click within `WindowFacts.personActedWithin`, opens on the workspace
+  holding most of its app's other windows (`Layout.open(on:)`), quietly. Until that workspace is
+  shown, focus the app gives the window is given back.
+
+## Parts in the niri mode
+
+Every part `makeParts` made on main, and what it is on the niri branch. Strip and Overview belong
+to the dock helper, with the gestures.
+
+| Part | In niri mode | How |
+| --- | --- | --- |
+| Windows, HotKeys | new | the windows helper's: discovery, classification, sizes, focus, keys |
+| Gestures (was Strip) | dock helper's | swipes go to the Layout as `Gesture`s |
+| Overview | dock helper's | |
+| Bar | migrated | `BarState(model:)`: a dot per workspace, labelled when named; a click sends `focusWorkspace` |
+| Focus | migrated | the model's `focusedWindow`, told to the border and dim |
+| Border | migrated | follows `Focus`; leaves on a shown-workspace change when windows glide; no ring on a window the World holds hidden (`World.isShown`) |
+| Shade (dim) | migrated | follows `Focus`; the payload's shade.m |
+| Special | migrated | dims the screen showing the special workspace (`Model.specialShown`) |
+| Sticky | migrated | pins the `[sticky]` apps' opened windows (`toggleSticky`) |
+| Swallow | migrated | an opened tile from a `[swallow]` terminal swallows the tile before it (`setSwallowed`) |
+| Hints | migrated | letters on the visible placements (`WindowHints.windows(in:at:)`); typing one sends `focusWindow` |
+| Restore | migrated | snapshots the model; restored windows go to their workspaces with the quiet `moveWindowToWorkspace` |
+| Pointer | migrated (niri, `World/Pointer.swift`) | the pointer goes to where the newly focused window settles, unless it is outside the work areas (on the bar, where a click picked the workspace: main's "stay"). Focus moving to an empty workspace no longer moves it to that display |
+| FocusRules | migrated | follows `focusedWindow`; `aerospace mode NAME` in a rule sets the World's mode, anything else runs as a program |
+| Drag | migrated (niri, `World/Drag.swift`) | the key and the left button: the Layout's interactive move; the key and the right button: the nearest edges. Main's drag of a gap with no key held is not carried over yet |
+| Placement (was in Dwindle) | migrated, into `reduce` | `Layout.open(on:)` at open; see above |
+| Cursors | works unchanged | system cursors; no window state |
+| LowBattery | works unchanged | IOKit power sources |
+| Duplicates | works unchanged | app launches |
+| Displays (wallpaper, arrangement) | works unchanged | CoreGraphics display configuration |
+| Clock and status popups (in Bar) | works unchanged | the bar's items open macOS's own popups |
+| Motion | works unchanged for now | tells the payload motion is on or off; the plan makes "off" zero-duration springs, after which it goes |
+| Stay | dropped by plan | dynamic workspaces: there is no empty workspace to stay on |
+| Dwindle (+ DwindleNesting) | dropped by plan | columns replace nesting; its placement moved into `reduce` |
+| Overflow (+ TileFit, TileSpill) | dropped by plan | columns scroll; an app's least size is the Layout's |
+| Layers | migrated (niri, `World/Layers.swift`) | floating windows kept above tiled ones, on the World |
+| Appear | dropped | the World holds new windows hidden until placed and sized |
+| GapResize, EdgeResize, `noren resize` | dropped by plan | Drag's edge resize on the Layout; keys resize columns |
+
+Nothing in the niri build is still AeroSpace-bound: its client, `noren close` (now a request the
+World answers) and `noren keys` (only `[keys]`) moved over with the parts.

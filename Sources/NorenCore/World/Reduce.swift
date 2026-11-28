@@ -14,20 +14,23 @@ public struct WorldConfig: Equatable, Sendable {
   public var namedWorkspaces: [String]
   /// Bundle ids of apps that quit when their last window is closed (`[close] quit-apps`)
   public var quitApps: [String]
+  /// Windows an app opens by itself go to its usual workspace (noren.toml's [placement])
+  public var placesWindows: Bool
 
   public init(
     layout: LayoutOptions = LayoutOptions(), newColumnWidths: [String: ColumnWidth] = [:],
     newColumnWidth: ColumnWidth = .proportion(0.5), namedWorkspaces: [String] = [],
-    quitApps: [String] = []
+    quitApps: [String] = [], placesWindows: Bool = false
   ) {
     self.layout = layout
     self.newColumnWidths = newColumnWidths
     self.newColumnWidth = newColumnWidth
     self.namedWorkspaces = namedWorkspaces
     self.quitApps = quitApps
+    self.placesWindows = placesWindows
   }
 
-  /// The World's settings from noren.toml's `[layout]` and `[close]`.
+  /// The World's settings from noren.toml's `[layout]`, `[close]` and `[placement]`.
   public init(_ config: Config) {
     var layout = LayoutOptions()
     layout.gaps = config.layout.gaps
@@ -35,7 +38,7 @@ public struct WorldConfig: Equatable, Sendable {
     self.init(
       layout: layout, newColumnWidths: config.layout.displays,
       newColumnWidth: config.layout.newColumnWidth, namedWorkspaces: config.layout.workspaces,
-      quitApps: config.close.quitApps)
+      quitApps: config.close.quitApps, placesWindows: config.placement.enable)
   }
 }
 
@@ -49,15 +52,19 @@ extension Model {
     let before = self
     var effects: [Effect] = []
     switch event {
-    case .windowAppeared(let facts): appear(facts, now: now)
+    case .windowAppeared(let facts): appear(facts, now: now, config: config)
     case .windowRetitled(let window, let title): windows[window]?.title = title
-    case .appFocused(let window): focus(window, now: now)
+    case .appFocused(let window): effects += reported(window, now: now)
     case .appTerminated(let pid):
       for window in windows.values where window.pid == pid { remove(window.id, now: now) }
     case .sizeRefused(let window, let minimum):
       // A tile its app keeps larger than laid out is never laid out smaller again (the Layout)
       let origin = windows[window]?.actual?.origin ?? .zero
       layout.apply(.observe(window, frame: CGRect(origin: origin, size: minimum)), at: now)
+    // The window server knows focus first: within milliseconds of a click or a Cmd-Tab, where an
+    // app's own Accessibility notice can take a second (a Chromium app); appFocused stays for a
+    // change the window server does not report
+    case .observed(let fact) where fact.kind == .front: effects += reported(fact.window, now: now)
     case .observed(let fact): observe(fact, now: now)
     case .dockReady, .dockGone: break
     case .displays(let facts):
@@ -71,6 +78,13 @@ extension Model {
           }), at: now)
     case .command(let command): effects += perform(command, now: now, quitApps: config.quitApps)
     case .gesture(let gesture): track(gesture, now: now)
+    }
+    // A window placed quietly takes focus as usual once its workspace is shown
+    if !placedQuietly.isEmpty {
+      let shown = Set(layout.displays.map { $0.workspaces[$0.activeWorkspace].id })
+      placedQuietly = placedQuietly.filter { id in
+        layout.workspace(of: id).map { !shown.contains($0) } ?? false
+      }
     }
     // A special window keeps focus while the special workspace is shown; otherwise the Layout's
     let keepsSpecial =
@@ -88,21 +102,43 @@ extension Model {
 
   // MARK: Windows
 
-  private mutating func appear(_ facts: WindowFacts, now: Double) {
+  private mutating func appear(_ facts: WindowFacts, now: Double, config: WorldConfig) {
     guard windows[facts.id] == nil else { return }
     var window = Window(
       id: facts.id, pid: facts.pid, bundleID: facts.bundleID, appName: facts.appName,
       title: facts.title, kind: facts.kind)
     window.actual = facts.frame
+    window.opened = createdUnseen.remove(facts.id) != nil
+    // A window its app opened by itself goes quietly to the app's usual workspace; one the person
+    // opened, or one found already open, stays where it opens
+    let usual =
+      config.placesWindows && window.opened && !facts.personOpened
+      ? usualWorkspace(ofApp: facts.pid) : nil
     windows[facts.id] = window
+    if let usual,
+      !layout.displays.contains(where: { $0.workspaces[$0.activeWorkspace].id == usual })
+    {
+      placedQuietly.insert(facts.id)
+    }
     switch facts.kind {
-    case .tile: layout.apply(.open(facts.id), at: now)
-    case .float: layout.apply(.open(facts.id, float: facts.frame.size), at: now)
+    case .tile: layout.apply(.open(facts.id, on: usual), at: now)
+    case .float: layout.apply(.open(facts.id, float: facts.frame.size, on: usual), at: now)
     case .ignore: break
     }
   }
 
+  /// The workspace holding most of app `pid`'s windows; special and swallowed windows count
+  /// nowhere.
+  private func usualWorkspace(ofApp pid: Int32) -> WorkspaceID? {
+    let swallowed = Set(windows.values.compactMap(\.swallowed))
+    return layout.usualWorkspace(
+      of: windows.values.filter { $0.pid == pid && !$0.special && !swallowed.contains($0.id) }
+        .map(\.id))
+  }
+
   private mutating func remove(_ id: WindowID, now: Double) {
+    createdUnseen.remove(id)
+    placedQuietly.remove(id)
     guard let window = windows.removeValue(forKey: id) else { return }
     layout.apply(.close(id), at: now)
     requestedSizes[id] = nil
@@ -123,8 +159,24 @@ extension Model {
       guard isPlaced(fact.window), !follow(fact, now: now), layout.movingWindow != fact.window
       else { return }
       layout.apply(.observe(fact.window, frame: fact.frame), at: now)
-    case .created, .front, .tagsChanged: break
+    case .created:
+      if windows[fact.window] != nil {
+        windows[fact.window]?.opened = true
+      } else {
+        createdUnseen.insert(fact.window)
+      }
+    case .front, .tagsChanged: break
     }
+  }
+
+  /// Follows focus an app or the window server reports: a window placed quietly on a workspace
+  /// not shown keeps it from no one, and focus goes back where it was.
+  private mutating func reported(_ id: WindowID, now: Double) -> [Effect] {
+    guard placedQuietly.contains(id) else {
+      focus(id, now: now)
+      return []
+    }
+    return focusedWindow.map { [.focus($0)] } ?? []
   }
 
   private mutating func focus(_ id: WindowID, now: Double) {
@@ -144,7 +196,8 @@ extension Model {
     case .layout(let command): layout.apply(command, at: now)
     case .focusWindow(let window): focus(window, now: now)
     case .focusWorkspace(let workspace): show(workspace, now: now)
-    case .moveWindowToWorkspace(let window, let workspace): move(window, to: workspace, now: now)
+    case .moveWindowToWorkspace(let window, let workspace):
+      layout.apply(.moveWindow(window, to: workspace), at: now)
     case .toggleFloating(let window):
       if let window = window ?? focusedWindow { setFloating(window, !isFloating(window), now: now) }
     case .setFloating(let window, let floats): setFloating(window, floats, now: now)
@@ -187,14 +240,6 @@ extension Model {
     layout.apply(.close(id), at: now)
     layout.apply(.open(id, float: floats ? window.actual?.size ?? .zero : nil), at: now)
     if floats { requestedSizes[id] = nil }
-  }
-
-  private mutating func move(_ id: WindowID, to workspace: WorkspaceID, now: Double) {
-    // The Layout moves the focused window by index on the focused display: focus it there first
-    guard isPlaced(id), let (d, w) = locate(workspace) else { return }
-    layout.apply(.activate(id), at: now)
-    guard layout.focusedDisplay == d else { return }
-    layout.apply(.moveToWorkspace(w), at: now)
   }
 
   private mutating func show(_ workspace: WorkspaceID, now: Double) {

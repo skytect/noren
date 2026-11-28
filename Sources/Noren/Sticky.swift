@@ -9,8 +9,7 @@ final class Sticky: Part {
   private let log = Logger(subsystem: "local.noren", category: "sticky")
   private let world: World
   private let apps: Set<String>
-  /// The windows already seen, so each is pinned once, as it opens
-  private var seen: Set<WindowID> = []
+  private var opened = OpenedWindows()
 
   init(config: StickyConfig, world: World) {
     self.world = world
@@ -23,11 +22,8 @@ final class Sticky: Part {
 
   /// Pins each window of the [sticky] apps that opened since the last revision.
   private func pinOpened(in model: Model) {
-    let windows = Set(model.windows.keys)
-    // Seen before sending: a command sent here may come back as a revision at once
-    let opened = windows.subtracting(seen)
-    seen = windows
-    for id in opened {
+    // Taken before sending: a command sent here may come back as a revision at once
+    for id in opened.take(from: model) {
       guard let window = model.windows[id], let app = window.bundleID, apps.contains(app),
         !window.sticky
       else { continue }

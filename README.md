@@ -10,10 +10,8 @@ manager, which comes inside it:
 - a strip that follows three-finger swipes between workspaces, and an overview of every
   workspace's windows a swipe up away;
 - a border around the focused window;
-- focus kept on a workspace whose last window closed, and the pointer following keyboard focus;
-- Alt+drag to move a window, in any app, and new windows nesting as in a dwindle layout;
-- a row of windows too wide for the screen, their apps refusing to go narrower, stacked as an
-  accordion instead of spilling over each other, and tiled again once they fit;
+- the pointer following keyboard focus;
+- Alt+drag to move a window, in any app, into a new place among the columns;
 - the screens kept where they belong, and the apps and their windows brought back after a restart;
 - commands run as focus moves into and out of chosen windows;
 - its own cursors in every app, glass in the border's blue to purple;
@@ -98,7 +96,7 @@ every part runs with its defaults.
 The same binary runs a few one-shot commands instead of the app: `noren sidecar` (connect or
 disconnect an iPad as a screen), `noren lock` (lock the screen), `noren displays-off` (put the
 displays to sleep), `noren display-mode` (list or change the built-in screen's size),
-`noren resize` (move the edge an arrow points at), `noren close` (close the focused window,
+`noren close` (close the focused window,
 quitting the apps `[close]` names with their last window), `noren special` and `noren pin` (the
 special workspace and pinned windows), `noren hints` (a letter on each window, typed to focus
 it), `noren overview` (every workspace with windows, to go to one), `noren workspace next|prev`
