@@ -47,10 +47,13 @@ final class NorenApp {
     log.info("started \(self.parts.count) parts")
     DistributedNotificationCenter.default().addObserver(
       forName: .init(Request.notification), object: nil, queue: .main
-    ) { [unowned self] notification in
+    ) { [unowned self, unowned world] notification in
       let words = (notification.object as? String)?.split(separator: " ").map(String.init) ?? []
       MainActor.assumeIsolated {
         guard let request = Request(arguments: words) else { return }
+        if let command = Command(request, in: world.model) {
+          world.send(command)
+        }
         for part in parts { part.handle(request) }
       }
     }
