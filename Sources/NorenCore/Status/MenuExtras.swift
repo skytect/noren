@@ -17,6 +17,16 @@ public enum MenuExtra: Equatable, Sendable {
   /// Control Center, which also lists the apps using the microphone and the camera.
   public static let controlCenter = MenuExtra.system(
     identifier: "com.apple.menuextra.controlcenter")
+
+  /// What to press when the screen's menu bar does not show this one: for one of macOS's own,
+  /// which it can hide until it is in use, Control Center, which holds its controls and which
+  /// every menu bar shows; for an app's, nothing.
+  public var standIn: MenuExtra? {
+    switch self {
+    case .system where self != .controlCenter: .controlCenter
+    case .system, .app: nil
+    }
+  }
 }
 
 /// A menu bar item as Accessibility shows it.

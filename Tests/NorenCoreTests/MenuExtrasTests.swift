@@ -61,4 +61,11 @@ import Testing
     #expect(MenuExtraPlacement.popupShift(50, visible: visible, within: upper) == 0)
     #expect(MenuExtraPlacement.popupShift(-50, visible: visible, within: upper) == -50)
   }
+
+  @Test func `macOS's own items stand in Control Center when hidden, an app's nothing`() {
+    #expect(MenuExtra.sound.standIn == .controlCenter)
+    #expect(MenuExtra.wiFi.standIn == .controlCenter)
+    #expect(MenuExtra.controlCenter.standIn == nil)
+    #expect(MenuExtra.app(bundleId: "io.tailscale.ipn.macsys").standIn == nil)
+  }
 }
