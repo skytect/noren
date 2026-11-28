@@ -6,3 +6,4 @@ clang -arch arm64e -O2 -fobjc-arc -Wall -Werror -shared -o spike-payload.dylib s
   -framework Foundation -framework CoreGraphics -framework AppKit
 swiftc -O -o spike-app SpikeApp.swift
 swiftc -O -o spikectl spikectl.swift
+swiftc -O -o lockq lockq.swift
