@@ -9,7 +9,8 @@ import Testing
     var model = Model(config: config)
     let frame = CGRect(x: 0, y: 0, width: 1200, height: 800)
     _ = model.reduce(
-      .displays([DisplayFacts(id: DisplayID("built-in"), number: 1, frame: frame, workArea: frame)]),
+      .displays([DisplayFacts(id: DisplayID("built-in"), number: 1, frame: frame, workArea: frame)]
+      ),
       at: 0, config: config)
     return model
   }

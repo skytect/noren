@@ -54,7 +54,9 @@ extension Model {
     case .command(let command): effects += perform(command, now: now)
     case .gesture(let gesture): track(gesture, now: now)
     }
-    if !isFloatingFocus { focusedWindow = layout.focusedWindow ?? focusedWindow.flatMap(floatingIfAny) }
+    if !isFloatingFocus {
+      focusedWindow = layout.focusedWindow ?? focusedWindow.flatMap(floatingIfAny)
+    }
     if focusedWindow != before.focusedWindow, let window = focusedWindow,
       event.isCommandOrGesture
     {
