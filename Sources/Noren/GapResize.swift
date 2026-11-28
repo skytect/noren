@@ -137,19 +137,9 @@ final class GapResize {
 
   /// The tiled windows on screen, with their frames as the window server has them now
   private func tiles() -> [GapHit.Tile] {
-    guard !tiled.isEmpty else { return [] }
-    var ids = tiled.map { UnsafeRawPointer(bitPattern: UInt($0.nativeId)) }
-    guard let array = CFArrayCreate(nil, &ids, ids.count, nil),
-      let infos = CGWindowListCreateDescriptionFromArray(array) as? [[String: Any]]
-    else { return [] }
-    let byNative = Dictionary(tiled.map { ($0.nativeId, $0.id) }, uniquingKeysWith: { a, _ in a })
-    return infos.compactMap { info in
-      guard info[kCGWindowIsOnscreen as String] as? Bool == true,
-        let number = info[kCGWindowNumber as String] as? CGWindowID, let id = byNative[number],
-        let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-        let frame = CGRect(dictionaryRepresentation: bounds)
-      else { return nil }
-      return GapHit.Tile(id: id, frame: frame)
+    let frames = WindowFrames.of(tiled.map { $0.nativeId })
+    return tiled.compactMap { window in
+      frames[window.nativeId].map { GapHit.Tile(id: window.id, frame: $0) }
     }
   }
 

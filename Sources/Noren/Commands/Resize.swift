@@ -13,8 +13,9 @@ enum Resize {
       let points = arguments.count == 2 ? Int(arguments[1]) : 20, points > 0
     else { return Commands.fail(usage, status: 2) }
     // The `aerospace` beside this noren, so the two always speak the same protocol
-    let aerospace = URL(filePath: CommandLine.arguments[0]).resolvingSymlinksInPath()
-      .deletingLastPathComponent().appending(path: "aerospace").path
+    guard let executable = Bundle.main.executableURL else { return 1 }
+    let aerospace = executable.resolvingSymlinksInPath().deletingLastPathComponent()
+      .appending(path: "aerospace").path
     guard
       let focused = UInt32(
         output(aerospace, ["list-windows", "--focused", "--format", "%{window-id-native}"]) ?? ""),
@@ -31,7 +32,7 @@ enum Resize {
       else { return nil }
       return UInt32(fields[0])
     }
-    let frames = Self.frames(of: tiled + [focused])
+    let frames = WindowFrames.of(tiled + [focused])
     guard let frame = frames[focused] else {
       return Commands.fail("noren resize: the focused window is not on screen")
     }
@@ -39,23 +40,6 @@ enum Resize {
       arrow, by: points, focused: frame,
       others: tiled.filter { $0 != focused }.compactMap { frames[$0] })
     return output(aerospace, resize.arguments) == nil ? 1 : 0
-  }
-
-  /// The windows' frames as the window server has them, by id
-  private static func frames(of windows: [UInt32]) -> [UInt32: CGRect] {
-    let ids = windows.map { NSNumber(value: $0) } as CFArray
-    guard let info = CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]] else {
-      return [:]
-    }
-    var frames: [UInt32: CGRect] = [:]
-    for window in info {
-      guard let id = window[kCGWindowNumber as String] as? UInt32,
-        let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-        let frame = CGRect(dictionaryRepresentation: bounds)
-      else { continue }
-      frames[id] = frame
-    }
-    return frames
   }
 
   /// What `executable` prints, trimmed, or nil when it fails
