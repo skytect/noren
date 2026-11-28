@@ -21,9 +21,9 @@ count=$2
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 export PATH=/usr/bin:/bin:$PATH
-swiftc -O -swift-version 6 record/main.swift palette.swift -o record-bin >&2
-swiftc -O -swift-version 6 swatch/main.swift palette.swift -o swatch-bin >&2
-mkdir kit && mv record-bin kit/record && mv swatch-bin kit/swatch && cp run.sh kit/
+mkdir -p kit/bin && cp run.sh kit/
+swiftc -O -swift-version 6 record/main.swift palette.swift -o kit/bin/record >&2
+swiftc -O -swift-version 6 swatch/main.swift palette.swift -o kit/bin/swatch >&2
 vm=~/vm/vm
 tar -cf - -C kit . | "$vm" ssh 'rm -rf ~/noren-vm/flash-count && mkdir -p ~/noren-vm/flash-count && tar -xf - -C ~/noren-vm/flash-count' >&2
 "$vm" ssh "sudo launchctl asuser \$(id -u) sudo -u \$(id -un) env NOREN=\$HOME/noren-vm/Noren.app/Contents/MacOS/noren ~/noren-vm/flash-count/run.sh ~/noren-vm/flash-count/out $count $count" >&2
