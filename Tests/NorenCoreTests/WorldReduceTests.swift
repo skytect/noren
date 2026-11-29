@@ -278,4 +278,43 @@ import Testing
     #expect(model.focusedWindow == 3)
     #expect(effects.contains(.focus(3)))
   }
+
+  /// Window 1 on the first workspace; 2 and 3, of the same app, on the second, shown, 3 focused
+  func twoWorkspaces() -> Model {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    _ = model.reduce(.command(.layout(.focusWorkspace(1))), at: 2, config: config)
+    _ = model.reduce(appear(2), at: 3, config: config)
+    _ = model.reduce(appear(3), at: 4, config: config)
+    return model
+  }
+
+  @Test func `an app's fallback focus out of sight after a close keeps this workspace`() {
+    var model = twoWorkspaces()
+    let shown = model.layout.shownWorkspace(on: DisplayID("built-in"))
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .front, frame: .zero)), at: 5, config: config)
+    let closed = model.reduce(
+      .observed(WindowFact(window: 3, kind: .destroyed, frame: .zero)), at: 5.25, config: config)
+    _ = model.reduce(.clock, at: 6, config: config)
+
+    #expect(model.layout.shownWorkspace(on: DisplayID("built-in")) == shown)
+    #expect(model.focusedWindow == 2)
+    #expect(closed.contains(.focus(2)))
+  }
+
+  @Test func `an app's focus on its window out of sight is followed when nothing closes`() {
+    var model = twoWorkspaces()
+    let home = model.layout.workspace(of: 1)
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .front, frame: .zero)), at: 5, config: config)
+    let waiting = model.focusedWindow
+    _ = model.reduce(.clock, at: 5.5, config: config)
+
+    #expect(waiting == 3)
+    #expect(model.focusedWindow == 1)
+    #expect(model.layout.shownWorkspace(on: DisplayID("built-in")) == home)
+  }
 }

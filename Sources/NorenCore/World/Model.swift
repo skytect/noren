@@ -27,6 +27,10 @@ public struct Model: Equatable, Sendable {
   /// Windows opened on their app's usual workspace while another was shown: until it is, the
   /// app's own focus on them is given back
   var placedQuietly: Set<WindowID> = []
+  /// Focus an app moved, by itself, to its window on a workspace not shown, while its focused
+  /// window was still there: what macOS does when that window closes. Held for `FocusHold.lasts`;
+  /// if the focused window is gone by then it was a close, and focus stays on this workspace
+  public var heldFocus: FocusHold?
   /// The overview is open
   public var overviewShown = false
   /// The size each window was last asked to take, so each is asked once per change
@@ -39,6 +43,16 @@ public struct Model: Equatable, Sendable {
   public init(layout: Layout) {
     self.layout = layout
   }
+}
+
+/// Focus reported to a window on a workspace not shown, not followed yet.
+public struct FocusHold: Equatable, Sendable {
+  /// How long a report waits for the focused window to close: macOS reports the app's next window
+  /// about 150 ms after a close, and the window server the close itself about 250 ms after that
+  public static let lasts = 0.5
+  public var window: WindowID
+  /// When it is followed, unless the focused window closes first
+  public var until: Double
 }
 
 /// The mouse's left button or a finger, held down.

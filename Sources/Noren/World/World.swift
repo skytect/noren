@@ -56,8 +56,15 @@ final class World {
     default: break
     }
     let revision = model.revision
+    let held = model.heldFocus
     let effects = model.reduce(event, at: now, config: config)
     for effect in effects { perform?(effect) }
+    if let hold = model.heldFocus, hold != held {
+      Task { [weak self] in
+        try? await Task.sleep(for: .seconds(max(0, hold.until - now)))
+        self?.handle(.clock)
+      }
+    }
     if model.revision != revision {
       for observer in revisionObservers { observer(model) }
     }

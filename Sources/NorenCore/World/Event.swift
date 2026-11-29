@@ -26,6 +26,9 @@ public enum Event: Equatable, Sendable {
   /// The displays now attached, in arrangement order
   case displays([DisplayFacts])
 
+  /// Time has passed: `Model.heldFocus` is due
+  case clock
+
   // From keys, gestures, the bar, the CLI
   case command(Command)
   case gesture(Gesture)

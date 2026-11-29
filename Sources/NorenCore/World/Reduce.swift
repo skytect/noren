@@ -65,7 +65,15 @@ extension Model {
     // app's own Accessibility notice can take a second (a Chromium app); appFocused stays for a
     // change the window server does not report
     case .observed(let fact) where fact.kind == .front: effects += reported(fact.window, now: now)
-    case .observed(let fact): observe(fact, now: now)
+    case .observed(let fact):
+      // The focused window closed while its app's next one waited: that was macOS falling back,
+      // not anyone asking. The Layout's neighbour takes focus, and the app is told
+      let fellBack = heldFocus != nil && fact.kind == .destroyed && fact.window == focusedWindow
+      observe(fact, now: now)
+      if fellBack {
+        heldFocus = nil
+        if let window = layout.focusedWindow { effects.append(.focus(window)) }
+      }
     case .dockReady, .dockGone: break
     case .displays(let facts):
       layout.apply(
@@ -77,8 +85,17 @@ extension Model {
               namedWorkspaces: config.namedWorkspaces)
           }), at: now)
       placeStrays(now: now)
-    case .command(let command): effects += perform(command, now: now, quitApps: config.quitApps)
-    case .gesture(let gesture): track(gesture, now: now)
+    case .clock:
+      if let held = heldFocus, now >= held.until {
+        heldFocus = nil
+        focus(held.window, now: now)
+      }
+    case .command(let command):
+      heldFocus = nil
+      effects += perform(command, now: now, quitApps: config.quitApps)
+    case .gesture(let gesture):
+      heldFocus = nil
+      track(gesture, now: now)
     }
     // A window placed quietly takes focus as usual once its workspace is shown
     if !placedQuietly.isEmpty {
@@ -188,11 +205,23 @@ extension Model {
   /// Follows focus an app or the window server reports: a window placed quietly on a workspace
   /// not shown keeps it from no one, and focus goes back where it was.
   private mutating func reported(_ id: WindowID, now: Double) -> [Effect] {
-    guard placedQuietly.contains(id) else {
-      focus(id, now: now)
+    if placedQuietly.contains(id) { return focusedWindow.map { [.focus($0)] } ?? [] }
+    if fallsBack(to: id) {
+      if heldFocus?.window != id { heldFocus = FocusHold(window: id, until: now + FocusHold.lasts) }
       return []
     }
-    return focusedWindow.map { [.focus($0)] } ?? []
+    heldFocus = nil
+    focus(id, now: now)
+    return []
+  }
+
+  /// Whether focus reported to `id` may be its app falling back from a closing window: `id` is on
+  /// a workspace not shown, and the focused window, of the same app, is still known.
+  private func fallsBack(to id: WindowID) -> Bool {
+    guard let focused = focusedWindow, focused != id, let app = windows[focused]?.pid,
+      windows[id]?.pid == app, isPlaced(id), let workspace = layout.workspace(of: id)
+    else { return false }
+    return !layout.displays.contains { $0.workspaces[$0.activeWorkspace].id == workspace }
   }
 
   private mutating func focus(_ id: WindowID, now: Double) {
