@@ -9,7 +9,9 @@
 import CoreGraphics
 
 public struct Model: Equatable, Sendable {
-  /// Goes up by one with every reduction that changes anything; parts redraw once per revision
+  /// Goes up by one with every reduction that changes anything but where a window was last seen
+  /// (`Window.actual`, which the window server reports with every frame a window moves, and only
+  /// the frame step reads); parts redraw once per revision
   public var revision: UInt64 = 0
   /// The tiled windows, the workspaces and the displays, with their motion
   public var layout: Layout

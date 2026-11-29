@@ -114,7 +114,11 @@ extension Model {
       effects.append(.focus(window))
     }
     effects += sizeRequests(at: now)
-    if self != before { revision = before.revision + 1 }
+    var compared = before
+    if case .observed(let fact) = event, fact.kind == .moved || fact.kind == .resized {
+      compared.windows[fact.window]?.actual = windows[fact.window]?.actual
+    }
+    if self != compared { revision = before.revision + 1 }
     return effects
   }
 

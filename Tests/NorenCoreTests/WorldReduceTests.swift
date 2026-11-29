@@ -317,4 +317,17 @@ import Testing
     #expect(model.focusedWindow == 1)
     #expect(model.layout.shownWorkspace(on: DisplayID("built-in")) == home)
   }
+
+  @Test func `a window seen where it was put is no new revision`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    let revision = model.revision
+    let frame = model.shown(at: 1)[1]?.frame ?? .zero
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .moved, frame: frame)), at: 2, config: config)
+
+    #expect(model.revision == revision)
+    #expect(model.windows[1]?.actual == frame)
+  }
 }
