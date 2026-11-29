@@ -144,11 +144,18 @@ extension Model {
     {
       placedQuietly.insert(facts.id)
     }
+    // One found already open stays on the display it is on
+    let on = usual ?? (window.opened ? nil : shownWorkspace(holding: facts.frame))
     switch facts.kind {
-    case .tile: layout.apply(.open(facts.id, on: usual), at: now)
-    case .float: layout.apply(.open(facts.id, float: facts.frame.size, on: usual), at: now)
+    case .tile: layout.apply(.open(facts.id, on: on), at: now)
+    case .float: layout.apply(.open(facts.id, float: facts.frame.size, on: on), at: now)
     case .ignore: break
     }
+  }
+
+  /// The workspace shown on the display under `frame`'s centre.
+  private func shownWorkspace(holding frame: CGRect?) -> WorkspaceID? {
+    frame.flatMap { layout.shownWorkspace(at: CGPoint(x: $0.midX, y: $0.midY)) }
   }
 
   /// Places every tiled or floating window the Layout has not: one that appeared before any
@@ -157,10 +164,11 @@ extension Model {
     let swallowed = Set(windows.values.compactMap(\.swallowed))
     for window in windows.values.sorted(by: { $0.id < $1.id })
     where !window.special && !swallowed.contains(window.id) && !isPlaced(window.id) {
+      let on = shownWorkspace(holding: window.actual)
       switch window.kind {
-      case .tile: layout.apply(.open(window.id), at: now)
+      case .tile: layout.apply(.open(window.id, on: on), at: now)
       case .float:
-        layout.apply(.open(window.id, float: window.actual?.size ?? .zero), at: now)
+        layout.apply(.open(window.id, float: window.actual?.size ?? .zero, on: on), at: now)
       case .ignore, nil: break
       }
     }

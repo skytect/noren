@@ -148,6 +148,11 @@ public struct Layout: Equatable, Sendable, Codable {
     return usual.count == 1 ? usual[0] : nil
   }
 
+  /// The workspace shown on the display that holds `point`, in window-server coordinates.
+  public func shownWorkspace(at point: CGPoint) -> WorkspaceID? {
+    displays.first { $0.spec.frame.contains(point) }.map { $0.workspaces[$0.activeWorkspace].id }
+  }
+
   /// The workspace `window` is on, tiled or floating.
   public func workspace(of window: WindowID) -> WorkspaceID? {
     locate(window).map { displays[$0.display].workspaces[$0.workspace].id }

@@ -28,6 +28,55 @@ import Testing
     }
   }
 
+  /// A laptop with a monitor above it, as the window server places them
+  func laptopUnderMonitor() -> Model {
+    var model = Model(config: config)
+    let laptop = CGRect(x: 0, y: 0, width: 1200, height: 800)
+    let monitor = CGRect(x: 0, y: -1080, width: 1920, height: 1080)
+    _ = model.reduce(
+      .displays([
+        DisplayFacts(id: DisplayID("laptop"), number: 1, frame: laptop, workArea: laptop),
+        DisplayFacts(id: DisplayID("monitor"), number: 2, frame: monitor, workArea: monitor),
+      ]), at: 0, config: config)
+    return model
+  }
+
+  func appear(_ id: WindowID, at frame: CGRect) -> Event {
+    .windowAppeared(
+      WindowFacts(
+        id: id, pid: 10, bundleID: "app", appName: "App", title: "\(id)", kind: .tile,
+        frame: frame))
+  }
+
+  @Test func `a window found open on the monitor stays on the monitor`() {
+    var model = laptopUnderMonitor()
+
+    _ = model.reduce(
+      appear(1, at: CGRect(x: 100, y: -900, width: 600, height: 400)), at: 1, config: config)
+
+    #expect(model.layout.workspace(of: 1) == model.layout.displays[1].workspaces[0].id)
+  }
+
+  @Test func `a window the person opens goes to the focused display wherever it starts`() {
+    var model = laptopUnderMonitor()
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .created, frame: .zero)), at: 1, config: config)
+    _ = model.reduce(
+      appear(1, at: CGRect(x: 100, y: -900, width: 600, height: 400)), at: 2, config: config)
+
+    #expect(model.layout.workspace(of: 1) == model.layout.displays[0].workspaces[0].id)
+  }
+
+  @Test func `a window found open off every display goes to the focused display`() {
+    var model = laptopUnderMonitor()
+
+    _ = model.reduce(
+      appear(1, at: CGRect(x: -20000, y: 70, width: 600, height: 400)), at: 1, config: config)
+
+    #expect(model.layout.workspace(of: 1) == model.layout.displays[0].workspaces[0].id)
+  }
+
   @Test func `a tiled window joins the layout focused and is asked for its size once`() {
     var model = world()
 
