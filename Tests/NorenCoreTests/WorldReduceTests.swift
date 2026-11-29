@@ -346,4 +346,19 @@ import Testing
     #expect(meanwhile == 2)
     #expect(model.focusedWindow == 3)
   }
+
+  @Test func `an echo of noren's own motion tells the layout nothing`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    let placed = model.shown(at: 1)[1]?.frame ?? .zero
+    let revision = model.revision
+
+    _ = model.reduce(
+      .observed(
+        WindowFact(window: 1, kind: .moved, frame: placed.offsetBy(dx: 30, dy: 0), echo: true)),
+      at: 2, config: config)
+
+    #expect(model.shown(at: 2)[1]?.frame == placed)
+    #expect(model.revision == revision)
+  }
 }

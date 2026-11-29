@@ -50,9 +50,12 @@ final class World {
 
   func handle(_ event: Event) {
     let now = CACurrentMediaTime()
+    var event = event
     switch event {
     case .dockReady: committer.reset()
-    case .observed(let fact): committer.observe(fact)
+    case .observed(var fact):
+      fact.echo = committer.observe(fact)
+      event = .observed(fact)
     default: break
     }
     let revision = model.revision

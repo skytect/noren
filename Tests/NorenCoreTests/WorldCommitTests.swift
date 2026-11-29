@@ -88,6 +88,24 @@ import Testing
     #expect(theirs == [WindowOp(window: 1, origin: origin)])
   }
 
+  @Test func `a move the Dock made a frame ago is still its own, though the next has gone`() {
+    var model = world(size: .zero)
+    var committer = Committer()
+    resized(&model, to: target(model).size)
+    var shown = model.shown(at: 1)
+    _ = committer.ops(for: shown, in: model, at: 1)
+    let first = target(model)
+    shown[1]?.frame = first.offsetBy(dx: 40, dy: 0)
+    _ = committer.ops(for: shown, in: model, at: 1.02)
+
+    let late = committer.observe(WindowFact(window: 1, kind: .moved, frame: first))
+    let other = committer.observe(
+      WindowFact(window: 1, kind: .moved, frame: first.offsetBy(dx: 7, dy: 0)))
+
+    #expect(late)
+    #expect(!other)
+  }
+
   @Test func `a window noren does not place is shown once, where its app has it`() {
     var model = world(size: .zero)
     _ = model.reduce(

@@ -48,10 +48,20 @@ sleep 2
 seconds=$(awk "BEGIN { print int(($switches + $slides + 2) * $pause + 5) }")
 # Through launchd in the GUI session, as the guest's `shot` does: a capture whose responsible
 # process is an ssh session asks for approval on every capture
-started=$(date +%s)
 launchctl submit -l local.noren.flash-record -- /bin/sh -c \
   "'$here/bin/record' $seconds >'$PWD/record.log' 2>'$PWD/record.err'"
-sleep 2
+# ScreenCaptureKit can take a minute to start in a fresh session: act only once it records
+for _ in $(seq 1 240); do
+  grep -q '^start' record.log 2>/dev/null && break
+  sleep 0.5
+done
+if ! grep -q '^start' record.log; then
+  echo "record never started: $(cat record.err)" >&2
+  launchctl remove local.noren.flash-record
+  exit 1
+fi
+started=$(date +%s)
+sleep 1
 : >actions.log
 act() {
   echo "$1 $(now) ${*:2}" >>actions.log

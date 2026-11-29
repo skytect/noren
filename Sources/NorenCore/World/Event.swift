@@ -80,11 +80,15 @@ public struct WindowFact: Equatable, Sendable {
   public var kind: Kind
   /// The server's bounds at the time; zero for destroyed
   public var frame: CGRect
+  /// A move the Dock made itself: it reports the origin the Dock was sent, a frame of noren's own
+  /// motion, which tells the layout nothing
+  public var echo: Bool
 
-  public init(window: WindowID, kind: Kind, frame: CGRect) {
+  public init(window: WindowID, kind: Kind, frame: CGRect, echo: Bool = false) {
     self.window = window
     self.kind = kind
     self.frame = frame
+    self.echo = echo
   }
 }
 

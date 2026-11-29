@@ -194,7 +194,8 @@ extension Model {
       guard windows[fact.window] != nil else { return }
       windows[fact.window]?.actual = fact.frame
       // A dragged window is where the drag puts it
-      guard isPlaced(fact.window), !follow(fact, now: now), layout.movingWindow != fact.window
+      guard isPlaced(fact.window), !fact.echo, !follow(fact, now: now),
+        layout.movingWindow != fact.window
       else { return }
       layout.apply(.observe(fact.window, frame: fact.frame), at: now)
     case .created:

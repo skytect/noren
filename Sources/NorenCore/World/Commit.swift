@@ -89,6 +89,10 @@ public struct Committer: Equatable, Sendable {
   public static let sizeSlack = 2.0
 
   public private(set) var applied: [WindowID: Applied] = [:]
+  /// The origins last sent per window, newest last: the window server reports a move a frame or
+  /// two after the Dock made it, by when the next one may have gone
+  private var sent: [WindowID: [CGPoint]] = [:]
+  private static let sentKept = 4
   /// When each window not yet shown was first seen
   private var waiting: [WindowID: Double] = [:]
 
@@ -101,15 +105,18 @@ public struct Committer: Equatable, Sendable {
   /// sends it all again.
   public mutating func reset() {
     applied = [:]
+    sent = [:]
   }
 
   /// Follows a window-server fact about what the Dock set: a window someone else moved (its app,
   /// a title-bar drag) is moved again by the next frame to where it is shown. A move the Dock
-  /// made itself reports the origin it was sent, and changes nothing.
-  public mutating func observe(_ fact: WindowFact) {
-    if fact.kind == .moved, applied[fact.window]?.origin != fact.frame.origin {
-      applied[fact.window]?.origin = nil
-    }
+  /// made itself reports the origin it was sent, changes nothing, and is answered true: an echo.
+  @discardableResult
+  public mutating func observe(_ fact: WindowFact) -> Bool {
+    guard fact.kind == .moved, applied[fact.window]?.origin != nil else { return false }
+    if sent[fact.window]?.contains(fact.frame.origin) == true { return true }
+    applied[fact.window]?.origin = nil
+    return false
   }
 
   /// The ops that bring the Dock from what it applied to `shown`, given each window's `actual`
@@ -142,6 +149,8 @@ public struct Committer: Equatable, Sendable {
           if had.origin != frame.origin {
             op.origin = frame.origin
             had.origin = frame.origin
+            sent[id, default: []].append(frame.origin)
+            if sent[id]!.count > Self.sentKept { sent[id]!.removeFirst() }
           }
           // Shown through a cover while its app resizes it, but only once it has been shown, and
           // not while its zoom comes off: the cover would go up over the window still zoomed, and
@@ -176,6 +185,7 @@ public struct Committer: Equatable, Sendable {
     for id in applied.keys where shown[id] == nil {
       applied[id] = nil
       waiting[id] = nil
+      sent[id] = nil
     }
     return ops
   }
