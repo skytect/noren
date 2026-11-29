@@ -670,7 +670,7 @@ public struct Workspace: Equatable, Sendable {
   /// niri `center_visible_columns`, scrolling.rs:2284-2340.
   mutating func centreVisibleColumns(_ context: LayoutContext) {
     let area = context.area
-    guard !columns.isEmpty, context.options.centering != .always else { return }
+    guard !columns.isEmpty, centering(context.options) != .always else { return }
     let inView = columnsInView(area)
     guard let leftmostX = inView.leftmostX, let activeX = inView.activeX else { return }
     let free = area.work.width - inView.taken + area.gaps
@@ -686,7 +686,7 @@ public struct Workspace: Equatable, Sendable {
     guard !columns.isEmpty, !columns[activeColumn].isFullscreen,
       columns[activeColumn].width != .proportion(1)
     else { return }
-    if context.options.centering == .always {
+    if centering(context.options) == .always {
       setWidth(.proportion(1), context)
       return
     }
