@@ -78,34 +78,32 @@ final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
   }
 }
 
-let done = DispatchSemaphore(value: 0)
-Task {
-  do {
-    let content = try await SCShareableContent.current
-    guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
-    else { throw NSError(domain: "record", code: 1) }
-    let configuration = SCStreamConfiguration()
-    configuration.width = display.width / divisor
-    configuration.height = display.height / divisor
-    configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-    configuration.pixelFormat = kCVPixelFormatType_32BGRA
-    configuration.colorSpaceName = CGColorSpace.sRGB
-    configuration.showsCursor = false
-    configuration.queueDepth = 4
-    let recorder = Recorder(
-      origin: display.frame.origin, scale: Double(display.width) / Double(configuration.width))
-    let stream = SCStream(
-      filter: SCContentFilter(display: display, excludingWindows: []),
-      configuration: configuration, delegate: nil)
-    try stream.addStreamOutput(
-      recorder, type: .screen, sampleHandlerQueue: DispatchQueue(label: "record"))
-    try await stream.startCapture()
-    print("start", Date().timeIntervalSince1970, display.frame.debugDescription)
-    try await Task.sleep(for: .seconds(seconds))
-    try await stream.stopCapture()
-  } catch {
-    FileHandle.standardError.write("record: \(error)\n".data(using: .utf8)!)
-  }
-  done.signal()
+// Awaited at the top level: a Task here would run on the main actor, which a semaphore wait on
+// the main thread would never let start
+do {
+  let content = try await SCShareableContent.current
+  guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
+  else { throw NSError(domain: "record", code: 1) }
+  let configuration = SCStreamConfiguration()
+  configuration.width = display.width / divisor
+  configuration.height = display.height / divisor
+  configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+  configuration.pixelFormat = kCVPixelFormatType_32BGRA
+  configuration.colorSpaceName = CGColorSpace.sRGB
+  configuration.showsCursor = false
+  configuration.queueDepth = 4
+  let recorder = Recorder(
+    origin: display.frame.origin, scale: Double(display.width) / Double(configuration.width))
+  let stream = SCStream(
+    filter: SCContentFilter(display: display, excludingWindows: []),
+    configuration: configuration, delegate: nil)
+  try stream.addStreamOutput(
+    recorder, type: .screen, sampleHandlerQueue: DispatchQueue(label: "record"))
+  try await stream.startCapture()
+  print("start", Date().timeIntervalSince1970, display.frame.debugDescription)
+  fflush(stdout)
+  try await Task.sleep(for: .seconds(seconds))
+  try await stream.stopCapture()
+} catch {
+  FileHandle.standardError.write("record: \(error)\n".data(using: .utf8)!)
 }
-done.wait()
