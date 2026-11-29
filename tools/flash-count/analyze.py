@@ -62,7 +62,7 @@ def read_revisions(path):
             continue
         if not message.startswith('rev '):
             continue
-        words = message.split()
+        words = message.partition(' by ')[0].split()
         windows = {}
         for item in words[3:]:
             wid, frame, visible = item.split(':')

@@ -44,6 +44,9 @@ final class World {
     committer.applied[window]?.visible == true
   }
 
+  /// The event reduced last: what made the revision observers are told of
+  private(set) var cause: Event?
+
   func send(_ command: Command) {
     handle(.command(command))
   }
@@ -59,6 +62,7 @@ final class World {
     default: break
     }
     let revision = model.revision
+    cause = event
     let held = model.heldFocus
     let effects = model.reduce(event, at: now, config: config)
     for effect in effects { perform?(effect) }
