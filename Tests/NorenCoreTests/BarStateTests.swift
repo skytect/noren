@@ -35,9 +35,9 @@ import Testing
     #expect(state.chips[1]?.count == 1)
   }
 
-  @Test func `a named workspace shows its name and the others a dot`() {
+  @Test func `a named workspace shows its name and the others their place on the display`() {
     #expect(state.labels[keys[0]] == "chat")
-    #expect(state.labels[keys[1]] == BarState.dot)
+    #expect(state.labels[keys[1]] == "2")
   }
 
   @Test func `only the display showing tiled windows is busy`() {

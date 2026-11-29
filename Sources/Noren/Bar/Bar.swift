@@ -3,8 +3,8 @@
 // wallpaper as the desktop fills it.
 //
 // Left: the screen's workspaces, top first, without the empty one at the bottom unless it is shown
-// (BarState); the focused one in the accent colour. Each shows its name if it has one, else a dot,
-// then the icons of the apps with windows on it (ChipLayout). A click switches; scrolling over
+// (BarState); the focused one in the accent colour. Each shows its name if it has one, else its
+// place on the display (the number Super+N goes to), then the icons of the apps with windows on it (ChipLayout). A click switches; scrolling over
 // them (a wheel, or two fingers on a trackpad, one step per swipe) steps to the next or previous
 // one on that screen. Then the key binding mode while it is not the main one.
 //

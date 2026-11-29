@@ -34,13 +34,11 @@ public struct FocusedApp: Equatable, Sendable {
 /// What the bar shows of the model. Screens are numbered by their place in NSScreen.screens, from
 /// 0. A workspace is known by a key, its WorkspaceID's number.
 public struct BarState: Equatable, Sendable {
-  /// What an unnamed workspace's chip shows
-  public static let dot = "\u{2022}"
-
   /// Each screen's chips, its workspaces top first, without the empty one at the bottom unless it
   /// is shown.
   public let chips: [Int: [String]]
-  /// What each chip shows: its workspace's name, or a dot.
+  /// What each chip shows: its workspace's name, or its place on its display from 1, the number
+  /// Super+N goes to (niri's bar shows the same).
   public let labels: [String: String]
   /// The workspace on each screen.
   public let visible: [Int: String]
@@ -84,7 +82,7 @@ public struct BarState: Equatable, Sendable {
           index == display.workspaces.count - 1 && workspace.isEmpty && workspace.name == nil
         guard isShown || !isTrailingEmpty else { continue }
         chips[screen, default: []].append(key)
-        labels[key] = workspace.name ?? Self.dot
+        labels[key] = workspace.name ?? String(index + 1)
       }
     }
     let focused = model.focusedWindow.flatMap { model.windows[$0] }.map { window in
