@@ -113,8 +113,15 @@ public struct Committer: Equatable, Sendable {
   /// Follows a window-server fact about what the Dock set: a window someone else moved (its app,
   /// a title-bar drag) is moved again by the next frame to where it is shown. A move the Dock
   /// made itself reports the origin it was sent, changes nothing, and is answered true: an echo.
+  /// A window reported created, even one known before (an app may order one in again), is
+  /// held hidden by the Dock until an op shows or hides it, so nothing applied to it holds.
   @discardableResult
   public mutating func observe(_ fact: WindowFact) -> Bool {
+    if fact.kind == .created {
+      applied[fact.window] = nil
+      sent[fact.window] = nil
+      return false
+    }
     guard fact.kind == .moved, applied[fact.window]?.origin != nil else { return false }
     // The Dock sends a frame of motion in fractions of a point; the window server keeps whole ones
     let seen = fact.frame.origin

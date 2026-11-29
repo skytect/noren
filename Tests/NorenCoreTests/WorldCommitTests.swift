@@ -135,6 +135,18 @@ import Testing
     #expect(second.isEmpty)
   }
 
+  @Test func `a hidden window reported created again is hidden again`() {
+    var model = world(size: .zero)
+    var committer = Committer()
+    _ = model.reduce(.command(.moveToSpecial(1)), at: 1, config: config)
+    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
+
+    committer.observe(WindowFact(window: 1, kind: .created, frame: .zero))
+    let again = committer.ops(for: model.shown(at: 2), in: model, at: 2)
+
+    #expect(again == [WindowOp(window: 1, visible: false)])
+  }
+
   @Test func `the overview zooms a shown window where it is, and closing it puts it back`() {
     var model = world(size: .zero)
     var committer = Committer()
