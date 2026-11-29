@@ -3,9 +3,11 @@ import NorenCore
 import Testing
 
 @Suite struct OverviewZoomTests {
-  /// A 1000 by 600 display at the origin, workspaces 660 apart, the second of four at the top
+  /// A 1000 by 600 display at the origin, workspaces 660 apart, the second of four at the top,
+  /// the overview open
   private static let zoom = OverviewZoom(
-    display: CGRect(x: 0, y: 0, width: 1000, height: 600), stride: 660, top: 1, count: 4)
+    display: CGRect(x: 0, y: 0, width: 1000, height: 600), stride: 660, top: 1, count: 4,
+    zoom: 0.5)
 
   @Test func `a window filling the display is shown at half size in its middle`() {
     let presented = Self.zoom.presented(CGRect(x: 0, y: 0, width: 1000, height: 600))
@@ -35,7 +37,8 @@ import Testing
 
   @Test func `no workspace past the stack's ends or off the display`() {
     let first = OverviewZoom(
-      display: CGRect(x: 0, y: 0, width: 1000, height: 600), stride: 660, top: 0, count: 1)
+      display: CGRect(x: 0, y: 0, width: 1000, height: 600), stride: 660, top: 0, count: 1,
+      zoom: 0.5)
 
     #expect(first.workspace(at: CGPoint(x: 500, y: 100)) == nil)
     #expect(first.workspace(at: CGPoint(x: 500, y: 500)) == nil)

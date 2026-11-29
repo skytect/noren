@@ -93,6 +93,7 @@ extension Model {
         heldFocus = nil
         focus(held.window, now: now)
       }
+      if let due = layout.dragHoldDue, now >= due { layout.apply(.activateDragHold, at: now) }
     case .command(let command):
       heldFocus = nil
       effects += perform(command, now: now, quitApps: config.quitApps)
@@ -314,7 +315,7 @@ extension Model {
     case .setSwallowed(let child, let terminal):
       windows[child]?.swallowed = terminal
       if let terminal { layout.apply(.close(terminal), at: now) }
-    case .toggleOverview: overviewShown.toggle()
+    case .toggleOverview: layout.apply(.toggleOverview, at: now)
     case .focusPreviousWindow(let sameApp):
       // niri input/mod.rs, FocusWindowPrevious: the most recent other window
       recent.commit()
@@ -381,24 +382,25 @@ extension Model {
     if floats { requestedSizes[id] = nil }
   }
 
+  /// Shows `workspace` on its display, which takes focus, empty or not.
   private mutating func show(_ workspace: WorkspaceID, now: Double) {
     guard let (d, w) = locate(workspace) else { return }
-    if d != layout.focusedDisplay, let window = layout.displays[d].workspaces[w].activeWindow {
-      layout.apply(.activate(window), at: now)
-    } else if d == layout.focusedDisplay {
-      layout.apply(.focusWorkspace(w), at: now)
-    }
+    layout.focusedDisplay = d
+    layout.apply(.focusWorkspace(w), at: now)
   }
 
   private mutating func track(_ gesture: Gesture, now: Double) {
     switch gesture {
-    case .viewBegan: layout.apply(.beginViewGesture, at: now)
+    case .viewBegan(let point, let byPointer):
+      layout.apply(.beginViewGesture(at: point, byPointer: byPointer), at: now)
     case .viewMoved(let delta, let time): layout.trackView(delta: delta, at: time)
     case .viewEnded: layout.apply(.endViewGesture, at: now)
-    case .workspaceBegan: layout.apply(.beginWorkspaceGesture, at: now)
+    case .workspaceBegan(let point): layout.apply(.beginWorkspaceGesture(at: point), at: now)
     case .workspaceMoved(let delta, let time): layout.trackWorkspaces(delta: delta, at: time)
     case .workspaceEnded: layout.apply(.endWorkspaceGesture, at: now)
-    case .overview: overviewShown.toggle()
+    case .overviewBegan: layout.apply(.beginOverviewGesture, at: now)
+    case .overviewMoved(let delta, let time): layout.trackOverview(delta: delta, at: time)
+    case .overviewEnded: layout.apply(.endOverviewGesture, at: now)
     case .moveBegan(let window, let point): layout.apply(.beginMove(window, at: point), at: now)
     case .moveTracked(let point, let time): layout.trackMove(to: point, at: time)
     case .moveEnded: layout.apply(.endMove, at: now)

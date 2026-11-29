@@ -38,8 +38,6 @@ public struct Model: Equatable, Sendable {
   public var askedFocus: FocusHold?
   /// Apps a key just asked for a window: the next one each opens is the person's
   public var expected = ExpectedWindows()
-  /// The overview is open
-  public var overviewShown = false
   /// When each window last held focus
   public var recent = RecentWindows()
   /// The recent windows switcher, while it is open
@@ -59,6 +57,15 @@ public struct Model: Equatable, Sendable {
 
   public init(layout: Layout) {
     self.layout = layout
+  }
+
+  /// The overview is open, or opening (the Layout's)
+  public var overviewShown: Bool { layout.overviewOpen }
+
+  /// When the model next changes with time alone, for a `.clock` then: held focus is followed, or
+  /// a window held still over a workspace in the overview shows it
+  public var due: Double? {
+    [heldFocus?.until, layout.dragHoldDue].compactMap { $0 }.min()
   }
 }
 

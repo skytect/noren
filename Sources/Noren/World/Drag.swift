@@ -20,6 +20,11 @@
 // A press with the modifier never reaches the app under it (with Ctrl: no right-click). The window
 // is never moved here: the World places it under the pointer and the Dock moves it, as every
 // window. The events come through noren's one event tap (EventTap), which needs Accessibility.
+//
+// In the overview, as in niri's (input/mod.rs:3328-3431), no key is needed: the left button on a
+// window drags it, to another place, workspace or display, and let go where it was it focuses the
+// window and closes the overview (the Layout tells which); the right button drags the view of the
+// workspace under it sideways. A press away from any window goes on to the overview's panel.
 import AppKit
 import NorenCore
 import QuartzCore
@@ -31,6 +36,8 @@ final class Drag: Part {
     case moving
     case resizing(at: CGPoint)
     case swiping(PointerSwipe)
+    /// The right button dragging a workspace's view in the overview, last at this point
+    case scrolling(from: CGPoint)
   }
 
   /// The middle button's number in CGEvent's mouseEventButtonNumber
@@ -97,6 +104,7 @@ final class Drag: Part {
       return false
     case .leftMouseDown, .rightMouseDown:
       end()
+      if world.model.overviewShown { return pressInOverview(type, at: point) }
       let keys = event.flags.intersection([.maskControl, .maskAlternate, .maskCommand])
       if type == .leftMouseDown, keys.isEmpty, window(at: point) == nil,
         let hit = gap(at: point)
@@ -142,6 +150,10 @@ final class Drag: Part {
         return false
       case .swiping:
         return true
+      case .scrolling(let last):
+        held = .scrolling(from: point)
+        world.handle(.gesture(.viewMoved(delta: last.x - point.x, time: now)))
+        return false
       case .pressed:
         // A window the World follows under this press is dragged by its title bar: the window
         // server reports only its first few moves, so the World follows the pointer from here
@@ -157,13 +169,28 @@ final class Drag: Part {
       switch held {
       case .swiping: return true
       case .pressed, nil: passed = true
-      case .moving, .resizing: passed = false
+      case .moving, .resizing, .scrolling: passed = false
       }
       end()
       return passed
     default:
       return true
     }
+  }
+
+  /// Follows a press in the overview, at `point` as seen; false to take it from the panel under it.
+  private func pressInOverview(_ type: CGEventType, at point: CGPoint) -> Bool {
+    if type == .rightMouseDown {
+      held = .scrolling(from: point)
+      world.handle(.gesture(.viewBegan(at: point, byPointer: true)))
+      return false
+    }
+    guard let window = world.model.layout.window(seenAt: point, at: CACurrentMediaTime()) else {
+      return true
+    }
+    held = .moving
+    world.handle(.gesture(.moveBegan(window, at: point)))
+    return false
   }
 
   /// Ends the drag going on, if one is
@@ -173,6 +200,7 @@ final class Drag: Part {
     case .moving: world.handle(.gesture(.moveEnded))
     case .resizing: world.handle(.gesture(.resizeEnded))
     case .swiping(let swipe): for gesture in swipe.end() { world.handle(.gesture(gesture)) }
+    case .scrolling: world.handle(.gesture(.viewEnded))
     case nil: break
     }
     held = nil
@@ -194,7 +222,7 @@ final class Drag: Part {
   /// Shows the resize arrow over a gap, and gives the cursor back once off it
   private func hover(at point: CGPoint) {
     guard held == nil else { return }
-    if let hit = gap(at: point), window(at: point) == nil {
+    if !world.model.overviewShown, let hit = gap(at: point), window(at: point) == nil {
       showCursor(for: hit)
     } else if cursorSet {
       cursorSet = false

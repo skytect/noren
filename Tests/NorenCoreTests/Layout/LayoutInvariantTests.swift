@@ -131,7 +131,7 @@ struct SeededGenerator: RandomNumberGenerator {
   /// A view or workspace swipe of a few random readings.
   func swipe(_ layout: inout Layout, _ random: inout SeededGenerator, _ now: inout Double) {
     let horizontal = Bool.random(using: &random)
-    layout.apply(horizontal ? .beginViewGesture : .beginWorkspaceGesture, at: now)
+    layout.apply(horizontal ? .beginViewGesture() : .beginWorkspaceGesture(), at: now)
     for _ in 0..<Int.random(in: 1...6, using: &random) {
       now += Double.random(in: 0.005...0.05, using: &random)
       let delta = Double.random(in: -300...300, using: &random)

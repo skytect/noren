@@ -1,6 +1,6 @@
 // The trackpads' fingers as the World's gestures (TouchSwipe has the map): read through
 // MultitouchSupport (Trackpads), which needs Input Monitoring. macOS's own three- and four-finger
-// swipes should be off, or both follow the same fingers.
+// swipes and its four-finger pinch should be off, or both follow the same fingers.
 import IOKit.hid
 import NorenCore
 

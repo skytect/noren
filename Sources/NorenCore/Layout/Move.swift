@@ -13,6 +13,13 @@
 // niri starts the drag with a rubber band (the window lags the pointer) up to 256 points. Here the
 // window follows 1:1 from the first point, because macOS itself moves a window dragged by its
 // title bar 1:1, and a band would fight it. The distance is shorter for the same reason.
+//
+// In the overview the pointer is where windows are seen, zoomed; the window lands on whichever
+// workspace is seen under it, on any display, without that workspace being shown (niri
+// mod.rs:4326-4327). Held at the top or bottom of the stack the workspaces scroll; held still over
+// a workspace for `holdDelay`, that workspace is shown and the overview closes, the window still
+// in hand. niri holds like this only for dragged data (mod.rs:2783-2840); noren does it for a
+// dragged window too, the one thing dragged in its overview.
 
 import CoreGraphics
 
@@ -39,8 +46,12 @@ public struct InsertHint: Equatable, Sendable {
 struct InteractiveMove: Equatable, Sendable {
   /// How far the pointer goes before the window leaves its place.
   static let startDistance = 48.0
+  /// How long a dragged window is held over a workspace in the overview before that workspace is
+  /// shown (niri's, from gnome-shell, mod.rs:2797).
+  static let holdDelay = 0.75
 
   let window: WindowID
+  /// Where the pointer is seen, global: through the overview's zoom when it is open
   let start: CGPoint
   var pointer: CGPoint
   /// Where in the window the pointer holds it, as a fraction of its size, so it stays under the
@@ -50,6 +61,13 @@ struct InteractiveMove: Equatable, Sendable {
   var floats: Bool
   /// Out of the layout, once past `startDistance`.
   var lifted: Lifted?
+  /// The workspace a lifted window is held over in the overview, and since when.
+  var hold: Hold?
+
+  struct Hold: Equatable, Sendable {
+    var workspace: WorkspaceID
+    var since: Double
+  }
 
   struct Lifted: Equatable, Sendable {
     var size: CGSize
@@ -59,8 +77,8 @@ struct InteractiveMove: Equatable, Sendable {
     var float: FloatingWindow?
   }
 
-  /// The window's frame for the pointer where it is now.
-  func frame(size: CGSize) -> CGRect {
+  /// The window's frame for the pointer laid out at `pointer`.
+  func frame(size: CGSize, at pointer: CGPoint) -> CGRect {
     CGRect(
       x: pointer.x - grip.x * size.width, y: pointer.y - grip.y * size.height,
       width: size.width, height: size.height)
@@ -222,30 +240,54 @@ extension Layout {
     displays.firstIndex { $0.spec.frame.contains(point) } ?? focusedDisplay
   }
 
-  /// Where the dragged window would land if let go now, once it has left its place.
+  /// Where the dragged window would land if let go at `time`: the display under the pointer, the
+  /// workspace seen under it there (the shown one when none is), and the pointer laid out, global
+  /// and within that workspace's view.
+  func dropTarget(at time: Double) -> (
+    display: Int, workspace: Int, pointer: CGPoint, inWorkspace: CGPoint
+  ) {
+    let pointer = interactiveMove?.pointer ?? .zero
+    let (d, laidOut) = laidOut(pointer, at: time)
+    let w = workspaceIndex(seenAt: pointer, at: time)?.workspace ?? displays[d].activeWorkspace
+    let origin = workspaceOrigin(d, w, at: time)
+    return (d, w, laidOut, CGPoint(x: laidOut.x - origin.x, y: laidOut.y - origin.y))
+  }
+
+  /// Where the dragged window would land if let go now, once it has left its place; its frame is
+  /// where the hint is seen.
   public func insertHint(at time: Double) -> InsertHint? {
     guard let move = interactiveMove, move.lifted != nil else { return nil }
-    let d = display(at: move.pointer)
-    let display = displays[d]
-    let workspace = display.workspaces[display.activeWorkspace]
-    let context = context(d, time)
-    let origin = display.spec.frame.origin
-    let point = CGPoint(x: move.pointer.x - origin.x, y: move.pointer.y - origin.y)
-    let position = move.floats ? .floating : workspace.insertPosition(at: point, context)
-    let frame = workspace.insertHintFrame(position, context)?.offsetBy(dx: origin.x, dy: origin.y)
+    let target = dropTarget(at: time)
+    let display = displays[target.display]
+    let workspace = display.workspaces[target.workspace]
+    let context = context(target.display, time)
+    let position =
+      move.floats ? .floating : workspace.insertPosition(at: target.inWorkspace, context)
+    let origin = workspaceOrigin(target.display, target.workspace, at: time)
+    let frame = workspace.insertHintFrame(position, context).map {
+      overview(of: display, at: time).presented($0.offsetBy(dx: origin.x, dy: origin.y))
+    }
     return InsertHint(
       display: display.id, workspace: workspace.id, position: position, frame: frame)
   }
 
+  /// When a window dragged in the overview has been held over one workspace long enough for
+  /// `activateDragHold`.
+  public var dragHoldDue: Double? {
+    interactiveMove?.hold.map { $0.since + InteractiveMove.holdDelay }
+  }
+
   mutating func beginMove(_ window: WindowID, at point: CGPoint, now: Double) {
+    // In the overview a window is seen while its workspace is, not only on the one shown
     guard interactiveMove == nil,
       let shown = placements(at: now).first(where: { $0.window == window }),
-      shown.isVisible
+      shown.isVisible || overviewOpen
     else { return }
     let frame = shown.frame
+    let laidOut = laidOut(point, at: now).point
     let grip = CGPoint(
-      x: min(max((point.x - frame.minX) / max(frame.width, 1), 0), 1),
-      y: min(max((point.y - frame.minY) / max(frame.height, 1), 0), 1))
+      x: min(max((laidOut.x - frame.minX) / max(frame.width, 1), 0), 1),
+      y: min(max((laidOut.y - frame.minY) / max(frame.height, 1), 0), 1))
     interactiveMove = InteractiveMove(
       window: window, start: point, pointer: point, grip: grip, floats: shown.isFloating)
   }
@@ -262,18 +304,23 @@ extension Layout {
     followEdges(at: time)
   }
 
-  /// Scrolls the shown workspace under a lifted, tiling drag when the pointer is near its edge,
-  /// and stops every other workspace's edge scroll.
+  /// Scrolls the workspace under a lifted, tiling drag when the pointer is near its display's
+  /// side edges, and in the overview the stack when near its top or bottom; stops every other
+  /// edge scroll. A window held still over a workspace in the overview, nothing scrolling, starts
+  /// the hold.
   private mutating func followEdges(at now: Double) {
     let move = interactiveMove
-    var scrolled: (display: Int, workspace: Int)?
-    if let move, move.lifted != nil, !move.floats {
-      let d = display(at: move.pointer)
-      scrolled = (d, displays[d].activeWorkspace)
-    }
+    let lifted = move?.lifted != nil
+    let target = lifted ? dropTarget(at: now) : nil
+    let zoom = overviewZoom(at: now)
     for d in displays.indices {
+      if let move, let target, target.display == d, overviewOpen {
+        displays[d].edgeScroll(at: move.pointer, zoom: zoom, now: now, options: options)
+      } else {
+        displays[d].stopEdgeScroll(now: now, options: options)
+      }
       for w in displays[d].workspaces.indices {
-        if let scrolled, scrolled == (d, w), let move {
+        if let move, let target, !move.floats, (target.display, target.workspace) == (d, w) {
           let x = move.pointer.x - displays[d].spec.frame.minX
           displays[d].workspaces[w].edgeScroll(pointerX: x, context(d, now))
         } else {
@@ -281,6 +328,33 @@ extension Layout {
         }
       }
     }
+    guard var move = interactiveMove else { return }
+    let scrolling = displays.contains {
+      $0.isEdgeScrolling || $0.workspaces.contains { $0.view.isEdgeScrolling }
+    }
+    let over =
+      overviewOpen && lifted && !scrolling
+      ? workspace(seenAt: move.pointer, at: now) : nil
+    if let over {
+      if move.hold?.workspace != over { move.hold = .init(workspace: over, since: now) }
+    } else {
+      move.hold = nil
+    }
+    interactiveMove = move
+  }
+
+  /// Shows the workspace a dragged window has been held over and closes the overview; the drag
+  /// goes on.
+  mutating func activateDragHold(now: Double) {
+    guard let hold = interactiveMove?.hold,
+      let d = displays.firstIndex(where: { $0.index(of: hold.workspace) != nil }),
+      let w = displays[d].index(of: hold.workspace)
+    else { return }
+    interactiveMove?.hold = nil
+    displays[d].stopEdgeScroll(now: now, options: options)
+    focusedDisplay = d
+    displays[d].activateWorkspace(w, now: now, options: options)
+    if overviewOpen { toggleOverview(now: now) }
   }
 
   /// Takes the dragged window out of its workspace.
@@ -301,17 +375,26 @@ extension Layout {
 
   /// Lets go of the dragged window: back to its place if it never left it, else where the
   /// insert hint is, on the display under the pointer, which takes focus.
+  /// In the overview, a window pressed and let go without leaving its place was clicked: it is
+  /// focused and the overview closes (niri input/mod.rs:3428-3431).
   mutating func endMove(now: Double) {
     guard let move = interactiveMove else { return }
+    let target = dropTarget(at: now)
     interactiveMove = nil
     followEdges(at: now)
-    guard let lifted = move.lifted else { return }
-    let d = display(at: move.pointer)
+    guard let lifted = move.lifted else {
+      if overviewOpen {
+        perform(.activate(move.window), now: now)
+        toggleOverview(now: now)
+      }
+      return
+    }
+    let (d, w) = (target.display, target.workspace)
     focusedDisplay = d
-    let w = displays[d].activeWorkspace
-    let origin = displays[d].spec.frame.origin
+    let origin = workspaceOrigin(d, w, at: now)
     let context = context(d, now)
-    let frame = move.frame(size: lifted.size).offsetBy(dx: -origin.x, dy: -origin.y)
+    let frame = move.frame(size: lifted.size, at: target.pointer)
+      .offsetBy(dx: -origin.x, dy: -origin.y)
     if move.floats {
       var float = lifted.float ?? FloatingWindow(window: move.window, frame: frame)
       float.frame = frame
@@ -319,8 +402,7 @@ extension Layout {
       return
     }
     let tile = lifted.tile ?? Tile(window: move.window)
-    let point = CGPoint(x: move.pointer.x - origin.x, y: move.pointer.y - origin.y)
-    let position = displays[d].workspaces[w].insertPosition(at: point, context)
+    let position = displays[d].workspaces[w].insertPosition(at: target.inWorkspace, context)
     displays[d].workspaces[w].drop(tile, width: lifted.width, at: position, context)
   }
 

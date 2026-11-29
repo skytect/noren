@@ -339,7 +339,7 @@ extension Layout {
     _ layout: inout Layout, travel: Double, start: Double = rest, duration: Double = 0.5,
     steps: Int = 10, pause: Double = 0.3
   ) {
-    layout.apply(.beginViewGesture, at: start)
+    layout.apply(.beginViewGesture(), at: start)
     for step in 1...steps {
       layout.trackView(
         delta: travel / Double(steps), at: start + duration * Double(step) / Double(steps))
@@ -352,7 +352,7 @@ extension Layout {
     layout.advance(to: rest)
     let before = layout.frame(3)!.minX
 
-    layout.apply(.beginViewGesture, at: rest)
+    layout.apply(.beginViewGesture(), at: rest)
     layout.trackView(delta: -120, at: rest + 0.1)
 
     // 1200 units of travel is one working-area width.
@@ -404,7 +404,7 @@ extension Layout {
     layout.apply(.focus(.left), at: rest)
     let caught = layout.frame(2, at: rest + 0.05)
 
-    layout.apply(.beginViewGesture, at: rest + 0.05)
+    layout.apply(.beginViewGesture(), at: rest + 0.05)
 
     #expect(layout.frame(2, at: rest + 0.5) == caught)
   }
@@ -413,7 +413,7 @@ extension Layout {
     var layout = layout([.open(1), .focus(.down), .open(2), .focus(.up)])
     layout.advance(to: rest)
 
-    layout.apply(.beginWorkspaceGesture, at: rest)
+    layout.apply(.beginWorkspaceGesture(), at: rest)
     layout.trackWorkspaces(delta: 200, at: rest + 0.5)
     layout.apply(.endWorkspaceGesture, at: rest + 1)
 
@@ -425,7 +425,7 @@ extension Layout {
     var layout = layout([.open(1)])
     layout.advance(to: rest)
 
-    layout.apply(.beginWorkspaceGesture, at: rest)
+    layout.apply(.beginWorkspaceGesture(), at: rest)
     layout.trackWorkspaces(delta: -300, at: rest + 0.5)
 
     // One whole workspace of travel past the top shows as 0.045 of a workspace.

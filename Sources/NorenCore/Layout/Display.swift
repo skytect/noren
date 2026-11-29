@@ -42,6 +42,9 @@ enum WorkspaceSwitch: Equatable, Sendable {
   case still
   case moving(Spring)
   case tracking(WorkspaceGesture)
+  /// A dragged window held at the top or bottom of the overview (niri's DnD edge workspace
+  /// switch, monitor.rs:1964-2049), in workspace indices
+  case edgeScrolling(EdgeScroll)
 }
 
 /// A workspace swipe in progress (niri `WorkspaceSwitchGesture`, monitor.rs:160-180).
@@ -49,6 +52,9 @@ struct WorkspaceGesture: Equatable, Sendable {
   var tracker = SwipeTracker()
   /// The workspace focused when the swipe began; the swipe reaches one either side of it.
   var centre: Int
+  /// Kept within one workspace either side of `centre`; in the overview it reaches the whole
+  /// stack (niri `is_clamped`, monitor.rs:1864-1877)
+  var clamped: Bool
   var start: Double
   var current: Double
 }
@@ -58,6 +64,12 @@ public struct Display: Equatable, Sendable, Codable {
   /// Touchpad travel that switches one workspace (niri `WORKSPACE_GESTURE_MOVEMENT`,
   /// monitor.rs:37).
   public static let workspaceGestureTravel = 300.0
+  /// How near the overview's top or bottom a dragged window scrolls the workspaces, in points
+  /// (niri `dnd-edge-workspace-switch` `trigger-height`)
+  static let edgeScrollZone = 50.0
+  /// Edge-scroll travel per workspace, at `EdgeScroll.maxSpeed` a second deep in the zone (niri
+  /// `WORKSPACE_DND_EDGE_SCROLL_MOVEMENT`, monitor.rs:47)
+  static let edgeScrollTravel = 1500.0
 
   public internal(set) var spec: DisplaySpec
   public internal(set) var workspaces: [Workspace]
@@ -93,6 +105,7 @@ public struct Display: Equatable, Sendable, Codable {
     case .still: Double(activeWorkspace)
     case .moving(let spring): spring.value(at: time)
     case .tracking(let gesture): gesture.current
+    case .edgeScrolling(let scroll): scroll.value(at: time)
     }
   }
 
@@ -150,22 +163,35 @@ public struct Display: Equatable, Sendable, Codable {
 
   // MARK: The workspace swipe (niri monitor.rs:1864-2106)
 
-  mutating func beginWorkspaceGesture(now: Double) {
+  /// Starts following a swipe; `clamped` keeps it within a workspace either side.
+  mutating func beginWorkspaceGesture(clamped: Bool, now: Double) {
     let current = renderIndex(at: now)
     switching = .tracking(
-      WorkspaceGesture(centre: activeWorkspace, start: current, current: current))
+      WorkspaceGesture(centre: activeWorkspace, clamped: clamped, start: current, current: current))
   }
 
   private func gestureBounds(_ gesture: WorkspaceGesture) -> (lower: Double, upper: Double) {
-    (Double(max(gesture.centre - 1, 0)), Double(min(gesture.centre + 1, workspaces.count - 1)))
+    guard gesture.clamped else { return (0, Double(workspaces.count - 1)) }
+    return (
+      Double(max(gesture.centre - 1, 0)), Double(min(gesture.centre + 1, workspaces.count - 1))
+    )
   }
 
-  /// Follows the fingers: `delta` in touchpad travel, positive moving down the stack.
-  mutating func trackWorkspaces(delta: Double, at time: Double) {
+  /// The band past the stack's ends, which seen at `zoom` reaches as far on screen (niri
+  /// monitor.rs:1940-1941).
+  private static func band(zoom: Double) -> RubberBand {
+    RubberBand(
+      stiffness: RubberBand.workspaces.stiffness, limit: RubberBand.workspaces.limit / zoom)
+  }
+
+  /// Follows the fingers: `delta` in touchpad travel, positive moving down the stack, with the
+  /// stack seen at `zoom`. Zoomed out, the fingers move it somewhat further (niri
+  /// monitor.rs:1934-1939).
+  mutating func trackWorkspaces(delta: Double, at time: Double, zoom: Double) {
     guard case .tracking(var gesture) = switching else { return }
-    gesture.tracker.push(delta, at: time)
+    gesture.tracker.push(delta / ((zoom - 1) / 2.5 + 1), at: time)
     let bounds = gestureBounds(gesture)
-    gesture.current = RubberBand.workspaces.clamp(
+    gesture.current = Self.band(zoom: zoom).clamp(
       gesture.start + gesture.tracker.position / Self.workspaceGestureTravel, lower: bounds.lower,
       upper: bounds.upper)
     switching = .tracking(gesture)
@@ -173,7 +199,7 @@ public struct Display: Equatable, Sendable, Codable {
 
   /// Lets go: the stack springs to the workspace nearest where it would have coasted, with the
   /// fingers' speed, damped by the band when past an end.
-  mutating func endWorkspaceGesture(now: Double, options: LayoutOptions) {
+  mutating func endWorkspaceGesture(now: Double, zoom: Double, options: LayoutOptions) {
     guard case .tracking(var gesture) = switching else { return }
     gesture.tracker.push(0, at: now)
     let bounds = gestureBounds(gesture)
@@ -182,7 +208,7 @@ public struct Display: Equatable, Sendable, Codable {
     let landing = Int(min(max(gesture.start + projected, bounds.lower), bounds.upper).rounded())
     let velocity =
       gesture.tracker.velocity / Self.workspaceGestureTravel
-      * RubberBand.workspaces.clampDerivative(
+      * Self.band(zoom: zoom).clampDerivative(
         gesture.start + position, lower: bounds.lower, upper: bounds.upper)
     if landing != activeWorkspace { previousWorkspace = workspaces[activeWorkspace].id }
     activeWorkspace = landing
@@ -190,6 +216,54 @@ public struct Display: Equatable, Sendable, Codable {
       Spring(
         from: gesture.current, to: Double(landing), velocity: velocity, at: now,
         parameters: options.workspaceMotion, precision: 0.001))
+  }
+
+  // MARK: Scrolling the overview under a dragged window (niri monitor.rs:1964-2049)
+
+  /// Scrolls the stack while a dragged window is held at `point` (global, as seen) near the top
+  /// or bottom of the working area, over the zoomed strip of workspaces, and stops it elsewhere.
+  mutating func edgeScroll(at point: CGPoint, zoom: Double, now: Double, options: LayoutOptions) {
+    let frame = spec.frame
+    let width = frame.width * zoom
+    let x = point.x - frame.minX - (frame.width - width) / 2
+    let height = spec.workArea.height
+    let y = min(max(point.y - spec.workArea.minY, 0), height)
+    let zone = min(Self.edgeScrollZone, height / 2)
+    let depth =
+      x < 0 || width <= x || zone < 0.01
+      ? 0 : y < zone ? -(zone - y) / zone : height - y < zone ? (zone - (height - y)) / zone : 0
+    guard depth != 0 else {
+      stopEdgeScroll(now: now, options: options)
+      return
+    }
+    let since: Double
+    if case .edgeScrolling(let scroll) = switching {
+      since = max(scroll.since, now)
+    } else {
+      since = now + EdgeScroll.delay
+    }
+    switching = .edgeScrolling(
+      EdgeScroll(
+        from: renderIndex(at: now), since: since,
+        speed: depth * EdgeScroll.maxSpeed / Self.edgeScrollTravel / zoom, lower: 0,
+        upper: Double(workspaces.count - 1)))
+  }
+
+  /// Stops an edge scroll: the stack springs on to the workspace nearest where it got to, which
+  /// becomes the active one.
+  mutating func stopEdgeScroll(now: Double, options: LayoutOptions) {
+    guard case .edgeScrolling(let scroll) = switching else { return }
+    let current = scroll.value(at: now)
+    activeWorkspace = min(max(Int(current.rounded()), 0), workspaces.count - 1)
+    switching = .moving(
+      Spring(
+        from: current, to: Double(activeWorkspace), velocity: scroll.velocity(at: now), at: now,
+        parameters: options.workspaceMotion, precision: 0.001))
+  }
+
+  var isEdgeScrolling: Bool {
+    if case .edgeScrolling = switching { return true }
+    return false
   }
 
   // MARK: Dynamic workspaces
@@ -217,7 +291,7 @@ public struct Display: Equatable, Sendable, Codable {
     switch switching {
     case .still: break
     case .moving(let spring): if !spring.isSettled(at: time) { return false }
-    case .tracking: return false
+    case .tracking, .edgeScrolling: return false
     }
     return workspaces.allSatisfy { $0.isSettled(at: time) }
   }
