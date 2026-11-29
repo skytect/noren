@@ -11,6 +11,7 @@ extension Command {
     case .toggleOverview: self = .toggleOverview
     case .toggleHints: return nil
     case .close: self = .closeWindow(nil)
+    case .expectWindow(let app): self = .expectWindow(app: app)
     case .stepWorkspace(let forward, let carrying):
       // Workspaces stack top to bottom: forward is the one below; the empty one at the bottom is
       // as far as a step goes, and the top as far back

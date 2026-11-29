@@ -36,6 +36,8 @@ public struct Model: Equatable, Sendable {
   /// Focus noren asked an app for, until the app reports it: activating an app brings its last key
   /// window forward first, and that report is not followed meanwhile
   public var askedFocus: FocusHold?
+  /// Apps a key just asked for a window: the next one each opens is the person's
+  public var expected = ExpectedWindows()
   /// The overview is open
   public var overviewShown = false
   /// The size each window was last asked to take, so each is asked once per change

@@ -103,6 +103,13 @@ import Testing
     #expect(Command(action: ["move-column-to-last"], in: model) == .layout(.moveColumn(by: 0)))
   }
 
+  @Test func `a window is focused by its id`() {
+    let model = twoColumns()
+
+    #expect(Command(action: ["focus-window", "2"], in: model) == .focusWindow(2))
+    #expect(Command(action: ["focus-window", "two"], in: model) == nil)
+  }
+
   @Test func `a column width is set as a share, in points, or by a step from where it is`() {
     let model = oneWindow()
 

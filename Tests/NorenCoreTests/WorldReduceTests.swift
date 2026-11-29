@@ -361,4 +361,19 @@ import Testing
     #expect(model.shown(at: 2)[1]?.frame == placed)
     #expect(model.revision == revision)
   }
+
+  @Test func `a window a key asked its app for stays on the workspace shown, however late`() {
+    let config = WorldConfig(layout: LayoutOptions().withoutMotion, placesWindows: true)
+    var model = world()
+    _ = model.reduce(appear(1, pid: 20), at: 1, config: config)
+    _ = model.reduce(.command(.layout(.focusWorkspace(1))), at: 2, config: config)
+    let shown = model.layout.shownWorkspace(on: DisplayID("built-in"))
+
+    _ = model.reduce(.command(.expectWindow(app: "app")), at: 3, config: config)
+    _ = model.reduce(
+      .observed(WindowFact(window: 2, kind: .created, frame: .zero)), at: 7, config: config)
+    _ = model.reduce(appear(2, pid: 20), at: 7, config: config)
+
+    #expect(model.layout.workspace(of: 2) == shown)
+  }
 }

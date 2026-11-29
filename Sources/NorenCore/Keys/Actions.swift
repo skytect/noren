@@ -114,13 +114,17 @@ extension Command {
 
   private static let takingArguments: Set = [
     "focus-workspace", "move-column-to-workspace", "set-column-width", "set-window-height",
-    "resize", "mode",
+    "resize", "mode", "focus-window",
   ]
 
   private static func withArguments(_ name: String, _ arguments: [String], _ focused: Focused)
     -> Command?
   {
     switch (name, arguments.count) {
+    // niri's `focus-window --id`: the window by its id, as `noren windows` lists it
+    case ("focus-window", 1):
+      guard let id = UInt32(arguments[0]) else { return nil }
+      return .focusWindow(id)
     case ("focus-workspace", 1):
       guard let index = Int(arguments[0]), index >= 1 else { return nil }
       return .layout(.focusWorkspace(index - 1))

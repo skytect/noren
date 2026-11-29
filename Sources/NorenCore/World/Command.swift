@@ -24,4 +24,6 @@ public enum Command: Equatable, Sendable {
   case toggleOverview
   case setMode(String)
   case closeWindow(WindowID?)
+  /// The app's next window is the person's (`noren expect APP-ID`, Request.expectWindow)
+  case expectWindow(app: String)
 }

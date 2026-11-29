@@ -134,8 +134,9 @@ extension Model {
     window.opened = createdUnseen.remove(facts.id) != nil
     // A window its app opened by itself goes quietly to the app's usual workspace; one the person
     // opened, or one found already open, stays where it opens
+    let asked = facts.bundleID.map { expected.take($0, at: now) } ?? false
     let usual =
-      config.placesWindows && window.opened && !facts.personOpened
+      config.placesWindows && window.opened && !facts.personOpened && !asked
       ? usualWorkspace(ofApp: facts.pid) : nil
     windows[facts.id] = window
     if let usual,
@@ -283,6 +284,7 @@ extension Model {
       if let terminal { layout.apply(.close(terminal), at: now) }
     case .toggleOverview: overviewShown.toggle()
     case .setMode(let mode): self.mode = mode
+    case .expectWindow(let app): expected.expect(app, at: now)
     case .closeWindow(let window):
       guard let id = window ?? focusedWindow, let window = windows[id] else { break }
       let isLast = !windows.values.contains { $0.pid == window.pid && $0.id != id }

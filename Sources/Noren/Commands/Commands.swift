@@ -28,6 +28,8 @@
 //                               focus-column-left, move-column-to-workspace 2, ...
 //   noren close                 closes the focused window; an app in [close] quit-apps quits
 //                               instead when that was its last window
+//   noren expect APP-ID         the app's next window is the person's, however long it takes to
+//                               open: a key that asks an app for a window runs this first
 //   noren wallpaper make OUT.heic HH:MM=IMAGE...  a dynamic wallpaper, each image shown from its
 //                               time until the next
 import Foundation
@@ -50,6 +52,7 @@ enum Commands {
            noren mode NAME
            noren ACTION [ARGS]
            noren close
+           noren expect APP-ID
            noren wallpaper make OUT.heic HH:MM=IMAGE...
     """
 
