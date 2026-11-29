@@ -51,7 +51,8 @@ final class Cursors: Part {
   }
 
   private func putBack(on server: CursorServer) {
-    guard let theme = Self.theme() else { return }
+    // No theme to read, nothing of it was put in place: a build without it has nothing to undo
+    guard let theme = Self.theme(reporting: false) else { return }
     var restored = 0
     for name in theme.flatMap(\.replaces) {
       guard let system = server.images(of: original(name)) else { continue }
@@ -71,8 +72,8 @@ final class Cursors: Part {
     var replaces: [String]
   }
 
-  /// The theme in the app bundle, or nil, reported, when it cannot be read
-  private static func theme() -> [ThemeCursor]? {
+  /// The theme in the app bundle, or nil when it cannot be read: reported when `reporting`
+  private static func theme(reporting: Bool = true) -> [ThemeCursor]? {
     guard let folder = Bundle.main.resourceURL?.appending(path: "Cursors") else { return nil }
     do {
       let manifest = try JSONDecoder().decode(
@@ -93,7 +94,7 @@ final class Cursors: Part {
           replaces: cursor.replaces)
       }
     } catch {
-      Problems.report("noren could not read its cursors: \(error)")
+      if reporting { Problems.report("noren could not read its cursors: \(error)") }
       return nil
     }
   }
