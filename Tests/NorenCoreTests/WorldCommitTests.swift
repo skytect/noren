@@ -70,6 +70,24 @@ import Testing
     #expect(done == [WindowOp(window: 1, covered: false)])
   }
 
+  @Test func `a cover comes down after its limit when the app keeps another size, and stays down`()
+  {
+    var model = world(size: .zero)
+    var committer = Committer()
+    resized(&model, to: target(model).size)
+    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
+    resized(&model, to: CGSize(width: 50, height: 50))
+    _ = committer.ops(for: model.shown(at: 2), in: model, at: 2)
+
+    let late = 2 + Committer.coverLimit
+    let limit = committer.ops(for: model.shown(at: late), in: model, at: late)
+    let after = committer.ops(for: model.shown(at: late + 1), in: model, at: late + 1)
+
+    #expect(limit.contains { $0.covered == false })
+    #expect(after.isEmpty)
+    #expect(committer.isIdle)
+  }
+
   @Test func `a window moved by someone else is moved back, one moved by the Dock is not`() {
     var model = world(size: .zero)
     var committer = Committer()

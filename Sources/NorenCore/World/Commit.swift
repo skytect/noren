@@ -87,6 +87,9 @@ public struct Committer: Equatable, Sendable {
 
   /// A new window shows once its app has it at the size asked, or this long after it appeared
   public static let revealLimit = 0.3
+  /// A cover comes down this long after it went up for a size, sized or not: an app may keep
+  /// another size for good (a minimum it does not report)
+  public static let coverLimit = 1.0
   /// Sizes this close count as equal: apps round to whole points, terminals to cells
   public static let sizeSlack = 2.0
 
@@ -97,16 +100,25 @@ public struct Committer: Equatable, Sendable {
   private static let sentKept = 4
   /// When each window not yet shown was first seen
   private var waiting: [WindowID: Double] = [:]
+  /// Each window's cover for the size it went up for: up until the app has that size, or for
+  /// `coverLimit`
+  private var covering: [WindowID: Cover] = [:]
+  private struct Cover: Equatable {
+    var since: Double
+    var size: CGSize
+    var up: Bool
+  }
 
   public init() {}
 
   /// Nothing waits on time: no window held back for its size
-  public var isIdle: Bool { waiting.isEmpty }
+  public var isIdle: Bool { waiting.isEmpty && !covering.values.contains(where: \.up) }
 
   /// Forgets everything applied, as when the payload comes back into a new Dock: the next frame
   /// sends it all again.
   public mutating func reset() {
     applied = [:]
+    covering = [:]
     sent = [:]
   }
 
@@ -119,6 +131,7 @@ public struct Committer: Equatable, Sendable {
   public mutating func observe(_ fact: WindowFact) -> Bool {
     if fact.kind == .created {
       applied[fact.window] = nil
+      covering[fact.window] = nil
       sent[fact.window] = nil
       return false
     }
@@ -152,6 +165,7 @@ public struct Committer: Equatable, Sendable {
         had.presented = nil
         had.visible = false
         had.covered = false
+        covering[id] = nil
       } else {
         let actual = model.windows[id]?.actual
         let sized = want.frame.map { frame in
@@ -170,7 +184,13 @@ public struct Committer: Equatable, Sendable {
           // Shown through a cover while its app resizes it, but only once it has been shown, and
           // not while its zoom comes off: the cover would go up over the window still zoomed, and
           // the zoom stay on once it came down
-          covers = sized == false && had.visible == true && !unzooms
+          if sized == false && had.visible == true && !unzooms {
+            let since = covering[id].flatMap { $0.size == frame.size ? $0.since : nil } ?? now
+            covers = now - since < Self.coverLimit
+            covering[id] = Cover(since: since, size: frame.size, up: covers)
+          } else {
+            covering[id] = nil
+          }
         }
         if covers != had.covered { op.covered = covers }
         had.covered = covers
@@ -200,6 +220,7 @@ public struct Committer: Equatable, Sendable {
     for id in applied.keys where shown[id] == nil {
       applied[id] = nil
       waiting[id] = nil
+      covering[id] = nil
       sent[id] = nil
     }
     return ops
