@@ -3,6 +3,7 @@
 // for each colour on screen, its index, the box of the rows and columns it fills in global points,
 // and how many pixels it covers there at the capture's scale. Nothing of the screen is kept. Needs Screen Recording.
 // Usage: record SECONDS [SCALE-DIVISOR, 2]
+import AppKit
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
@@ -16,11 +17,15 @@ final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
   static let fullLine = 8
   let origin: CGPoint
   let scale: Double
+  /// The work area, in the capture's pixels: the menu bar and the Dock are glass that shows the
+  /// windows near them, which would read as windows where none are
+  let area: (x: Range<Int>, y: Range<Int>)
   var last = ""
 
-  init(origin: CGPoint, scale: Double) {
+  init(origin: CGPoint, scale: Double, area: (x: Range<Int>, y: Range<Int>)) {
     self.origin = origin
     self.scale = scale
+    self.area = area
   }
 
   func stream(
@@ -45,9 +50,9 @@ final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
     var rows = [[Int]](repeating: [Int](repeating: 0, count: height), count: count)
     var columns = [[Int]](repeating: [Int](repeating: 0, count: width), count: count)
     let tolerance = Palette.tolerance
-    for y in 0..<height {
+    for y in area.y.clamped(to: 0..<height) {
       let line = base + y * row
-      for x in 0..<width {
+      for x in area.x.clamped(to: 0..<width) {
         let pixel = line + x * 4
         let b = Int(pixel[0])
         let g = Int(pixel[1])
@@ -101,8 +106,17 @@ do {
   configuration.colorSpaceName = CGColorSpace.sRGB
   configuration.showsCursor = false
   configuration.queueDepth = 4
-  let recorder = Recorder(
-    origin: display.frame.origin, scale: Double(display.width) / Double(configuration.width))
+  // The work area in global top-left points (AppKit's is bottom-left), then in capture pixels
+  let screen = NSScreen.screens.first { $0.frame.origin == .zero } ?? NSScreen.screens[0]
+  let visible = screen.visibleFrame
+  let scale = Double(display.width) / Double(configuration.width)
+  let top = screen.frame.maxY - visible.maxY
+  let pixels = { (from: Double, to: Double) in Int(from / scale)..<Int(to / scale) }
+  let area = (
+    x: pixels(visible.minX - display.frame.minX, visible.maxX - display.frame.minX),
+    y: pixels(top - display.frame.minY, top + visible.height - display.frame.minY)
+  )
+  let recorder = Recorder(origin: display.frame.origin, scale: scale, area: area)
   let stream = SCStream(
     filter: SCContentFilter(display: display, excludingWindows: []),
     configuration: configuration, delegate: nil)
