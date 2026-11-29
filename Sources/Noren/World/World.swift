@@ -18,7 +18,6 @@ final class World {
   private(set) var model: Model
   private var committer = Committer()
   private var revisionObservers: [(Model) -> Void] = []
-  private var frameObservers: [(Model, Double) -> Void] = []
   private var link: CADisplayLink?
   /// How windows out of view are hidden: one choice for all (Effect.swift)
   var hideMethod = HideMethod.transparent
@@ -88,12 +87,6 @@ final class World {
   func onRevision(_ observer: @escaping (Model) -> Void) {
     revisionObservers.append(observer)
     observer(model)
-  }
-
-  /// Calls `observer` with the model and the time at each display frame stepped, while anything
-  /// moves or changes.
-  func onFrame(_ observer: @escaping (Model, Double) -> Void) {
-    frameObservers.append(observer)
   }
 
   /// The window whose tab a press at `point` (global, window-server coordinates) lands on: a
@@ -171,7 +164,6 @@ final class World {
       commit?(Frame(hideMethod: hideMethod, ops: ops, decorations: decorations))
       sentDecorations = decorations
     }
-    for observer in frameObservers { observer(model, now) }
     if !changed && committer.isIdle && model.layout.isSettled(at: now) {
       link.isPaused = true
       saveLayout()
