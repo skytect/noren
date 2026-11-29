@@ -1,7 +1,7 @@
 // Records where each swatch colour (Palette) is on the main display, at up to 60 frames a second,
 // through ScreenCaptureKit: one line per frame in which anything changed, the time since 1970 then,
-// for each colour on screen, its index, its bounding box in global points and how many pixels it
-// covers at the capture's scale. Nothing of the screen is kept. Needs Screen Recording.
+// for each colour on screen, its index, the box of the rows and columns it fills in global points,
+// and how many pixels it covers there at the capture's scale. Nothing of the screen is kept. Needs Screen Recording.
 // Usage: record SECONDS [SCALE-DIVISOR, 2]
 import CoreMedia
 import Foundation
@@ -11,6 +11,9 @@ let seconds = Double(CommandLine.arguments.dropFirst().first ?? "60") ?? 60
 let divisor = Int(CommandLine.arguments.dropFirst(2).first ?? "2") ?? 2
 
 final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
+  /// The matching pixels a row or column needs to count as part of a window, at the capture's
+  /// scale: a sliver of a window has hundreds, stray matches a few
+  static let fullLine = 8
   let origin: CGPoint
   let scale: Double
   var last = ""
@@ -37,7 +40,10 @@ final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
     let row = CVPixelBufferGetBytesPerRow(image)
     let base = CVPixelBufferGetBaseAddress(image)!.assumingMemoryBound(to: UInt8.self)
     let count = Palette.colors.count
-    var box = [(Int, Int, Int, Int, Int)](repeating: (Int.max, Int.max, -1, -1, 0), count: count)
+    // Matching pixels per colour in each row and each column: a window's colour fills whole runs
+    // of them, where the wallpaper and the Dock's glass match a colour only in scattered pixels
+    var rows = [[Int]](repeating: [Int](repeating: 0, count: height), count: count)
+    var columns = [[Int]](repeating: [Int](repeating: 0, count: width), count: count)
     let tolerance = Palette.tolerance
     for y in 0..<height {
       let line = base + y * row
@@ -51,19 +57,22 @@ final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
           if abs(r - Int(cr)) <= tolerance && abs(g - Int(cg)) <= tolerance
             && abs(b - Int(cb)) <= tolerance
           {
-            var found = box[index]
-            found = (
-              min(found.0, x), min(found.1, y), max(found.2, x), max(found.3, y), found.4 + 1
-            )
-            box[index] = found
+            rows[index][y] += 1
+            columns[index][x] += 1
             break
           }
         }
       }
     }
     var parts: [String] = []
-    for index in 0..<count where box[index].4 > 0 {
-      let (x0, y0, x1, y1, n) = box[index]
+    for index in 0..<count {
+      let full = { (line: Int) in line >= Self.fullLine }
+      guard let y0 = rows[index].firstIndex(where: full),
+        let y1 = rows[index].lastIndex(where: full),
+        let x0 = columns[index].firstIndex(where: full),
+        let x1 = columns[index].lastIndex(where: full)
+      else { continue }
+      let n = rows[index][y0...y1].reduce(0, +)
       parts.append(
         String(
           format: "%d:%.0f,%.0f,%.0f,%.0f,%d", index, origin.x + Double(x0) * scale,
