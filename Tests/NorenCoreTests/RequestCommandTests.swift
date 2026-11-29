@@ -28,7 +28,7 @@ import Testing
         == .layout(.focusWorkspace(1)))
     #expect(
       Command(.stepWorkspace(forward: true, carrying: true), in: model)
-        == .layout(.moveToWorkspace(1)))
+        == .layout(.moveTo(display: 0, workspace: 1, .window)))
   }
 
   @Test func `stepping back from the top workspace asks nothing`() {

@@ -111,6 +111,9 @@ extension Model {
     let keepsSpecial =
       focusedWindow.flatMap { windows[$0]?.special } == true && !specialShown.isEmpty
     if !keepsSpecial { focusedWindow = layout.focusedWindow }
+    if focusedWindow != before.focusedWindow, let window = focusedWindow {
+      recent.focused(window, at: now)
+    }
     if focusedWindow != before.focusedWindow, let window = focusedWindow,
       event.isCommandOrGesture
     {
@@ -210,6 +213,8 @@ extension Model {
     layout.apply(.close(id), at: now)
     requestedSizes[id] = nil
     if focusedWindow == id { focusedWindow = nil }
+    recent.remove(id)
+    if let open = switcher { switcher = open.filtered { $0 != id } }
     // A swallowed terminal comes back where its child was
     if let terminal = window.swallowed, windows[terminal] != nil {
       layout.apply(.open(terminal), at: now)
@@ -283,9 +288,8 @@ extension Model {
     case .layout(let command): layout.apply(command, at: now)
     case .focusWindow(let window): focus(window, now: now)
     case .focusWorkspace(let workspace): show(workspace, now: now)
-    case .moveWindowToWorkspace(let window, let workspace, let follow):
+    case .moveWindowToWorkspace(let window, let workspace):
       layout.apply(.moveWindow(window, to: workspace), at: now)
-      if follow { focus(window, now: now) }
     case .toggleFloating(let window):
       if let window = window ?? focusedWindow { setFloating(window, !isFloating(window), now: now) }
     case .setFloating(let window, let floats): setFloating(window, floats, now: now)
@@ -311,6 +315,15 @@ extension Model {
       windows[child]?.swallowed = terminal
       if let terminal { layout.apply(.close(terminal), at: now) }
     case .toggleOverview: overviewShown.toggle()
+    case .focusPreviousWindow(let sameApp):
+      // niri input/mod.rs, FocusWindowPrevious: the most recent other window
+      recent.commit()
+      let app = focusedWindow.flatMap { windows[$0]?.pid }
+      let previous = recent.ordered(switchable).first { window in
+        window != focusedWindow && (!sameApp || app == nil || windows[window]?.pid == app)
+      }
+      if let previous { focus(previous, now: now) }
+    case .switcher(let action): handleSwitcher(action, now: now)
     case .setMode(let mode): self.mode = mode
     case .expectWindow(let app): expected.expect(app, at: now)
     case .closeWindow(let window):
@@ -322,6 +335,43 @@ extension Model {
       return [.close(id)]
     }
     return []
+  }
+
+  /// Every window focus can go to: the Layout's, then the special ones
+  private var switchable: [WindowID] {
+    layout.displays.flatMap(\.workspaces).flatMap(\.windows)
+      + windows.values.filter(\.special).map(\.id).sorted()
+  }
+
+  /// niri's switcher keys (src/input/mod.rs:2679-2730, src/ui/mru.rs:954-1004).
+  private mutating func handleSwitcher(_ action: SwitcherAction, now: Double) {
+    switch action {
+    case .step(let forward, let sameApp):
+      if var open = switcher {
+        if sameApp, let app = windows[open.pick]?.pid {
+          open = open.filtered { windows[$0]?.pid == app } ?? open
+        }
+        open.step(forward: forward)
+        switcher = open
+        return
+      }
+      recent.commit()
+      let app = focusedWindow.flatMap { windows[$0]?.pid }
+      let listed = recent.ordered(switchable).filter { window in
+        !sameApp || app == nil || windows[window]?.pid == app
+      }
+      guard !listed.isEmpty else { return }
+      var open = Switcher(windows: listed, selected: 0, opened: now)
+      // The first is the focused window, so the pick is the one before it; with nothing focused,
+      // the first is already the one before
+      if !(forward && focusedWindow == nil) { open.step(forward: forward) }
+      switcher = open
+    case .confirm:
+      guard let open = switcher else { return }
+      switcher = nil
+      focus(open.pick, now: now)
+    case .cancel: switcher = nil
+    }
   }
 
   private mutating func setFloating(_ id: WindowID, _ floats: Bool, now: Double) {

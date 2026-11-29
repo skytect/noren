@@ -143,6 +143,7 @@ to the dock helper, with the gestures.
 | Sticky | migrated | pins the `[sticky]` apps' opened windows (`toggleSticky`) |
 | Swallow | migrated | an opened tile from a `[swallow]` terminal swallows the tile before it (`setSwallowed`) |
 | Hints | migrated | letters on the visible placements (`WindowHints.windows(in:at:)`); typing one sends `focusWindow` |
+| Recent windows (`RecentWindowsPanel`) | new | niri's Alt-Tab: the model keeps when each window took focus (`Model.recent`, debounced as niri's) and the open switcher (`Model.switcher`); the panel shows it on the focused display, takes the keys without activating noren, and confirms when every modifier is let go (flagsChanged) |
 | Restore | migrated | snapshots the model; restored windows go to their workspaces with the quiet `moveWindowToWorkspace` |
 | Pointer | migrated (`World/Pointer.swift`, `PointerFollower`) | the pointer goes to where the newly focused window settles, or to the display of an empty workspace focus moves to; it stays when outside the work areas (on the bar, where a click picked the workspace: main's "stay") |
 | FocusRules | migrated | follows `focusedWindow`; a rule command running noren with an action (`noren mode passthrough`) goes to the World at once, anything else runs as a program |
