@@ -71,6 +71,22 @@ import Testing
     #expect(model.layout.movingWindow == nil)
   }
 
+  @Test func `a title bar drag the window server stops reporting lands where the pointer goes`() {
+    var model = twoWindows()
+    let shown = target(model, 1)
+    _ = model.reduce(
+      .gesture(.pressed(at: CGPoint(x: shown.midX, y: shown.minY + 5))), at: 10, config: config)
+    _ = model.reduce(moved(1, to: shown.offsetBy(dx: 30, dy: 0)), at: 10.1, config: config)
+
+    // Only the pointer from here: halfway down the right of window 2, at x 1150
+    _ = model.reduce(
+      .gesture(.moveTracked(to: CGPoint(x: 1150, y: shown.midY), time: 10.2)), at: 10.2,
+      config: config)
+    _ = model.reduce(.gesture(.released), at: 10.3, config: config)
+
+    #expect(columns(model) == [2, 1])
+  }
+
   @Test func `a finger dragging a title bar drags the window`() {
     var model = twoWindows()
     let shown = target(model, 2)

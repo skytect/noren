@@ -2,8 +2,9 @@
 // held with the left button moves a window to a new place in the columns, or floating; with the
 // right button it drags the window's nearest edges. Every other left press is told to the World
 // too: a window the window server moves under it is dragged by its title bar, and the World
-// follows it the same way (Reduce.swift), so it lands in the columns too; the Touchscreen part
-// tells it of a finger likewise. An insert hint shows where a moved window would land.
+// follows it the same way (Reduce.swift), then the pointer, as the window server reports only the
+// first few moves of such a drag, so it lands in the columns too; the Touchscreen part tells it of
+// a finger likewise. An insert hint shows where a moved window would land.
 //
 // A left press with no key held that lands on no window, in the gap between tiles on screen
 // (GapHit), drags the edge of the column left of it or the tile above it, as Hyprland's
@@ -178,7 +179,14 @@ final class Drag: Part {
         world.handle(.gesture(.resizeTracked(by: delta, time: now)))
         if let gap { showCursor(for: gap) }
         return false
-      case .pressed, nil:
+      case .pressed:
+        // A window the World follows under this press is dragged by its title bar: the window
+        // server reports only its first few moves, so the World follows the pointer from here
+        if type == .leftMouseDragged, world.model.press?.follows != nil {
+          world.handle(.gesture(.moveTracked(to: point, time: now)))
+        }
+        return true
+      case nil:
         return true
       }
     case .leftMouseUp, .rightMouseUp:
