@@ -1,6 +1,6 @@
 // The niri mode's Dock part (docs/niri-architecture.md): it hands the Dock payload each display
-// frame's window changes (NORMessageCommit, applied by Dock/engine.m in one window server
-// transaction), and turns what the window server says about windows into the World's facts.
+// frame's window changes and decorations (NORMessageCommit, applied by Dock/engine.m in one window
+// server transaction), and turns what the window server says about windows into the World's facts.
 //
 // Windows made and gone come from the payload (NORMessageFacts), which hides each new document
 // window before saying so. Moves, sizes and the frontmost window come from noren's own connection
@@ -49,8 +49,14 @@ final class DockLink {
 
   /// Hands the payload one display frame, after every frame handed before.
   func send(_ frame: Frame) {
-    guard !frame.isEmpty else { return }
-    sender.send(frame.ops.map { Self.encode($0, hiding: frame.hideMethod) })
+    var commit = NORCommit(
+      ops: UInt32(frame.ops.count), decorations: UInt32(frame.decorations.count))
+    var data = Data(bytes: &commit, count: MemoryLayout<NORCommit>.size)
+    frame.ops.map { Self.encode($0, hiding: frame.hideMethod) }.withUnsafeBytes {
+      data.append(contentsOf: $0)
+    }
+    frame.decorations.map(Self.encode).withUnsafeBytes { data.append(contentsOf: $0) }
+    sender.send(data)
   }
 
   // MARK: - Facts
@@ -163,6 +169,25 @@ final class DockLink {
       alpha: visible ? 1 : 0, passThrough: visible ? 0 : 1, origin: op.origin ?? .zero,
       presented: op.presented ?? .zero, reach: .zero)
   }
+
+  private static func encode(_ decoration: Decoration) -> NORDecoration {
+    func components(_ color: RGBA) -> (Float, Float, Float, Float) {
+      (Float(color.red), Float(color.green), Float(color.blue), Float(color.alpha))
+    }
+    let corners = decoration.corners
+    let width: Double =
+      switch decoration.shape {
+      case .ring(let width): width
+      case .filled: 0
+      }
+    return NORDecoration(
+      frame: decoration.frame, gradient: decoration.gradient, start: components(decoration.start),
+      end: components(decoration.end),
+      radii: (
+        Float(corners.topLeft), Float(corners.topRight), Float(corners.bottomLeft),
+        Float(corners.bottomRight)
+      ), width: Float(width), relative: decoration.window, order: decoration.above ? 1 : -1)
+  }
 }
 
 /// Hands the payload its messages off the main thread, in order, on `queue`, where alone `port` is
@@ -209,8 +234,8 @@ nonisolated private final class FrameSender: @unchecked Sendable {
     }
   }
 
-  func send(_ ops: [NOROp]) {
-    let data = ops.withUnsafeBytes { Data($0) }
+  /// Sends a NORMessageCommit's `data`.
+  func send(_ data: Data) {
     queue.async { [self] in
       guard let port = port ?? engine() else { return }
       if !send(.commit, data, through: port) { lost() }

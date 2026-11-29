@@ -78,7 +78,11 @@ belongs to another workspace, is hidden.
 On each display-link tick, the World:
 1. asks the Layout's placements for now;
 2. diffs shown frames and visibility against what the Dock last applied;
-3. sends one `Frame` through the dock part.
+3. works out the decorations (focus rings, tab indicators, the insert hint) around the windows as
+   shown, after what the Dock applies this frame;
+4. sends one `Frame` through the dock part when the windows or the decorations changed.
+
+It steps at the fastest display's rate.
 
 A window that is placed and classified shows only once its actual size equals its target size.
 Until then it stays held or covered (the Dock rule, from flash's design). Hidden windows have their
@@ -136,8 +140,8 @@ to the dock helper, with the gestures.
 | Gestures (was Strip) | dock helper's | swipes go to the Layout as `Gesture`s |
 | Overview | migrated (`Layout/Overview.swift`, `StackOverview`) | the Layout's progress, sprung by keys and followed by four fingers; Commit zooms windows by it; panels take workspace clicks and scrolling, the Drag tap presses on windows |
 | Bar | migrated | `BarState(model:)`: a dot per workspace, labelled when named; a click sends `focusWorkspace` |
-| Focus | migrated | the model's `focusedWindow`, told to the border and dim |
-| Border | migrated | follows `Focus`; leaves on a shown-workspace change when windows glide; no ring on a window the World holds hidden (`World.isShown`) |
+| Focus | migrated | the model's `focusedWindow`, told to the dim |
+| Border | redone | gives the World the ring's colours and width; the World works out the focus rings, tab indicators and insert hint each frame (`Model.decorations`) and the Dock draws them in the frame's transaction (Dock/decoration.m) |
 | Shade (dim) | migrated | follows `Focus`; the payload's shade.m |
 | Special | migrated | dims the screen showing the special workspace (`Model.specialShown`) |
 | Sticky | migrated | pins the `[sticky]` apps' opened windows (`toggleSticky`) |
@@ -147,7 +151,7 @@ to the dock helper, with the gestures.
 | Restore | migrated | snapshots the model; restored windows go to their workspaces with the quiet `moveWindowToWorkspace` |
 | Pointer | migrated (`World/Pointer.swift`, `PointerFollower`) | the pointer goes to where the newly focused window settles, or to the display of an empty workspace focus moves to; it stays when outside the work areas (on the bar, where a click picked the workspace: main's "stay") |
 | FocusRules | migrated | follows `focusedWindow`; a rule command running noren with an action (`noren mode passthrough`) goes to the World at once, anything else runs as a program |
-| Drag | migrated (engine, `World/Drag.swift`) | the key and the left button: the Layout's interactive move; the key and the right button: the nearest edges; a gap pressed with no key: the edge of the tile beside it (`GapHit` on the placements); an edge pressed twice: full width or automatic height (`reduce`); the key and the middle button: the view or the workspaces (`PointerSwipe`, as `Gesture`s). Its events and the wheel bindings' come through the one event tap (`Shared/EventTap.swift`) |
+| Drag | migrated (engine, `World/Drag.swift`) | the key and the left button: the Layout's interactive move; the key and the right button: the nearest edges; a gap pressed with no key: the edge of the tile beside it (`GapHit` on the placements); a tab indicator segment pressed: that tab is focused (`World.tab(at:)`); an edge pressed twice: full width or automatic height (`reduce`); the key and the middle button: the view or the workspaces (`PointerSwipe`, as `Gesture`s). Its events and the wheel bindings' come through the one event tap (`Shared/EventTap.swift`) |
 | Placement (was in Dwindle) | migrated, into `reduce` | `Layout.open(on:)` at open; see above |
 | Cursors | works unchanged | system cursors; no window state |
 | LowBattery | works unchanged | IOKit power sources |

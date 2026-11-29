@@ -2,8 +2,8 @@
 // about windows, over two CFMessagePorts in the user's session. A message's data is an array of
 // uint32_t window server ids (CGWindowID), but NORMessageMove's, one NORMove, NORMessageLayout's,
 // an array of NORFrame, NORMessageShade's, one NORShade, NORMessageEngine's, noren's pid (int32_t),
-// NORMessageCommit's, an array of NOROp, and NORMessageFacts', an array of NORFact. Only AeroSpace
-// waits for a reply, to NORMessageLayout.
+// NORMessageCommit's, one NORCommit followed by its NOROps and NORDecorations, and
+// NORMessageFacts', an array of NORFact. Only AeroSpace waits for a reply, to NORMessageLayout.
 #ifndef NOREN_DOCK_PROTOCOL_H
 #define NOREN_DOCK_PROTOCOL_H
 
@@ -97,6 +97,28 @@ typedef struct {
   CGRect presented;
   CGSize reach;
 } NOROp;
+
+// A shape the Dock draws in a commit's transaction, with its windows (NorenCore's Decoration): a
+// rounded rectangle at `frame`, filled, or ringed `width` wide inside it, its colours (sRGB, 0 to
+// 1) running from `start` at `gradient`'s top-left to `end` at its bottom-right, ordered just above
+// (`order` 1) or below (-1) the window `relative`. Both rects are in NORMove's coordinates.
+typedef struct {
+  CGRect frame;
+  CGRect gradient;
+  float start[4];
+  float end[4];
+  float radii[4];  // top-left, top-right, bottom-left, bottom-right
+  float width;     // 0: filled
+  uint32_t relative;
+  int16_t order;
+} NORDecoration;
+
+// NORMessageCommit's data: this, then `ops` NOROps, then `decorations` NORDecorations. The
+// decorations are every one shown after the commit: those of the last commit not among them go.
+typedef struct {
+  uint32_t ops;
+  uint32_t decorations;
+} NORCommit;
 
 // What the window server said about a window
 typedef CF_ENUM(uint16_t, NORFactKind) {

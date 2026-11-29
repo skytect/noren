@@ -15,16 +15,9 @@ func makeParts(config: Config, world: World) -> [any Part] {
     parts.append(HotKeys(keys: config.keys, world: world, tap: tap))
   }
   // Parts that reach one another do so through closures over these, so any of them can be off
-  // Read once for the parts that mark the focused window
-  let focus = config.border.enable || config.dim.enable ? Focus(world: world) : nil
-  let border = focus.flatMap { focus in
-    config.border.enable
-      ? Border(
-        config: config.border, glides: config.motion.enable, world: world, focus: focus,
-        isHeld: { [unowned world] in !world.isShown($0) })
-      : nil
-  }
-  let shade = focus.flatMap { config.dim.enable ? Shade(config: config.dim, focus: $0) : nil }
+  // Read once for the dimming of the windows under the focused one
+  let focus = config.dim.enable ? Focus(world: world) : nil
+  let shade = focus.map { Shade(config: config.dim, focus: $0) }
 
   if config.bar.enable {
     parts.append(Bar(config: config.bar, showsStatus: config.status.enable, world: world))
@@ -43,8 +36,8 @@ func makeParts(config: Config, world: World) -> [any Part] {
   if let focus {
     parts.append(focus)
   }
-  if let border {
-    parts.append(border)
+  if config.border.enable {
+    parts.append(Border(config: config.border, world: world))
   }
   if let shade {
     parts.append(shade)
@@ -59,10 +52,7 @@ func makeParts(config: Config, world: World) -> [any Part] {
     parts.append(
       Layers(
         world: world,
-        relayered: {
-          border?.wake()
-          shade?.refresh()
-        }))
+        relayered: { shade?.refresh() }))
   }
   if config.sticky.enable {
     parts.append(Sticky(config: config.sticky, world: world))

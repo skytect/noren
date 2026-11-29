@@ -1,6 +1,5 @@
-// The focused window, for the parts that mark it: the border rings it, the shade dims the windows
-// under it. It is the World's model's focused window, told to each after every revision, changed
-// or not: its level or frame may have changed.
+// The focused window, for the shade, which dims the windows under it. It is the World's model's
+// focused window, told after every revision, changed or not: its level or frame may have changed.
 import AppKit
 import NorenCore
 

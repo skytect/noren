@@ -21,9 +21,9 @@ BOOL NOREngineOn(void);
 // is shown as it is.
 void NOREngineFollow(pid_t pid);
 
-// NORMessageCommit: applies `ops`, an array of NOROp, in one transaction. Returns the windows it
-// gave a system alpha, so a hold on them (payload.m) ends.
-NSArray<NSNumber *> *NOREngineCommit(NSData *ops);
+// NORMessageCommit: applies `commit`, a NORCommit with its NOROps and NORDecorations, in one
+// transaction. Returns the windows it gave a system alpha, so a hold on them (payload.m) ends.
+NSArray<NSNumber *> *NOREngineCommit(NSData *commit);
 
 // Hides `window`, just made, until the engine shows it: alpha 0, and clicks go through it. Runs on
 // any thread.

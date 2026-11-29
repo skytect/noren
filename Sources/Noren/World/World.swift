@@ -1,7 +1,12 @@
 // noren's niri mode: the one owner of the Model (NorenCore/World, docs/niri-architecture.md).
 // Every input arrives here as an Event and is reduced at once; the effects go to apps through the
-// windows part, and once a display frame what changed goes to the Dock as one Frame. Parts read
-// `model` and hear of each new revision; they change things only by sending a Command.
+// windows part, and once a display frame what changed goes to the Dock as one Frame, with the
+// decorations (focus rings, tab indicators, the insert hint) around the windows as that frame
+// shows them. Parts read `model` and hear of each new revision; they change things only by sending
+// a Command.
+//
+// The frames step at the rate of the fastest display (a ProMotion screen's 120 Hz), whichever
+// display is the main one: a window gliding on it would otherwise step at the main one's rate.
 import AppKit
 import NorenCore
 import QuartzCore
@@ -17,6 +22,14 @@ final class World {
   private var link: CADisplayLink?
   /// How windows out of view are hidden: one choice for all (Effect.swift)
   var hideMethod = HideMethod.transparent
+  /// How the decorations look; nil draws none (`[border]` off)
+  var decorationStyle: DecorationStyle? {
+    didSet { wake() }
+  }
+  /// The decorations the Dock was last sent; nil when it has none from this noren
+  private var sentDecorations: [Decoration]?
+  /// The window server's corner radius of each window decorated at the last frame
+  private var serverRadii: [WindowID: CGFloat] = [:]
   /// Sends a Frame to the Dock payload; nil while there is no payload
   var commit: ((Frame) -> Void)?
   /// Asks an app, over Accessibility, for a size, focus or close
@@ -83,9 +96,10 @@ final class World {
     frameObservers.append(observer)
   }
 
-  /// Whether `window` is shown on screen: the Dock was last told to show it.
-  func isShown(_ window: WindowID) -> Bool {
-    committer.applied[window]?.visible == true
+  /// The window whose tab a press at `point` (global, window-server coordinates) lands on: a
+  /// segment of a tab indicator, as last drawn.
+  func tab(at point: CGPoint) -> WindowID? {
+    sentDecorations?.first { $0.focuses != nil && $0.frame.contains(point) }?.focuses
   }
 
   /// The event reduced last: what made the revision observers are told of
@@ -99,7 +113,9 @@ final class World {
     let now = CACurrentMediaTime()
     var event = event
     switch event {
-    case .dockReady: committer.reset()
+    case .dockReady:
+      committer.reset()
+      sentDecorations = nil
     case .observed(var fact):
       fact.echo = committer.observe(fact)
       event = .observed(fact)
@@ -128,24 +144,53 @@ final class World {
       link.isPaused = false
       return
     }
-    guard let screen = NSScreen.screens.first else { return }
+    guard
+      let screen = NSScreen.screens.max(by: {
+        $0.maximumFramesPerSecond < $1.maximumFramesPerSecond
+      })
+    else { return }
     let link = screen.displayLink(target: self, selector: #selector(step))
     link.add(to: .main, forMode: .common)
     self.link = link
   }
 
+  /// Drops the display link, to step on the fastest display there is now at the next wake.
+  private func displaysChanged() {
+    link?.invalidate()
+    link = nil
+  }
+
   @objc private func step(_ link: CADisplayLink) {
     let now = CACurrentMediaTime()
     model.layout.advance(to: now)
-    let ops = committer.ops(for: model.shown(at: now), in: model, at: now)
-    if !ops.isEmpty, let commit {
-      commit(Frame(hideMethod: hideMethod, ops: ops))
+    let shown = model.shown(at: now)
+    let ops = committer.ops(for: shown, in: model, at: now)
+    let decorations = decorations(shown: shown, at: now)
+    let changed = !ops.isEmpty || decorations != sentDecorations
+    if changed {
+      commit?(Frame(hideMethod: hideMethod, ops: ops, decorations: decorations))
+      sentDecorations = decorations
     }
     for observer in frameObservers { observer(model, now) }
-    if ops.isEmpty && committer.isIdle && model.layout.isSettled(at: now) {
+    if !changed && committer.isIdle && model.layout.isSettled(at: now) {
       link.isPaused = true
       saveLayout()
     }
+  }
+
+  /// The decorations around the windows as `shown` has them, after the Dock applies this frame.
+  private func decorations(shown: [WindowID: Shown], at now: Double) -> [Decoration] {
+    guard let style = decorationStyle else { return [] }
+    var radii: [WindowID: CGFloat] = [:]
+    let decorations = model.decorations(
+      shown: shown, isShown: { committer.applied[$0]?.visible == true }, style: style,
+      corners: { window, frame in
+        let radius = radii[window] ?? serverRadii[window] ?? CornerRadii.serverRadius(of: window)
+        radii[window] = radius
+        return CornerRadii.corners(at: frame, serverRadius: radius)
+      }, at: now)
+    serverRadii = radii
+    return decorations
   }
 }
 
@@ -156,7 +201,10 @@ extension World {
     NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.handle(.displays(Self.displayFacts())) }
+      MainActor.assumeIsolated {
+        self?.displaysChanged()
+        self?.handle(.displays(Self.displayFacts()))
+      }
     }
   }
 

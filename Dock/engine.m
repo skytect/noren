@@ -13,6 +13,9 @@
 // the size noren presents, while the real window, at alpha 0, is resized under it. A covered
 // window's alpha and presented frame are its cover's.
 //
+// A commit carries the decorations shown with its windows too, the focus rings, tab indicators and
+// insert hint (decoration.m), put in place in the same transaction.
+//
 // Windows made and gone come back to noren as facts (NORMessageFacts), from the notifications
 // payload.m hears (1325 and 1326), as the payload acts on them first: a new window is hidden before
 // noren hears of it. noren hears moves and sizes (806 and 807) on its own connection, as
@@ -21,11 +24,12 @@
 // connection is the Dock's. A second connection made in the Dock hears none (tried on macOS 27.2).
 //
 // When noren's process ends, every window it hid, transformed or covered is shown where it is, or
-// on the main display when where it is lies off every display.
+// on the main display when where it is lies off every display, and the decorations go.
 #import "engine.h"
 
 #import <stdatomic.h>
 
+#import "decoration.h"
 #import "glide.h"
 #import "skylight.h"
 
@@ -140,6 +144,7 @@ static void Restore(void) {
   [gOrderedOut removeAllObjects];
   [gMoved removeAllObjects];
   [gAlpha removeAllObjects];
+  NORDecorationsClear();
 }
 
 // noren's engine is off: every window it changed shows as it is. Runs on gQueue.
@@ -187,9 +192,15 @@ static NORCover *Cover(uint32_t window, CGSize reach, CFTypeRef transaction) {
 }
 
 NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
-  if (!gNoren) return @[];
-  const NOROp *ops = data.bytes;
-  NSUInteger count = data.length / sizeof(NOROp);
+  if (!gNoren || data.length < sizeof(NORCommit)) return @[];
+  NORCommit commit;
+  memcpy(&commit, data.bytes, sizeof commit);
+  if (data.length < sizeof commit + commit.ops * sizeof(NOROp) +
+                        commit.decorations * sizeof(NORDecoration)) {
+    return @[];
+  }
+  const NOROp *ops = (const NOROp *)((const uint8_t *)data.bytes + sizeof commit);
+  NSUInteger count = commit.ops;
   NSMutableArray<NSNumber *> *alphaSet = [NSMutableArray array];
   NSMutableArray<NORCover *> *uncovered = [NSMutableArray array];
   CFTypeRef transaction = SLSTransactionCreate(gConnection);
@@ -257,8 +268,12 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
     }
     [gChanged addObject:key];
   }
+  if (gCovers) {
+    NORDecorationsApply((const NORDecoration *)(ops + count), commit.decorations, transaction);
+  }
   SLSTransactionCommit(transaction, 0);
   CFRelease(transaction);
+  if (gCovers) NORDecorationsCommitted();
   for (NSUInteger i = 0; i < count; i++) {
     if (ops[i].changes & NOROpEvents && !ops[i].passThrough) SetTagged(ops[i].window, NO);
   }
@@ -316,4 +331,5 @@ void NOREngineStart(int connection, dispatch_queue_t queue, BOOL covers) {
   gCovered = [NSMutableDictionary dictionary];
   gAlpha = [NSMutableDictionary dictionary];
   gFacts = [NSMutableData data];
+  if (covers) NORDecorationsStart(connection);
 }

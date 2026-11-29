@@ -4,7 +4,11 @@
 // too: a window the window server moves under it is dragged by its title bar, and the World
 // follows it the same way (Reduce.swift), then the pointer, as the window server reports only the
 // first few moves of such a drag, so it lands in the columns too; the Touchscreen part tells it of
-// a finger likewise. An insert hint shows where a moved window would land.
+// a finger likewise. An insert hint shows where a moved window would land (the World's
+// decorations).
+//
+// A left press with no key held on a segment of a tabbed column's tab indicator focuses that tab,
+// as in niri (scrolling.rs:3083-3099).
 //
 // A left press with no key held that lands on no window, in the gap between tiles on screen
 // (GapHit), drags the edge of the column left of it or the tile above it, as Hyprland's
@@ -51,7 +55,6 @@ final class Drag: Part {
   private var gap: GapHit?
   /// Whether noren set the cursor, and so must give it back
   private var cursorSet = false
-  private let hint = InsertHintPanel()
 
   init(config: DragConfig, world: World, tap: EventTap) {
     self.world = world
@@ -72,9 +75,6 @@ final class Drag: Part {
     SkyLight.shared?.setCursorInBackground()
     NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [unowned self] _ in
       hover(at: CGEvent(source: nil)?.location ?? .zero)
-    }
-    // Each frame: the hint moves with the view while a held edge scrolls it
-    world.onFrame { [unowned self] model, now in hint.show(model.layout.insertHint(at: now)?.frame)
     }
   }
 
@@ -106,6 +106,12 @@ final class Drag: Part {
       end()
       if world.model.overviewShown { return pressInOverview(type, at: point) }
       let keys = event.flags.intersection([.maskControl, .maskAlternate, .maskCommand])
+      if type == .leftMouseDown, keys.isEmpty, window(at: point) == nil,
+        let tab = world.tab(at: point)
+      {
+        world.send(.focusWindow(tab))
+        return false
+      }
       if type == .leftMouseDown, keys.isEmpty, window(at: point) == nil,
         let hit = gap(at: point)
       {
@@ -222,7 +228,9 @@ final class Drag: Part {
   /// Shows the resize arrow over a gap, and gives the cursor back once off it
   private func hover(at point: CGPoint) {
     guard held == nil else { return }
-    if !world.model.overviewShown, let hit = gap(at: point), window(at: point) == nil {
+    if !world.model.overviewShown, world.tab(at: point) == nil, let hit = gap(at: point),
+      window(at: point) == nil
+    {
       showCursor(for: hit)
     } else if cursorSet {
       cursorSet = false
@@ -261,49 +269,5 @@ final class Drag: Part {
     if x < 1 / 3 { edges.insert(.left) } else if x > 2 / 3 { edges.insert(.right) }
     if y < 1 / 3 { edges.insert(.top) } else if y > 2 / 3 { edges.insert(.bottom) }
     return edges.isEmpty ? [.right, .bottom] : edges
-  }
-}
-
-/// Where a dragged window would land: a tinted, rounded panel that lets clicks through.
-private final class InsertHintPanel {
-  private var panel: NSPanel?
-  /// The frame last shown, nil while hidden
-  private var shown: CGRect?
-
-  /// Shows the hint at `frame` (global, top-left), or hides it for nil.
-  func show(_ frame: CGRect?) {
-    guard frame != shown else { return }
-    shown = frame
-    guard let frame, let main = NSScreen.screens.first else {
-      panel?.orderOut(nil)
-      return
-    }
-    let panel = self.panel ?? make()
-    panel.setFrame(
-      NSRect(
-        x: frame.minX, y: main.frame.maxY - frame.maxY, width: frame.width, height: frame.height),
-      display: true)
-    panel.orderFrontRegardless()
-  }
-
-  private func make() -> NSPanel {
-    let panel = NSPanel(
-      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
-      defer: false)
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = false
-    panel.ignoresMouseEvents = true
-    panel.level = .floating
-    panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-    let view = NSView()
-    view.wantsLayer = true
-    view.layer?.cornerRadius = 10
-    view.layer?.borderWidth = 2
-    view.layer?.borderColor = NSColor.controlAccentColor.cgColor
-    view.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.2).cgColor
-    panel.contentView = view
-    self.panel = panel
-    return panel
   }
 }

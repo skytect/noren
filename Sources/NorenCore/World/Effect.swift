@@ -66,11 +66,12 @@ public struct WindowOp: Equatable, Sendable {
 public struct Frame: Equatable, Sendable {
   public var hideMethod: HideMethod
   public var ops: [WindowOp]
+  /// Every decoration shown after this frame, drawn in its transaction
+  public var decorations: [Decoration]
 
-  public init(hideMethod: HideMethod, ops: [WindowOp]) {
+  public init(hideMethod: HideMethod, ops: [WindowOp], decorations: [Decoration]) {
     self.hideMethod = hideMethod
     self.ops = ops
+    self.decorations = decorations
   }
-
-  public var isEmpty: Bool { ops.isEmpty }
 }
