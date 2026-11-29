@@ -183,6 +183,17 @@ extension Layout {
     #expect(layout.frame(2, at: 2 * rest)?.minX == 510)
     #expect(layout.visibleWindows(at: 2 * rest) == [1, 2])
   }
+
+  @Test func `fullscreen stops at the menu bar, past the gaps and the Dock`() {
+    let laptop = DisplaySpec(
+      id: DisplayID("laptop"), frame: CGRect(x: 0, y: 0, width: 1010, height: 800),
+      workArea: CGRect(x: 40, y: 30, width: 970, height: 770))
+    var layout = layout([.open(1)], displays: [laptop])
+
+    layout.apply(.toggleFullscreen, at: 0)
+
+    #expect(layout.frame(1) == CGRect(x: 0, y: 30, width: 1010, height: 770))
+  }
 }
 
 @Suite struct WorkspaceTests {

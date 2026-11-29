@@ -67,6 +67,8 @@ final class Border: Part {
   /// otherwise: in step with the display, at its rate (120 Hz on ProMotion), so the ring keeps up
   private var frames: CADisplayLink?
   private var followUntil = Date.distantPast
+  /// Windows in fullscreen columns, which have no ring (niri draws no focus ring on one)
+  private var fullscreen: Set<WindowID> = []
   /// The focused window's frame at the last fit, to tell when it moves
   private var lastFrame: CGRect?
   /// When the focused window last moved without the pointer moving it
@@ -126,6 +128,7 @@ final class Border: Part {
     if model.layout.heldWindow != nil {
       draggedUntil = Date(timeIntervalSinceNow: Self.dragMoveHold)
     }
+    fullscreen = model.layout.fullscreenWindows
     let shown = model.layout.displays.map { $0.workspaces[$0.activeWorkspace].id }
     defer { shownWorkspaces = shown }
     if glides, let before = shownWorkspaces, before != shown {
@@ -180,7 +183,9 @@ final class Border: Part {
   /// window the pointer moves is followed as it goes; one moved otherwise has the ring leave until
   /// its frame has held for `settle`.
   private func fit() {
-    guard let target, !isHeld(target), let frame = Self.frame(of: target) else {
+    guard let target, !isHeld(target), !fullscreen.contains(target),
+      let frame = Self.frame(of: target)
+    else {
       ring.hide()
       lastFrame = nil
       return

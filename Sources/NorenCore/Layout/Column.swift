@@ -2,7 +2,8 @@
 // 0e0d706c src/layout/scrolling.rs:165-300 for the data, 4579-4935 for widths, heights and focus).
 // Every tile in a column has the column's width. Heights are shared out by weight, except a tile
 // given a fixed height. A tabbed column shows only its active tile, at the column's full height. A
-// fullscreen column fills the whole display, ignoring gaps and the bar.
+// fullscreen column fills the display below the menu bar, ignoring gaps and the Dock: macOS keeps
+// windows out of the menu bar and the notch, as its own fullscreen does.
 //
 // Frames here are in the display's view: points from the display's top-left corner, y down, with x
 // measured from the column's own left edge.
@@ -99,7 +100,8 @@ public struct Column: Equatable, Sendable, Codable {
   func tileFrames(_ area: LayoutArea) -> [CGRect] {
     let width = resolvedWidth(area)
     if isFullscreen {
-      return tiles.map { _ in CGRect(x: 0, y: 0, width: width, height: area.view.height) }
+      let top = area.work.minY
+      return tiles.map { _ in CGRect(x: 0, y: top, width: width, height: area.view.height - top) }
     }
     let top = area.work.minY + area.gaps
     let full = max(area.work.height - 2 * area.gaps, 1)

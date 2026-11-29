@@ -164,6 +164,13 @@ public struct Layout: Equatable, Sendable, Codable {
     displays.first { $0.spec.frame.contains(point) }.map { $0.workspaces[$0.activeWorkspace].id }
   }
 
+  /// The windows in fullscreen columns.
+  public var fullscreenWindows: Set<WindowID> {
+    Set(
+      displays.flatMap(\.workspaces).flatMap(\.columns).filter(\.isFullscreen)
+        .flatMap { $0.tiles.map(\.window) })
+  }
+
   /// The workspace `window` is on, tiled or floating.
   public func workspace(of window: WindowID) -> WorkspaceID? {
     locate(window).map { displays[$0.display].workspaces[$0.workspace].id }
