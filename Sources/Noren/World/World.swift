@@ -24,7 +24,37 @@ final class World {
 
   init(config: WorldConfig) {
     self.config = config
-    model = Model(config: config)
+    model = Model(config: config, saved: Self.savedLayout(options: config.layout))
+    savedLayout = model.layout
+  }
+
+  /// Where the layout is kept at rest, so a restart of noren (a switch, a config change) finds
+  /// every window where it was
+  private static let layoutFile = FileManager.default
+    .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    .appending(components: "noren", "layout.json")
+
+  /// The layout last written to `layoutFile`
+  private var savedLayout: Layout
+
+  /// The layout saved, without the windows the window server no longer has; nil if none reads.
+  private static func savedLayout(options: LayoutOptions) -> Layout? {
+    guard let data = try? Data(contentsOf: layoutFile) else { return nil }
+    let skyLight = SkyLight.shared
+    return try? Layout(saved: data, options: options) { skyLight?.bounds(of: $0) == nil }
+  }
+
+  /// Writes the layout, once settled, if it changed since it was last written.
+  private func saveLayout() {
+    guard model.layout != savedLayout else { return }
+    do {
+      try FileManager.default.createDirectory(
+        at: Self.layoutFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try JSONEncoder().encode(model.layout).write(to: Self.layoutFile, options: .atomic)
+      savedLayout = model.layout
+    } catch {
+      log.error("could not save the layout: \(error, privacy: .public)")
+    }
   }
 
   /// Calls `observer` with the model after each change, and once now.
@@ -100,6 +130,7 @@ final class World {
     for observer in frameObservers { observer(model, now) }
     if ops.isEmpty && committer.isIdle && model.layout.isSettled(at: now) {
       link.isPaused = true
+      saveLayout()
     }
   }
 }

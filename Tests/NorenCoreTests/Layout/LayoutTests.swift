@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import NorenCore
 import Testing
 
@@ -430,5 +431,18 @@ extension Layout {
 
     #expect(layout.placement(1, at: 0)?.isVisible == true)
     #expect(layout.placement(1, at: 0.1)?.isVisible == false)
+  }
+}
+
+@Suite struct SavedLayoutTests {
+  @Test func `a saved layout reads back with each window on its workspace, less closed ones`()
+    throws
+  {
+    let before = layout([.open(1), .open(2), .moveToWorkspace(1), .open(3)])
+    let data = try JSONEncoder().encode(before)
+
+    let after = try Layout(saved: data, options: before.options) { $0 == 3 }
+
+    #expect(after.displays[0].workspaces.map(\.windows) == [[1], [2], []])
   }
 }

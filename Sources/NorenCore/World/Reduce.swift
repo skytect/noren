@@ -43,8 +43,9 @@ public struct WorldConfig: Equatable, Sendable {
 }
 
 extension Model {
-  public init(config: WorldConfig) {
-    self.init(layout: Layout(displays: [], options: config.layout))
+  /// A model of nothing yet, or of the `saved` layout until windows and displays are reported.
+  public init(config: WorldConfig, saved: Layout? = nil) {
+    self.init(layout: saved ?? Layout(displays: [], options: config.layout))
   }
 
   /// Applies `event` at `now` (seconds, the clock the Layout's springs run on).

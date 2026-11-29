@@ -9,6 +9,7 @@
 // That one rule stands in for niri's per-operation `animate_move_*_from` offsets.
 
 import CoreGraphics
+import Foundation
 
 /// A direction for focus and moves.
 public enum Direction: Equatable, Sendable {
@@ -119,6 +120,16 @@ public struct Layout: Equatable, Sendable, Codable {
   public init(displays specs: [DisplaySpec], options: LayoutOptions = LayoutOptions()) {
     self.options = options
     apply(.setDisplays(specs), at: 0)
+  }
+
+  /// The layout saved as `data` (a Layout as JSON), run with `options`, less the windows `isGone`
+  /// says closed since it was saved.
+  public init(saved data: Data, options: LayoutOptions, isGone: (WindowID) -> Bool) throws {
+    self = try JSONDecoder().decode(Layout.self, from: data)
+    self.options = options
+    for window in displays.flatMap(\.workspaces).flatMap(\.windows) where isGone(window) {
+      apply(.close(window), at: 0)
+    }
   }
 
   /// The focused window: the one being dragged, else the focused workspace's, if it has any.
