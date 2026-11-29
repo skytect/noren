@@ -4,10 +4,12 @@ import CoreGraphics
 /// Asked of apps, over Accessibility, by the windows part: sizes and focus only. Positions,
 /// visibility and motion never go this way (Frame does them).
 public enum Effect: Equatable, Sendable {
-  /// Latest wins per window: an answer for an older generation is dropped. `top` is where its tile
-  /// starts: macOS keeps a window from growing past the screen's bottom, so one lower down (an app
-  /// cascades its new windows) is moved up to it first, or it would come out short.
-  case setSize(WindowID, CGSize, top: CGFloat, generation: UInt64)
+  /// Latest wins per window: an answer for an older generation is dropped. `from` is where the
+  /// window is put before it is sized: its tile's top-left, moved inside the tile's display. macOS
+  /// keeps a window it sizes inside the display it is on, from where it stands, so one lower down
+  /// (an app cascades its new windows), further right, or on another display would come out short
+  /// or narrow. The next frame puts it where it is shown.
+  case setSize(WindowID, CGSize, from: CGPoint, generation: UInt64)
   case focus(WindowID)
   case close(WindowID)
   /// Quits the app: its last window was asked to close and it is one of `[close] quit-apps`

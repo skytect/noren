@@ -90,15 +90,27 @@ import Testing
     #expect(model.windows[1]?.title == "renamed")
   }
 
-  @Test func `a tile's size request carries the top its tile starts at`() {
+  @Test func `a tile is sized from its tile's top-left when that is on its display`() {
     var model = world()
 
     let opened = model.reduce(appear(1), at: 1, config: config)
 
-    let tops = opened.compactMap {
-      if case .setSize(_, _, let top, _) = $0 { top } else { nil }
+    let origins = opened.compactMap {
+      if case .setSize(_, _, let from, _) = $0 { from } else { nil }
     }
-    #expect(tops == [model.shown(at: 1)[1]?.frame?.minY].compactMap { $0 })
+    #expect(origins == [model.shown(at: 1)[1]?.frame?.origin].compactMap { $0 })
+  }
+
+  @Test func `a tile reaching past its display is sized from inside it, so macOS keeps its width`()
+  {
+    #expect(
+      Model.sizingOrigin(
+        CGRect(x: 900, y: 16, width: 800, height: 700),
+        within: CGRect(x: 0, y: 0, width: 1200, height: 800)) == CGPoint(x: 400, y: 16))
+    #expect(
+      Model.sizingOrigin(
+        CGRect(x: -500, y: 16, width: 800, height: 700),
+        within: CGRect(x: 0, y: 0, width: 1200, height: 800)) == CGPoint(x: 0, y: 16))
   }
 
   @Test func `a window the window server reports gone leaves the layout`() {

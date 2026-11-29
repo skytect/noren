@@ -406,10 +406,20 @@ extension Model {
       guard requestedSizes[placement.window] != size else { continue }
       requestedSizes[placement.window] = size
       sizeGeneration += 1
+      let display = layout.displays.first { $0.id == placement.display }?.spec.frame
       effects.append(
-        .setSize(placement.window, size, top: placement.target.minY, generation: sizeGeneration))
+        .setSize(
+          placement.window, size, from: Self.sizingOrigin(placement.target, within: display),
+          generation: sizeGeneration))
     }
     return effects
+  }
+
+  /// `target`'s top-left, moved sideways as little as keeps its width inside `display`.
+  public static func sizingOrigin(_ target: CGRect, within display: CGRect?) -> CGPoint {
+    guard let display else { return target.origin }
+    let x = min(max(target.minX, display.minX), max(display.minX, display.maxX - target.width))
+    return CGPoint(x: x, y: target.minY)
   }
 
   // MARK: Where things are

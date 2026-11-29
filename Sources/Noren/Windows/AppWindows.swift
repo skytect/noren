@@ -34,7 +34,7 @@ nonisolated final class AppWindows: @unchecked Sendable {
     var stopped = false
     /// The latest size asked for each window, with its generation: a later ask replaces an
     /// earlier one not yet set, so a slow app skips sizes instead of trailing behind
-    var sizes: [CGWindowID: (size: CGSize, top: CGFloat, generation: UInt64)] = [:]
+    var sizes: [CGWindowID: (size: CGSize, from: CGPoint, generation: UInt64)] = [:]
   }
 
   private let shared = Mutex(Shared())
@@ -102,12 +102,12 @@ nonisolated final class AppWindows: @unchecked Sendable {
     perform { [self] in focusChanged() }
   }
 
-  /// Gives `window` `size`, its tile starting at `top`, unless a later size for it comes first; a
-  /// window that stays bigger is reported as refusing it.
-  func setSize(_ size: CGSize, top: CGFloat, of window: CGWindowID, generation: UInt64) {
+  /// Gives `window` `size`, sized from `from` (Effect.setSize), unless a later size for it comes
+  /// first; a window that stays bigger is reported as refusing it.
+  func setSize(_ size: CGSize, from: CGPoint, of window: CGWindowID, generation: UInt64) {
     let drains = shared.withLock { shared in
       let idle = shared.sizes.isEmpty
-      shared.sizes[window] = (size, top, generation)
+      shared.sizes[window] = (size, from, generation)
       return idle
     }
     if drains { perform { [self] in applySizes() } }
@@ -308,12 +308,10 @@ nonisolated final class AppWindows: @unchecked Sendable {
       var size = ask.size
       guard let value = AXValueCreate(.cgSize, &size) else { continue }
       Self.log.debug("size \(window) \(ask.size.width)x\(ask.size.height) #\(ask.generation)")
-      // macOS stops a window it sizes at the bottom of the display it is on: up to its tile's
-      // top first, from below it or from another display (a window an app opens on the display
-      // above, to be tiled on this one, was cut at that display's bottom edge)
+      // macOS keeps a window it sizes inside its display from where it stands (Effect.setSize)
       let at = Self.frame(of: element).origin
-      if abs(at.y - ask.top) > 1, var top = Optional(CGPoint(x: at.x, y: ask.top)),
-        let position = AXValueCreate(.cgPoint, &top)
+      if abs(at.x - ask.from.x) > 1 || abs(at.y - ask.from.y) > 1,
+        var from = Optional(ask.from), let position = AXValueCreate(.cgPoint, &from)
       {
         AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position)
       }
