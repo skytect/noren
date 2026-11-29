@@ -124,6 +124,10 @@ public struct Committer: Equatable, Sendable {
       if !want.visible {
         if had.visible != false { op.visible = false }
         if had.covered { op.covered = false }
+        // A zoom comes off a window hidden too (the overview closing on a column scrolled away,
+        // or another workspace's), or it shows zoomed when it is next seen
+        if had.presented != nil && !had.covered { op.presented = WindowOp.unpresented }
+        had.presented = nil
         had.visible = false
         had.covered = false
       } else {

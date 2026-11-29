@@ -228,8 +228,14 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
       SLSTransactionSetWindowSystemAlpha(transaction, cover ? cover.drawn : op.window, op.alpha);
     }
     if (op.changes & NOROpPresent && (op.presented.size.width <= 0 || op.presented.size.height <= 0)) {
-      // Back as it is: its cover, if it still has one, comes down on its own
-      if (!cover) SLSTransactionSetWindowTransform(transaction, op.window, 0, 0, CGAffineTransformIdentity);
+      // Back as it is: shown at its own bounds, as Restore does (a window transform is from the
+      // screen, so the identity would put it at the screen's corner). Its cover, if it still has
+      // one, comes down on its own
+      CGRect frame;
+      if (!cover && SLSGetWindowBounds(gConnection, op.window, &frame) == kCGErrorSuccess) {
+        if (op.changes & NOROpMove) frame.origin = op.origin;
+        SLSTransactionSetWindowTransform(transaction, op.window, 0, 0, NORShowing(frame, frame));
+      }
     } else if (op.changes & NOROpPresent) {
       if (cover) {
         SLSTransactionSetWindowTransform(transaction, cover.drawn, 0, 0,

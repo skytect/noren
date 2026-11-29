@@ -136,6 +136,21 @@ import Testing
     #expect(closed == [WindowOp(window: 1, presented: WindowOp.unpresented)])
   }
 
+  @Test func `closing the overview clears the zoom of a window that is hidden once it closes`() {
+    var model = world(size: .zero)
+    var committer = Committer()
+    resized(&model, to: target(model).size)
+    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
+    _ = model.reduce(.command(.toggleOverview), at: 2, config: config)
+    _ = committer.ops(for: model.shown(at: 2), in: model, at: 2)
+
+    _ = model.reduce(.command(.toggleOverview), at: 3, config: config)
+    _ = model.reduce(.command(.moveToSpecial(1)), at: 3, config: config)
+    let closed = committer.ops(for: model.shown(at: 3), in: model, at: 3)
+
+    #expect(closed == [WindowOp(window: 1, visible: false, presented: WindowOp.unpresented)])
+  }
+
   @Test func `closing the overview clears the zoom of a window its app kept shorter than asked`() {
     var model = world(size: .zero)
     var committer = Committer()
