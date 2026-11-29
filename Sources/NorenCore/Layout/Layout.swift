@@ -592,6 +592,12 @@ public struct Layout: Equatable, Sendable, Codable {
   }
 
   /// Every window's place at `time`.
+  /// Whether `a` and `b` share at least a point each way.
+  private func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
+    let overlap = a.intersection(b)
+    return !overlap.isNull && overlap.width >= 1 && overlap.height >= 1
+  }
+
   public func placements(at time: Double) -> [Placement] {
     var targets: [WindowID: CGRect] = [:]
     forEachWindow(at: time, settled: true) { _, _, placed in targets[placed.window] = placed.frame }
@@ -600,10 +606,16 @@ public struct Layout: Equatable, Sendable, Codable {
       let display = displays[d]
       let shown = placed.shown(at: time)
       let target = targets[placed.window] ?? placed.frame
+      // Nothing clips a window to its display: one of a workspace sliding past another display
+      // is hidden while it reaches onto it, or the window server takes it to that display. One
+      // at rest on the workspace shown stays shown wherever it reaches.
+      let resting =
+        w == display.activeWorkspace
+        && display.renderIndex(at: time) == Double(display.activeWorkspace)
       func onScreen(_ rect: CGRect) -> Bool {
-        let overlap = rect.intersection(display.spec.frame)
-        return !placed.isBackgroundTab && !overlap.isNull && overlap.width >= 1
-          && overlap.height >= 1
+        !placed.isBackgroundTab && overlaps(rect, display.spec.frame)
+          && (resting
+            || !displays.indices.contains { $0 != d && overlaps(rect, displays[$0].spec.frame) })
       }
       result.append(
         Placement(

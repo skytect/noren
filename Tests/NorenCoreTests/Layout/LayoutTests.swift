@@ -421,3 +421,14 @@ extension Layout {
     #expect(abs(shown - (10 + 0.045_454 * 880)) < 0.01)
   }
 }
+
+@Suite struct DisplayEdgeTests {
+  @Test func `a window sliding onto another display is hidden while it is there`() {
+    var layout = layout([.focusDisplay(.down), .open(1)], displays: [top, bottom])
+
+    layout.apply(.focusWorkspace(1), at: 0)
+
+    #expect(layout.placement(1, at: 0)?.isVisible == true)
+    #expect(layout.placement(1, at: 0.1)?.isVisible == false)
+  }
+}
