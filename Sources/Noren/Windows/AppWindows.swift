@@ -163,11 +163,18 @@ nonisolated final class AppWindows: @unchecked Sendable {
     else { return }
     self.observer = observer
     let context = Unmanaged.passUnretained(self).toOpaque()
-    let observed = Self.appNotifications.filter {
+    // An app that has just launched takes no notification until its Accessibility is up, which
+    // comes a moment after the launch; it is asked again, less often each time, until it takes
+    // them or quits. Given up on, an app opened after noren would never have its windows seen.
+    var wait = 0.05
+    while Self.appNotifications.filter({
       AXObserverAddNotification(observer, app, $0 as CFString, context) == .success
+    }).isEmpty {
+      if shared.withLock({ $0.stopped }) { return }
+      if NSRunningApplication(processIdentifier: pid) == nil { return }
+      Thread.sleep(forTimeInterval: wait)
+      wait = min(wait * 2, 1)
     }
-    // An app that takes no notification has nothing noren can follow
-    guard !observed.isEmpty else { return }
     CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
     let queued = shared.withLock { shared -> [@Sendable () -> Void]? in
       guard !shared.stopped else { return nil }
