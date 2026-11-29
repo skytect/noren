@@ -30,7 +30,9 @@ extension Model {
     if overviewShown { return overview(at: now) }
     var result: [WindowID: Shown] = [:]
     for placement in layout.placements(at: now) {
-      if windows[placement.window]?.sticky == true {
+      // A window the window server drags by its title bar is where the press has it: a move
+      // from the Dock now would end that drag
+      if windows[placement.window]?.sticky == true || press?.follows == placement.window {
         result[placement.window] = Shown(frame: nil, visible: true)
       } else {
         result[placement.window] = Shown(frame: placement.frame, visible: placement.isVisible)

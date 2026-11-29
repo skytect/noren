@@ -41,6 +41,20 @@ import Testing
       model.layout.placements(at: 10.1).first { $0.window == 1 }?.frame.minX == shown.minX + 30)
   }
 
+  @Test func `a window dragged by its title bar is left to the window server until let go`() {
+    var model = twoWindows()
+    let shown = target(model, 1)
+    _ = model.reduce(
+      .gesture(.pressed(at: CGPoint(x: shown.midX, y: shown.minY + 5))), at: 10, config: config)
+    _ = model.reduce(moved(1, to: shown.offsetBy(dx: 30, dy: 0)), at: 10.1, config: config)
+
+    let held = model.shown(at: 10.1)[1]
+    _ = model.reduce(.gesture(.released), at: 10.2, config: config)
+
+    #expect(held == Shown(frame: nil, visible: true))
+    #expect(model.shown(at: 20)[1]?.frame != nil)
+  }
+
   @Test func `a title bar dragged across the other window and let go swaps them`() {
     var model = twoWindows()
     let shown = target(model, 1)
