@@ -94,6 +94,9 @@ final class DockLink {
         frames[fact.window] = fact.frame
         deliver(.observed(WindowFact(window: fact.window, kind: .created, frame: fact.frame)))
       case .destroyed:
+        // The window server also says so of a window that only went to another space (a move
+        // onto another display); one still there has bounds
+        if SkyLight.shared?.bounds(of: fact.window) != nil { continue }
         frames[fact.window] = nil
         deliver(.observed(WindowFact(window: fact.window, kind: .destroyed, frame: .zero)))
       default:
