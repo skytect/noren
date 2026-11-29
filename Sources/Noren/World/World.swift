@@ -19,6 +19,8 @@ final class World {
   private var committer = Committer()
   private var revisionObservers: [(Model) -> Void] = []
   private var link: CADisplayLink?
+  /// When `step` last said why it went on
+  private var lastBusyLog = 0.0
   /// How windows out of view are hidden: one choice for all (Effect.swift)
   var hideMethod = HideMethod.transparent
   /// How the decorations look; nil draws none (`[border]` off)
@@ -170,14 +172,22 @@ final class World {
     let shown = model.shown(at: now)
     let ops = committer.ops(for: shown, in: model, at: now)
     let decorations = decorations(shown: shown, at: now)
-    let changed = !ops.isEmpty || decorations != sentDecorations
+    let decorationsChanged = decorations != sentDecorations
+    let changed = !ops.isEmpty || decorationsChanged
     if changed {
       commit?(Frame(hideMethod: hideMethod, ops: ops, decorations: decorations))
       sentDecorations = decorations
     }
-    if !changed && committer.isIdle && model.layout.isSettled(at: now) {
+    let settled = model.layout.isSettled(at: now)
+    if !changed && committer.isIdle && settled {
       link.isPaused = true
       saveLayout()
+    } else if now - lastBusyLog > 2 {
+      // Why the frames go on, every 2 s at most: a loop that never stops costs CPU and saves nothing
+      lastBusyLog = now
+      log.debug(
+        "busy: ops \(ops.count) decorations \(decorationsChanged) idle \(self.committer.isIdle) settled \(settled)"
+      )
     }
   }
 
