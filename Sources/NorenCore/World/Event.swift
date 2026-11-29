@@ -111,16 +111,21 @@ public struct DisplayFacts: Equatable, Sendable {
 /// A held input the Layout follows as it goes: a trackpad swipe, in touchpad travel as niri counts
 /// it (the Layout scales and snaps), or a window dragged with the pointer.
 public enum Gesture: Equatable, Sendable {
-  /// Three fingers sideways: the view follows, `delta` positive moving the view right
-  case viewBegan
+  /// Three fingers sideways, two in the overview, or the right button dragged there: the view
+  /// follows, `delta` positive moving the view right. Begun on the workspace seen under `at`
+  /// (global), else the focused one; `delta` is in the pointer's points when `byPointer`
+  case viewBegan(at: CGPoint? = nil, byPointer: Bool = false)
   case viewMoved(delta: Double, time: Double)
   case viewEnded
-  /// Three fingers up and down: workspaces, `delta` positive toward the one below
-  case workspaceBegan
+  /// Three fingers up and down, two in the overview, or a wheel there: workspaces of the display
+  /// under `at` (global), else the focused one; `delta` positive toward the one below
+  case workspaceBegan(at: CGPoint? = nil)
   case workspaceMoved(delta: Double, time: Double)
   case workspaceEnded
-  /// Four fingers up: the overview
-  case overview
+  /// Four fingers pinching or swiping: the overview follows, `delta` positive opening it
+  case overviewBegan
+  case overviewMoved(delta: Double, time: Double)
+  case overviewEnded
   /// A window held at `at` (global) and dragged: to a new place in the columns, or floating
   case moveBegan(WindowID, at: CGPoint)
   case moveTracked(to: CGPoint, time: Double)

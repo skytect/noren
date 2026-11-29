@@ -93,12 +93,12 @@ final class World {
     }
     let revision = model.revision
     cause = event
-    let held = model.heldFocus
+    let due = model.due
     let effects = model.reduce(event, at: now, config: config)
     for effect in effects { perform?(effect) }
-    if let hold = model.heldFocus, hold != held {
+    if let next = model.due, next != due {
       Task { [weak self] in
-        try? await Task.sleep(for: .seconds(max(0, hold.until - now)))
+        try? await Task.sleep(for: .seconds(max(0, next - now)))
         self?.handle(.clock)
       }
     }

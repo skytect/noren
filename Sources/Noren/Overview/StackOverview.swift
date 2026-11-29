@@ -1,9 +1,17 @@
-// The niri mode's overview: while the World has it open (four fingers up, or `noren overview`),
-// the World shows every display's workspace stack zoomed out, the real windows scaled by the Dock
-// (OverviewZoom in NorenCore has the geometry). This part puts a clear panel over each display
-// that takes the clicks: a click on a window focuses it, a click elsewhere on a workspace goes to
-// that workspace, and either closes the overview, as does Escape. The panels take the keys without
-// making noren the active app, so focus stays where it was until a click moves it.
+// The niri mode's overview: while the World has it open (four fingers, the toggle-overview key, or
+// `noren overview`), the World shows every display's workspace stack zoomed out, the real windows
+// scaled by the Dock (OverviewZoom and Layout/Overview.swift in NorenCore have the geometry). This
+// part puts a clear panel over each display that takes what the windows would: a click on a
+// workspace away from its windows goes to that workspace and closes the overview, as Escape
+// closes it, and scrolling moves through the workspaces and along their columns
+// (OverviewScroll). The panels take the keys without making noren the active app, so focus stays
+// where it was until a click moves it. Pressing on a window, to focus or drag it, is the Drag
+// part's: its event tap sees the press before any panel.
+//
+// Scrolling is read from the panels' scroll events, not from the trackpads' raw frames (Trackpads):
+// AppKit has already told two fingers scrolling from a pinch or a rest, turned them for natural
+// scrolling as the person set it, given each its phase, and sends a mouse wheel the same way; and
+// only the overview's panels receive them, so scrolling outside it stays the apps'.
 import AppKit
 import NorenCore
 import QuartzCore
@@ -13,6 +21,7 @@ final class StackOverview: Part {
 
   private let world: World
   private var panels: [ClickPanel] = []
+  private var scroll = OverviewScroll()
 
   init(world: World) {
     self.world = world
@@ -41,6 +50,7 @@ final class StackOverview: Part {
       panel.typed = { [unowned self] in
         if $0.keyCode == Self.escape { world.send(.toggleOverview) }
       }
+      panel.scrolled = { [unowned self] in scrolled($0) }
       panel.setFrame(screen.frame, display: false)
       panel.orderFrontRegardless()
       panels.append(panel)
@@ -51,35 +61,52 @@ final class StackOverview: Part {
   private func close() {
     for panel in panels { panel.orderOut(nil) }
     panels = []
+    // A scroll under way gets no more events once the panels go; it ends after this revision
+    let ended = scroll.reset()
+    if !ended.isEmpty {
+      Task { [world] in
+        for event in ended { world.handle(event) }
+      }
+    }
   }
 
   /// `point` in AppKit's screen coordinates
   private func clicked(at point: NSPoint) {
-    // The window server's y grows down from the primary screen's top; AppKit's up from its bottom
-    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-    let global = CGPoint(x: point.x, y: primaryHeight - point.y)
-    let model = world.model
-    let now = CACurrentMediaTime()
-    guard let display = model.layout.displays.first(where: { $0.spec.frame.contains(global) })
-    else { return }
-    let zoom = OverviewZoom(display, at: now)
-    // Later placements are drawn over earlier ones: floating windows over tiles
-    let presented = model.layout.placements(at: now).reversed()
-      .filter { $0.display == display.id }
-      .map { (window: $0.window, frame: zoom.presented($0.frame)) }
-    if let window = OverviewZoom.window(at: global, in: presented) {
-      world.send(.focusWindow(window))
-    } else if let index = zoom.workspace(at: global) {
-      world.send(.focusWorkspace(display.workspaces[index].id))
+    if let workspace = world.model.layout.workspace(
+      seenAt: Self.global(point), at: CACurrentMediaTime())
+    {
+      world.send(.focusWorkspace(workspace))
     }
     world.send(.toggleOverview)
   }
+
+  private func scrolled(_ event: NSEvent) {
+    let phase: ScrollEvent.Phase =
+      switch event.phase {
+      case .began: .began
+      case .changed: .changed
+      case .ended, .cancelled: .ended
+      default: .none
+      }
+    let scrollEvent = ScrollEvent(
+      point: Self.global(NSEvent.mouseLocation), dx: event.scrollingDeltaX,
+      dy: event.scrollingDeltaY, isPrecise: event.hasPreciseScrollingDeltas, phase: phase,
+      time: CACurrentMediaTime())
+    for event in scroll.follow(scrollEvent) { world.handle(event) }
+  }
+
+  /// `point`, in AppKit's screen coordinates, in the window server's: y grows down from the
+  /// primary screen's top, where AppKit's grows up from its bottom
+  private static func global(_ point: NSPoint) -> CGPoint {
+    CGPoint(x: point.x, y: (NSScreen.screens.first?.frame.height ?? 0) - point.y)
+  }
 }
 
-/// A clear panel over a display that hands on its clicks and keys.
+/// A clear panel over a display that hands on its clicks, keys and scrolling.
 private final class ClickPanel: NSPanel {
   var clicked: ((NSPoint) -> Void)?
   var typed: ((NSEvent) -> Void)?
+  var scrolled: ((NSEvent) -> Void)?
 
   override var canBecomeKey: Bool { true }
 
@@ -89,5 +116,9 @@ private final class ClickPanel: NSPanel {
 
   override func keyDown(with event: NSEvent) {
     typed?(event)
+  }
+
+  override func scrollWheel(with event: NSEvent) {
+    scrolled?(event)
   }
 }

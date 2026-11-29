@@ -66,6 +66,11 @@ enum ViewOffset: Equatable, Sendable {
     return false
   }
 
+  var isEdgeScrolling: Bool {
+    if case .edgeScrolling = self { return true }
+    return false
+  }
+
   func isSettled(at time: Double) -> Bool {
     switch self {
     case .still: true
@@ -128,6 +133,9 @@ struct EdgeScroll: Equatable, Sendable {
 /// A view swipe in progress (niri `ViewGesture`, scrolling.rs:129-148).
 struct ViewGesture: Equatable, Sendable {
   var tracker = SwipeTracker()
+  /// Points of view movement per unit of the deltas followed: touchpad travel, or the pointer's
+  /// points through the overview's zoom (niri's `is_touchpad`, scrolling.rs:3076-3098)
+  var scale: Double
   var deltaFromTracker: Double
   var current: Double
   var stationary: Double
@@ -553,20 +561,22 @@ public struct Workspace: Equatable, Sendable {
 
   // MARK: The view swipe (niri scrolling.rs:3119-3577)
 
-  mutating func beginViewGesture(_ context: LayoutContext) {
+  /// Starts following a swipe or a drag whose deltas move the view `scale` points each; nil
+  /// for touchpad travel.
+  mutating func beginViewGesture(scale: Double?, _ context: LayoutContext) {
     guard !columns.isEmpty else { return }
     let current = view.current(at: context.now)
     view = .tracking(
-      ViewGesture(deltaFromTracker: current, current: current, stationary: view.stationary))
+      ViewGesture(
+        scale: scale ?? context.area.work.width / Self.viewGestureTravel,
+        deltaFromTracker: current, current: current, stationary: view.stationary))
   }
 
-  /// Follows the fingers 1:1: `delta` in touchpad travel, positive moving the view right.
-  mutating func trackView(delta: Double, at time: Double, _ area: LayoutArea) {
+  /// Follows the fingers or the pointer 1:1: `delta` positive moving the view right.
+  mutating func trackView(delta: Double, at time: Double) {
     guard case .tracking(var gesture) = view else { return }
     gesture.tracker.push(delta, at: time)
-    gesture.current =
-      gesture.tracker.position * area.work.width / Self.viewGestureTravel
-      + gesture.deltaFromTracker
+    gesture.current = gesture.tracker.position * gesture.scale + gesture.deltaFromTracker
     view = .tracking(gesture)
   }
 
@@ -576,7 +586,7 @@ public struct Workspace: Equatable, Sendable {
     guard case .tracking(var gesture) = view else { return }
     let area = context.area
     gesture.tracker.push(0, at: context.now)
-    let scale = area.work.width / Self.viewGestureTravel
+    let scale = gesture.scale
     let velocity = gesture.tracker.velocity * scale
     let currentOffset = gesture.tracker.position * scale + gesture.deltaFromTracker
     if columns.isEmpty {

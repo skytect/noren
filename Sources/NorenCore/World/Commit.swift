@@ -9,7 +9,7 @@ public struct Shown: Equatable, Sendable {
   public var frame: CGRect?
   public var visible: Bool
   /// Where it is seen when not at its frame, through a transform (scale down only), the window
-  /// staying where it is: the overview. nil: at its frame.
+  /// staying where it is: the overview, open or on its way. nil: at its frame.
   public var presented: CGRect?
 
   public init(frame: CGRect?, visible: Bool, presented: CGRect? = nil) {
@@ -27,7 +27,7 @@ extension Model {
   /// holds every new document window hidden until it is shown, so even one noren does not place
   /// needs that once.
   public func shown(at now: Double) -> [WindowID: Shown] {
-    if overviewShown { return overview(at: now) }
+    if layout.overviewZoom(at: now) < 1 { return overview(at: now) }
     var result: [WindowID: Shown] = [:]
     for placement in layout.placements(at: now) {
       // A window the window server drags by its title bar is where the press has it: a move
@@ -54,12 +54,13 @@ extension Model {
     return result
   }
 
-  /// The overview (OverviewZoom): every placed window stays where it is, seen zoomed out with its
-  /// display's workspace stack, and shown while that is on its display. The rest are hidden.
+  /// The overview (OverviewZoom), as far open as it is at `now`: every placed window stays where
+  /// it is, seen zoomed out with its display's workspace stack, and shown while that is on its
+  /// display. The rest are hidden.
   private func overview(at now: Double) -> [WindowID: Shown] {
     var zooms: [DisplayID: OverviewZoom] = [:]
     for display in layout.displays {
-      zooms[display.id] = OverviewZoom(display, at: now)
+      zooms[display.id] = layout.overview(of: display, at: now)
     }
     var result: [WindowID: Shown] = [:]
     for placement in layout.placements(at: now) {

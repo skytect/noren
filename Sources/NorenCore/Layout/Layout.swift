@@ -55,6 +55,9 @@ public enum LayoutCommand: Equatable, Sendable {
   case centreColumn
   /// Show workspace `index` (from the top) of the focused display.
   case focusWorkspace(Int)
+  /// Show the workspace `step` places down the stack of the display under `at` (global), else
+  /// the focused one, which takes focus (niri `focus-workspace-down-under-mouse`).
+  case stepWorkspace(by: Int, at: CGPoint?)
   case focusNamedWorkspace(String)
   /// Move the focused window to workspace `index` of the focused display, and follow it.
   case moveToWorkspace(Int)
@@ -64,10 +67,21 @@ public enum LayoutCommand: Equatable, Sendable {
   /// Move a window to a workspace on any display, quietly: the workspaces shown and the focus
   /// stay as they are.
   case moveWindow(WindowID, to: WorkspaceID)
-  case beginViewGesture
+  /// Starts a view swipe on the workspace seen under `at` (global), or the focused one; its
+  /// deltas are touchpad travel, or the pointer's points when `byPointer`.
+  case beginViewGesture(at: CGPoint? = nil, byPointer: Bool = false)
   case endViewGesture
-  case beginWorkspaceGesture
+  /// Starts a workspace swipe on the display under `at` (global), or the focused one.
+  case beginWorkspaceGesture(at: CGPoint? = nil)
   case endWorkspaceGesture
+  /// Opens or closes the overview.
+  case toggleOverview
+  /// Fingers start opening or closing the overview; `trackOverview(delta:at:)` follows them.
+  case beginOverviewGesture
+  case endOverviewGesture
+  /// A window dragged in the overview has been held over a workspace long enough
+  /// (`dragHoldDue`): that workspace is shown and the overview closes.
+  case activateDragHold
   /// Starts dragging `edges` of a tile with the mouse; `trackResize(by:)` follows it.
   case beginResize(WindowID, edges: ResizeEdges)
   case endResize
@@ -112,6 +126,9 @@ public struct Layout: Equatable, Sendable, Codable {
   private var shownWhenGone: [DisplayID: WorkspaceID] = [:]
   /// A window being dragged. Not saved.
   var interactiveMove: InteractiveMove?
+  /// The overview is open, or opening (Overview.swift). Not saved.
+  public internal(set) var overviewOpen = false
+  var overviewMotion = OverviewMotion.still
 
   private enum CodingKeys: String, CodingKey {
     case displays, focusedDisplay, options, lastWorkspaceID, shownWhenGone
@@ -195,20 +212,23 @@ public struct Layout: Equatable, Sendable, Codable {
     keepContinuous(from: before, at: now)
   }
 
-  /// Follows the fingers of a view swipe: `delta` in touchpad travel, positive moving the view
-  /// right (so content moves left).
+  /// Follows the fingers or pointer of a view swipe, in the unit it began with, positive moving
+  /// the view right (so content moves left).
   public mutating func trackView(delta: Double, at time: Double) {
-    guard !displays.isEmpty else { return }
-    let area = displays[focusedDisplay].area(gaps: options.gaps)
-    let index = displays[focusedDisplay].activeWorkspace
-    displays[focusedDisplay].workspaces[index].trackView(delta: delta, at: time, area)
+    for d in displays.indices {
+      for w in displays[d].workspaces.indices {
+        displays[d].workspaces[w].trackView(delta: delta, at: time)
+      }
+    }
   }
 
   /// Follows the fingers of a workspace swipe: `delta` in touchpad travel, positive moving to
   /// the workspace below.
   public mutating func trackWorkspaces(delta: Double, at time: Double) {
-    guard !displays.isEmpty else { return }
-    displays[focusedDisplay].trackWorkspaces(delta: delta, at: time)
+    let zoom = overviewZoom(at: time)
+    for d in displays.indices {
+      displays[d].trackWorkspaces(delta: delta, at: time, zoom: zoom)
+    }
   }
 
   /// Drops motion that has finished by `now` and the workspaces it left empty. Call once a frame;
@@ -218,9 +238,12 @@ public struct Layout: Equatable, Sendable, Codable {
       displays[index].settle(at: now)
       displays[index].removeEmptyWorkspaces()
     }
+    settleOverview(at: now)
   }
 
-  public func isSettled(at now: Double) -> Bool { displays.allSatisfy { $0.isSettled(at: now) } }
+  public func isSettled(at now: Double) -> Bool {
+    isOverviewSettled(at: now) && displays.allSatisfy { $0.isSettled(at: now) }
+  }
 
   private mutating func makeWorkspaceID() -> WorkspaceID {
     lastWorkspaceID += 1
@@ -261,7 +284,7 @@ public struct Layout: Equatable, Sendable, Codable {
     return nil
   }
 
-  private mutating func perform(_ command: LayoutCommand, now: Double) {
+  mutating func perform(_ command: LayoutCommand, now: Double) {
     switch command {
     case .setDisplays(let specs): setDisplays(specs)
     case .open(let window, let size, let on):
@@ -322,6 +345,11 @@ public struct Layout: Equatable, Sendable, Codable {
     case .focusWorkspace(let index):
       guard !displays.isEmpty else { return }
       displays[focusedDisplay].activateWorkspace(index, now: now, options: options)
+    case .stepWorkspace(let step, let point):
+      guard !displays.isEmpty else { return }
+      let d = point.map { display(at: $0) } ?? focusedDisplay
+      focusedDisplay = d
+      displays[d].activateWorkspace(displays[d].activeWorkspace + step, now: now, options: options)
     case .focusNamedWorkspace(let name):
       for (d, display) in displays.enumerated() {
         guard let w = display.workspaces.firstIndex(where: { $0.name == name }) else { continue }
@@ -340,14 +368,33 @@ public struct Layout: Equatable, Sendable, Codable {
         let removed = displays[d].workspaces[w].remove(window, context(d, now))
       else { return }
       displays[td].workspaces[tw].insert(removed, context(td, now))
-    case .beginViewGesture: withFocusedWorkspace(now) { $0.beginViewGesture($1) }
-    case .endViewGesture: withFocusedWorkspace(now) { $0.endViewGesture($1) }
-    case .beginWorkspaceGesture:
+    case .beginViewGesture(let point, let byPointer):
       guard !displays.isEmpty else { return }
-      displays[focusedDisplay].beginWorkspaceGesture(now: now)
+      let (d, w) =
+        point.flatMap { workspaceIndex(seenAt: $0, at: now) }
+        ?? (focusedDisplay, displays[focusedDisplay].activeWorkspace)
+      let scale = byPointer ? 1 / overviewZoom(at: now) : nil
+      displays[d].workspaces[w].beginViewGesture(scale: scale, context(d, now))
+    case .endViewGesture:
+      for d in displays.indices {
+        let context = context(d, now)
+        for w in displays[d].workspaces.indices {
+          displays[d].workspaces[w].endViewGesture(context)
+        }
+      }
+    case .beginWorkspaceGesture(let point):
+      guard !displays.isEmpty else { return }
+      let d = point.map { display(at: $0) } ?? focusedDisplay
+      displays[d].beginWorkspaceGesture(clamped: !overviewOpen, now: now)
     case .endWorkspaceGesture:
-      guard !displays.isEmpty else { return }
-      displays[focusedDisplay].endWorkspaceGesture(now: now, options: options)
+      let zoom = overviewZoom(at: now)
+      for d in displays.indices {
+        displays[d].endWorkspaceGesture(now: now, zoom: zoom, options: options)
+      }
+    case .toggleOverview: toggleOverview(now: now)
+    case .beginOverviewGesture: beginOverviewGesture(now: now)
+    case .endOverviewGesture: endOverviewGesture(now: now)
+    case .activateDragHold: activateDragHold(now: now)
     case .beginResize(let window, let edges):
       guard let (d, w) = locate(window) else { return }
       displays[d].workspaces[w].beginResize(window, edges: edges, context(d, now))
@@ -536,32 +583,34 @@ public struct Layout: Equatable, Sendable, Codable {
             window: laidOut.tile.window, frame: laidOut.frame.offsetBy(dx: dx, dy: dy),
             motion: laidOut.tile.motion, isBackgroundTab: laidOut.isBackgroundTab,
             isFloating: false)
-          body(d, w, held(placed))
+          body(d, w, held(placed, at: time))
         }
         for float in workspace.floating {
           let placed = Placed(
             window: float.window, frame: float.frame.offsetBy(dx: dx, dy: dy),
             motion: float.motion, isBackgroundTab: false, isFloating: true)
-          body(d, w, held(placed))
+          body(d, w, held(placed, at: time))
         }
       }
     }
     guard let move = interactiveMove, let lifted = move.lifted else { return }
-    let d = display(at: move.pointer)
+    let target = dropTarget(at: time)
     let placed = Placed(
-      window: move.window, frame: move.frame(size: lifted.size), motion: nil,
+      window: move.window, frame: move.frame(size: lifted.size, at: target.pointer), motion: nil,
       isBackgroundTab: false, isFloating: move.floats, isMoving: true)
-    body(d, displays[d].activeWorkspace, placed)
+    body(target.display, target.workspace, placed)
   }
 
-  /// `placed`, following the pointer if it is held but has not left its place yet.
-  private func held(_ placed: Placed) -> Placed {
+  /// `placed`, following the pointer if it is held but has not left its place yet: as far as the
+  /// pointer went, through the overview's zoom.
+  private func held(_ placed: Placed, at time: Double) -> Placed {
     guard let move = interactiveMove, move.window == placed.window, move.lifted == nil else {
       return placed
     }
+    let zoom = overviewZoom(at: time)
     var held = placed
     held.frame = placed.frame.offsetBy(
-      dx: move.pointer.x - move.start.x, dy: move.pointer.y - move.start.y)
+      dx: (move.pointer.x - move.start.x) / zoom, dy: (move.pointer.y - move.start.y) / zoom)
     return held
   }
 

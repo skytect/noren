@@ -59,6 +59,8 @@ public struct RubberBand: Equatable, Sendable {
 
   /// niri's workspace switch band (src/layout/monitor.rs:39-42).
   public static let workspaces = RubberBand(stiffness: 0.5, limit: 0.05)
+  /// niri's overview open and close band (src/layout/mod.rs:105-108).
+  public static let overview = RubberBand(stiffness: 0.5, limit: 0.05)
 
   /// How far `excess` past the limit shows.
   public func band(_ excess: Double) -> Double {

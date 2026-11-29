@@ -134,7 +134,7 @@ to the dock helper, with the gestures.
 | --- | --- | --- |
 | Windows, HotKeys | new | the windows helper's: discovery, classification, sizes, focus, keys |
 | Gestures (was Strip) | dock helper's | swipes go to the Layout as `Gesture`s |
-| Overview | dock helper's | |
+| Overview | migrated (`Layout/Overview.swift`, `StackOverview`) | the Layout's progress, sprung by keys and followed by four fingers; Commit zooms windows by it; panels take workspace clicks and scrolling, the Drag tap presses on windows |
 | Bar | migrated | `BarState(model:)`: a dot per workspace, labelled when named; a click sends `focusWorkspace` |
 | Focus | migrated | the model's `focusedWindow`, told to the border and dim |
 | Border | migrated | follows `Focus`; leaves on a shown-workspace change when windows glide; no ring on a window the World holds hidden (`World.isShown`) |
