@@ -43,9 +43,11 @@ public struct WorldConfig: Equatable, Sendable {
 }
 
 extension Model {
-  /// A model of nothing yet, or of the `saved` layout until windows and displays are reported.
-  public init(config: WorldConfig, saved: Layout? = nil) {
+  /// A model of nothing yet, or of the `saved` layout and window `marks` until windows and
+  /// displays are reported.
+  public init(config: WorldConfig, saved: Layout? = nil, marks: [WindowID: WindowMarks] = [:]) {
     self.init(layout: saved ?? Layout(displays: [], options: config.layout))
+    pendingMarks = marks
   }
 
   /// Applies `event` at `now` (seconds, the clock the Layout's springs run on).
@@ -133,6 +135,10 @@ extension Model {
       title: facts.title, kind: facts.kind)
     window.actual = facts.frame
     window.opened = createdUnseen.remove(facts.id) != nil
+    let marks = pendingMarks.removeValue(forKey: facts.id) ?? WindowMarks()
+    window.special = marks.special
+    window.sticky = marks.sticky
+    window.swallowed = marks.swallowed
     // A window its app opened by itself goes quietly to the app's usual workspace; one the person
     // opened, or one found already open, stays where it opens
     let asked = facts.bundleID.map { expected.take($0, at: now) } ?? false
@@ -140,6 +146,13 @@ extension Model {
       config.placesWindows && window.opened && !facts.personOpened && !asked
       ? usualWorkspace(ofApp: facts.pid) : nil
     windows[facts.id] = window
+    // A special window, or a terminal a window still swallows, is in no workspace
+    let swallowed = marks.swallowed.map { [$0] } ?? []
+    for terminal in swallowed { layout.apply(.close(terminal), at: now) }
+    if window.special || isSwallowed(facts.id) {
+      layout.apply(.close(facts.id), at: now)
+      return
+    }
     if let usual,
       !layout.displays.contains(where: { $0.workspaces[$0.activeWorkspace].id == usual })
     {
@@ -152,6 +165,12 @@ extension Model {
     case .float: layout.apply(.open(facts.id, float: facts.frame.size, on: on), at: now)
     case .ignore: break
     }
+  }
+
+  /// Whether a window, seen or not yet, swallows `id`.
+  private func isSwallowed(_ id: WindowID) -> Bool {
+    windows.values.contains { $0.swallowed == id }
+      || pendingMarks.values.contains { $0.swallowed == id }
   }
 
   /// The workspace shown on the display under `frame`'s centre.

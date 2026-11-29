@@ -24,36 +24,50 @@ final class World {
 
   init(config: WorldConfig) {
     self.config = config
-    model = Model(config: config, saved: Self.savedLayout(options: config.layout))
-    savedLayout = model.layout
-  }
-
-  /// Where the layout is kept at rest, so a restart of noren (a switch, a config change) finds
-  /// every window where it was
-  private static let layoutFile = FileManager.default
-    .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    .appending(components: "noren", "layout.json")
-
-  /// The layout last written to `layoutFile`
-  private var savedLayout: Layout
-
-  /// The layout saved, without the windows the window server no longer has; nil if none reads.
-  private static func savedLayout(options: LayoutOptions) -> Layout? {
-    guard let data = try? Data(contentsOf: layoutFile) else { return nil }
     let skyLight = SkyLight.shared
-    return try? Layout(saved: data, options: options) { skyLight?.bounds(of: $0) == nil }
+    let isGone = { (window: WindowID) in skyLight?.bounds(of: window) == nil }
+    let layout = (try? Data(contentsOf: Self.layoutFile)).flatMap {
+      try? Layout(saved: $0, options: config.layout, isGone: isGone)
+    }
+    let marks = (try? Data(contentsOf: Self.marksFile)).flatMap {
+      try? JSONDecoder().decode([WindowID: WindowMarks].self, from: $0)
+    }
+    model = Model(
+      config: config, saved: layout, marks: (marks ?? [:]).filter { !isGone($0.key) })
+    savedLayout = model.layout
+    savedMarks = model.marks
   }
 
-  /// Writes the layout, once settled, if it changed since it was last written.
+  /// Where the layout and the windows' marks are kept at rest, so a restart of noren (a switch, a
+  /// config change) finds every window where it was and as it was
+  private static let layoutFile = URL.applicationSupportDirectory
+    .appending(components: "noren", "layout.json")
+  private static let marksFile = URL.applicationSupportDirectory
+    .appending(components: "noren", "marks.json")
+
+  /// What was last written to each file
+  private var savedLayout: Layout
+  private var savedMarks: [WindowID: WindowMarks]
+
+  /// Writes the layout and the marks, once settled, each if it changed since it was last written.
   private func saveLayout() {
-    guard model.layout != savedLayout else { return }
+    if model.layout != savedLayout, save(model.layout, to: Self.layoutFile) {
+      savedLayout = model.layout
+    }
+    let marks = model.marks
+    if marks != savedMarks, save(marks, to: Self.marksFile) { savedMarks = marks }
+  }
+
+  private func save(_ value: some Encodable, to file: URL) -> Bool {
     do {
       try FileManager.default.createDirectory(
-        at: Self.layoutFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try JSONEncoder().encode(model.layout).write(to: Self.layoutFile, options: .atomic)
-      savedLayout = model.layout
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try JSONEncoder().encode(value).write(to: file, options: .atomic)
+      return true
     } catch {
-      log.error("could not save the layout: \(error, privacy: .public)")
+      log.error(
+        "could not save \(file.lastPathComponent, privacy: .public): \(error, privacy: .public)")
+      return false
     }
   }
 

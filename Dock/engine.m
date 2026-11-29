@@ -42,6 +42,10 @@ static dispatch_source_t gNorenExit;
 static NSMutableSet<NSNumber *> *gChanged;
 // Windows the engine ordered out of the window list (HideMethod orderedOut)
 static NSMutableSet<NSNumber *> *gOrderedOut;
+// The windows the engine moved: only these are brought back onto a display when noren goes. An
+// app may keep a window of its own off every display (Yab does), and one the engine only showed
+// stays where its app has it
+static NSMutableSet<NSNumber *> *gMoved;
 // Covers up, by window id
 static NSMutableDictionary<NSNumber *, NORCover *> *gCovered;
 // The system alpha the engine gave each window it did not leave at 1, by window id: the cover's
@@ -118,7 +122,7 @@ static void Restore(void) {
     uint32_t window = key.unsignedIntValue;
     CGRect frame;
     if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) continue;
-    CGPoint origin = OnScreen(frame);
+    CGPoint origin = [gMoved containsObject:key] ? OnScreen(frame) : frame.origin;
     if (!CGPointEqualToPoint(origin, frame.origin)) {
       SLSTransactionMoveWindowWithGroup(transaction, window, origin);
       frame.origin = origin;
@@ -134,6 +138,7 @@ static void Restore(void) {
   [gCovered removeAllObjects];
   [gChanged removeAllObjects];
   [gOrderedOut removeAllObjects];
+  [gMoved removeAllObjects];
   [gAlpha removeAllObjects];
 }
 
@@ -200,6 +205,7 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
     // In an op: move, then cover, then alpha
     if (op.changes & NOROpMove) {
       SLSTransactionMoveWindowWithGroup(transaction, op.window, op.origin);
+      [gMoved addObject:key];
     }
     NORCover *cover = gCovered[key];
     if (op.changes & NOROpCover && !cover && gCovers) {
@@ -286,6 +292,7 @@ void NOREngineTell(NORFact fact) {
       [gCovered removeObjectForKey:@(fact.window)];
       [gChanged removeObject:@(fact.window)];
       [gOrderedOut removeObject:@(fact.window)];
+      [gMoved removeObject:@(fact.window)];
       [gAlpha removeObjectForKey:@(fact.window)];
     }
     BOOL due = gFacts.length == 0;
@@ -305,6 +312,7 @@ void NOREngineStart(int connection, dispatch_queue_t queue, BOOL covers) {
   gCovers = covers;
   gChanged = [NSMutableSet set];
   gOrderedOut = [NSMutableSet set];
+  gMoved = [NSMutableSet set];
   gCovered = [NSMutableDictionary dictionary];
   gAlpha = [NSMutableDictionary dictionary];
   gFacts = [NSMutableData data];

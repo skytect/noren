@@ -46,6 +46,9 @@ public struct Model: Equatable, Sendable {
   public var sizeGeneration: UInt64 = 0
   /// The button or a finger is down
   public var press: Press?
+  /// What windows not seen yet carried when noren last ran (WindowMarks), given back as each
+  /// appears
+  var pendingMarks: [WindowID: WindowMarks] = [:]
 
   public init(layout: Layout) {
     self.layout = layout
@@ -61,6 +64,34 @@ public struct FocusHold: Equatable, Sendable {
   public var window: WindowID
   /// When it is followed, unless the focused window closes first
   public var until: Double
+}
+
+/// What a window carries besides its place in the Layout, kept across a restart of noren as the
+/// Layout is: a special window stays special, a pinned one pinned, a swallowed terminal hidden.
+public struct WindowMarks: Codable, Equatable, Sendable {
+  public var special = false
+  public var sticky = false
+  public var swallowed: WindowID?
+
+  public init(special: Bool = false, sticky: Bool = false, swallowed: WindowID? = nil) {
+    self.special = special
+    self.sticky = sticky
+    self.swallowed = swallowed
+  }
+
+  init(_ window: Window) {
+    self.init(special: window.special, sticky: window.sticky, swallowed: window.swallowed)
+  }
+
+  var isEmpty: Bool { self == WindowMarks() }
+}
+
+extension Model {
+  /// Every window's marks, and those of windows not seen yet since noren started: what is kept
+  /// across a restart.
+  public var marks: [WindowID: WindowMarks] {
+    pendingMarks.merging(windows.mapValues(WindowMarks.init)) { $1 }.filter { !$0.value.isEmpty }
+  }
 }
 
 /// The mouse's left button or a finger, held down.
