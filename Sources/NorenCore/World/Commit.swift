@@ -114,7 +114,13 @@ public struct Committer: Equatable, Sendable {
   @discardableResult
   public mutating func observe(_ fact: WindowFact) -> Bool {
     guard fact.kind == .moved, applied[fact.window]?.origin != nil else { return false }
-    if sent[fact.window]?.contains(fact.frame.origin) == true { return true }
+    // The Dock sends a frame of motion in fractions of a point; the window server keeps whole ones
+    let seen = fact.frame.origin
+    if sent[fact.window]?.contains(where: { abs($0.x - seen.x) < 1 && abs($0.y - seen.y) < 1 })
+      == true
+    {
+      return true
+    }
     applied[fact.window]?.origin = nil
     return false
   }

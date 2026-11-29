@@ -88,7 +88,7 @@ import Testing
     #expect(theirs == [WindowOp(window: 1, origin: origin)])
   }
 
-  @Test func `a move the Dock made a frame ago is still its own, though the next has gone`() {
+  @Test func `a move the Dock made a frame ago, rounded to whole points, is still its own`() {
     var model = world(size: .zero)
     var committer = Committer()
     resized(&model, to: target(model).size)
@@ -98,7 +98,8 @@ import Testing
     shown[1]?.frame = first.offsetBy(dx: 40, dy: 0)
     _ = committer.ops(for: shown, in: model, at: 1.02)
 
-    let late = committer.observe(WindowFact(window: 1, kind: .moved, frame: first))
+    let late = committer.observe(
+      WindowFact(window: 1, kind: .moved, frame: first.offsetBy(dx: 0.4, dy: -0.3)))
     let other = committer.observe(
       WindowFact(window: 1, kind: .moved, frame: first.offsetBy(dx: 7, dy: 0)))
 
