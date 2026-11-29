@@ -27,8 +27,10 @@
 // the windows go back to their workspaces and layouts, and the screens and focus to what they
 // were, all as one command: AeroSpace lays out once, so the screen changes in one step, and the
 // other parts first read AeroSpace with the windows back. Until then, snapshots under the new
-// process leave that record alone. It is saved with the snapshot, so a noren that started just
-// before AeroSpace restarted (both updated at once) puts the windows back as well.
+// process leave that record alone, except that a window AeroSpace has not found yet keeps its
+// place in it and goes back once found (none are found while the screen is locked). It is saved
+// with the snapshot, so a noren that started just before AeroSpace restarted (both updated at
+// once) puts the windows back as well.
 import AppKit
 import NorenCore
 import NorenPrivate
@@ -173,19 +175,34 @@ final class Restore: Part {
   private func save(apps: [String], ending: Bool) {
     following = Task { [previous = following] in
       await previous?.value
-      let listing: Listing?
+      var listing: Listing?
       do {
         listing = try await list()
       } catch {
         log.error("could not list the windows: \(error, privacy: .public)")
         listing = nil
       }
+      if let found = listing, let recorded = placements, recorded.aeroSpace == Self.aeroSpacePid() {
+        // Windows the restarted AeroSpace has found since the rest went back go back too, and
+        // the record is taken from where they are then
+        let commands = recorded.putBackWaiting(found.windows)
+        if !commands.isEmpty {
+          do {
+            try await aeroSpace.run(all: commands)
+            log.notice("put back windows AeroSpace found late: \(commands.count) commands")
+          } catch {
+            log.error("could not put back windows found late: \(error, privacy: .public)")
+          }
+          listing = try? await list()
+        }
+      }
       if let listing, let pid = Self.aeroSpacePid(),
         placements == nil || placements?.aeroSpace == pid
       {
-        placements = WorkspacePlacements(
+        let fresh = WorkspacePlacements(
           listing.windows, workspaces: listing.workspaces, focused: listing.focused,
           aeroSpace: pid)
+        placements = placements?.carried(into: fresh, alive: Self.windowServerIds()) ?? fresh
       }
       if let listing {
         last = RestoreSnapshot(
@@ -202,6 +219,14 @@ final class Restore: Part {
         log.info("the session is ending: snapshot of \(snapshot.apps.count) apps kept")
       }
     }
+  }
+
+  /// The window server ids of every open window, which the window server reports whatever
+  /// Accessibility shows
+  private static func windowServerIds() -> Set<UInt32> {
+    let windows =
+      CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[CFString: Any]] ?? []
+    return Set(windows.compactMap { ($0[kCGWindowNumber] as? NSNumber)?.uint32Value })
   }
 
   /// The running AeroSpace's process
@@ -266,10 +291,16 @@ final class Restore: Part {
         return
       }
     }
-    // Kept for the new process until a snapshot under it records afresh
+    // Kept for the new process until a snapshot under it records afresh, with the windows
+    // AeroSpace has not found yet (none while the screen is locked) waiting to go back
     var kept = recorded
     kept.aeroSpace = pid
+    let missing = recorded.missing(from: listing.windows, alive: Self.windowServerIds())
+    kept.waiting = missing.isEmpty ? nil : missing
     placements = kept
+    if !missing.isEmpty {
+      log.notice("\(missing.count) windows wait to go back until AeroSpace finds them")
+    }
     log.notice(
       """
       AeroSpace restarted: \(listing.windows.count) windows put back in one step of \

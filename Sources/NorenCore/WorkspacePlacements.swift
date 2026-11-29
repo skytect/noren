@@ -4,6 +4,11 @@
 // Sources/AppBundle/initAppBundle.swift), and shows each screen's first workspace. Windows are
 // known by their window server id, which outlives an AeroSpace process and noren's too: the
 // placements are saved with the snapshot.
+//
+// A new AeroSpace finds windows only through Accessibility, and Accessibility shows none while the
+// screen is locked (an update that lands at night): such a window is not listed when the others
+// go back. It stays in the record, waiting, for as long as the window server still has it, and
+// goes back to its workspace as soon as AeroSpace lists it.
 
 /// The workspace and layout of each window AeroSpace listed, by window server id, and what was on
 /// screen, under one AeroSpace process.
@@ -35,6 +40,9 @@ public struct WorkspacePlacements: Codable, Equatable, Sendable {
   public let placements: [Placement]
   /// nil in placements saved before noren kept it
   public let view: View?
+  /// The window server ids of recorded windows the new AeroSpace had not listed yet when the rest
+  /// went back; nil when none wait (and in records saved before noren kept it)
+  public var waiting: Set<UInt32>?
 
   /// The placements of `windows` under the AeroSpace process `aeroSpace`, leaving out a window
   /// whose window server id AeroSpace lost, with the visible ones among `workspaces` and the
@@ -56,12 +64,47 @@ public struct WorkspacePlacements: Codable, Equatable, Sendable {
       focused: focused?.nativeId)
   }
 
-  /// The aerospace commands that put `windows` back as they were recorded, `focusedWorkspace`
-  /// being the one focused now: each window not on its workspace moved there, then each not in
-  /// its layout given it back (a window moved lands in its new workspace's root, so the layouts
-  /// are set where the windows end up), then each screen's workspace shown again and the window
-  /// that was focused focused. A window not recorded, opened since, stays as it is.
-  public func putBack(_ windows: [ListedWindow], focusedWorkspace: String) -> [[String]] {
+  private init(aeroSpace: Int32, placements: [Placement], view: View?, waiting: Set<UInt32>?) {
+    self.aeroSpace = aeroSpace
+    self.placements = placements
+    self.view = view
+    self.waiting = waiting
+  }
+
+  /// The recorded windows `windows` does not list that the window server still has (`alive`):
+  /// those to put back once AeroSpace finds them
+  public func missing(from windows: [ListedWindow], alive: Set<UInt32>) -> Set<UInt32> {
+    let listed = Set(windows.compactMap(\.nativeId))
+    return Set(placements.map(\.window)).subtracting(listed).intersection(alive)
+  }
+
+  /// This record carried over to `fresh`, taken afresh under the same AeroSpace process: windows
+  /// still waiting that `fresh` does not list and the window server still has (`alive`) keep
+  /// their recorded placement and keep waiting; every other window is placed as `fresh` has it.
+  public func carried(into fresh: WorkspacePlacements, alive: Set<UInt32>) -> WorkspacePlacements {
+    let listed = Set(fresh.placements.map(\.window))
+    let still = (waiting ?? []).subtracting(listed).intersection(alive)
+    return WorkspacePlacements(
+      aeroSpace: fresh.aeroSpace,
+      placements: fresh.placements + placements.filter { still.contains($0.window) },
+      view: fresh.view, waiting: still.isEmpty ? nil : still)
+  }
+
+  /// The aerospace commands that put the waiting windows `windows` lists back on their workspaces
+  /// and in their layouts. What the screens show is left as it is: the person may be using them
+  /// by the time a window turns up.
+  public func putBackWaiting(_ windows: [ListedWindow]) -> [[String]] {
+    guard let waiting, !waiting.isEmpty else { return [] }
+    let found = windows.filter { $0.nativeId.map(waiting.contains) == true }
+    let (moves, layouts, _) = restoring(found)
+    return moves + layouts
+  }
+
+  /// The moves and layouts that put `windows` back as recorded, and AeroSpace's id of each by its
+  /// window server id
+  private func restoring(_ windows: [ListedWindow]) -> (
+    moves: [[String]], layouts: [[String]], ids: [UInt32: UInt32]
+  ) {
     let recorded = Dictionary(placements.map { ($0.window, $0) }, uniquingKeysWith: { a, _ in a })
     var moves: [[String]] = []
     var layouts: [[String]] = []
@@ -79,6 +122,16 @@ public struct WorkspacePlacements: Codable, Equatable, Sendable {
         layouts.append(["layout", "--fail-if-noop", "--window-id", id, was.layout])
       }
     }
+    return (moves, layouts, ids)
+  }
+
+  /// The aerospace commands that put `windows` back as they were recorded, `focusedWorkspace`
+  /// being the one focused now: each window not on its workspace moved there, then each not in
+  /// its layout given it back (a window moved lands in its new workspace's root, so the layouts
+  /// are set where the windows end up), then each screen's workspace shown again and the window
+  /// that was focused focused. A window not recorded, opened since, stays as it is.
+  public func putBack(_ windows: [ListedWindow], focusedWorkspace: String) -> [[String]] {
+    let (moves, layouts, ids) = restoring(windows)
     guard let view else { return moves + layouts }
     var shown: [[String]] = []
     var focused = focusedWorkspace

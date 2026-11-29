@@ -127,4 +127,49 @@ import Testing
         ["move-node-to-workspace", "--window-id", "1", "--", "6"]
       ])
   }
+
+  @Test func `a window the restarted AeroSpace has not found yet waits while it is open`() {
+    let before = recorded([window(16, 208, on: "6"), window(17, 209, on: "1")])
+
+    #expect(before.missing(from: [window(1, 209, on: "1")], alive: [208, 209]) == [208])
+  }
+
+  @Test func `a window closed meanwhile does not wait`() {
+    let before = recorded([window(16, 208, on: "6")])
+
+    #expect(before.missing(from: [], alive: []) == [])
+  }
+
+  @Test func `a waiting window goes back to its workspace once AeroSpace lists it`() {
+    var before = recorded([window(16, 208, on: "6", "h_tiles")])
+    before.waiting = [208]
+
+    #expect(
+      before.putBackWaiting([window(3, 208, on: "1", "h_accordion"), window(4, 300, on: "1")]) == [
+        ["move-node-to-workspace", "--window-id", "3", "--", "6"],
+        ["layout", "--fail-if-noop", "--window-id", "3", "h_tiles"],
+      ])
+  }
+
+  @Test func `a fresh record keeps a window AeroSpace still has not found`() {
+    var before = recorded([window(16, 208, on: "6")])
+    before.waiting = [208]
+    let fresh = recorded([window(1, 209, on: "1")])
+
+    let carried = before.carried(into: fresh, alive: [208, 209])
+
+    #expect(carried.waiting == [208])
+    #expect(carried.placements.map(\.window) == [209, 208])
+  }
+
+  @Test func `a window found since is recorded where it is now and waits no more`() {
+    var before = recorded([window(16, 208, on: "6")])
+    before.waiting = [208]
+    let fresh = recorded([window(1, 208, on: "6")])
+
+    let carried = before.carried(into: fresh, alive: [208])
+
+    #expect(carried.waiting == nil)
+    #expect(carried.placements.map(\.workspace) == ["6"])
+  }
 }
