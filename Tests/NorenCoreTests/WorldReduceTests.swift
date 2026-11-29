@@ -113,6 +113,13 @@ import Testing
         within: CGRect(x: 0, y: 0, width: 1200, height: 800)) == CGPoint(x: 0, y: 16))
   }
 
+  @Test func `a tile on a workspace above the shown one is sized on its own display`() {
+    #expect(
+      Model.sizingOrigin(
+        CGRect(x: 16, y: -864, width: 800, height: 700),
+        within: CGRect(x: 0, y: 30, width: 1200, height: 770)) == CGPoint(x: 16, y: 30))
+  }
+
   @Test func `a window the window server reports gone leaves the layout`() {
     var model = world()
     _ = model.reduce(appear(1), at: 1, config: config)

@@ -406,7 +406,7 @@ extension Model {
       guard requestedSizes[placement.window] != size else { continue }
       requestedSizes[placement.window] = size
       sizeGeneration += 1
-      let display = layout.displays.first { $0.id == placement.display }?.spec.frame
+      let display = layout.displays.first { $0.id == placement.display }?.spec.workArea
       effects.append(
         .setSize(
           placement.window, size, from: Self.sizingOrigin(placement.target, within: display),
@@ -415,11 +415,16 @@ extension Model {
     return effects
   }
 
-  /// `target`'s top-left, moved sideways as little as keeps its width inside `display`.
-  public static func sizingOrigin(_ target: CGRect, within display: CGRect?) -> CGPoint {
-    guard let display else { return target.origin }
-    let x = min(max(target.minX, display.minX), max(display.minX, display.maxX - target.width))
-    return CGPoint(x: x, y: target.minY)
+  /// `target`'s top-left, moved as little as keeps it inside `area`, its display's work area: a
+  /// tile on a workspace above or below the shown one is laid out off its display, over the next.
+  public static func sizingOrigin(_ target: CGRect, within area: CGRect?) -> CGPoint {
+    guard let area else { return target.origin }
+    func inside(_ start: Double, _ length: Double, _ lower: Double, _ upper: Double) -> Double {
+      min(max(start, lower), max(lower, upper - length))
+    }
+    return CGPoint(
+      x: inside(target.minX, target.width, area.minX, area.maxX),
+      y: inside(target.minY, target.height, area.minY, area.maxY))
   }
 
   // MARK: Where things are
