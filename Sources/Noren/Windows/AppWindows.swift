@@ -308,9 +308,11 @@ nonisolated final class AppWindows: @unchecked Sendable {
       var size = ask.size
       guard let value = AXValueCreate(.cgSize, &size) else { continue }
       Self.log.debug("size \(window) \(ask.size.width)x\(ask.size.height) #\(ask.generation)")
-      // Below its tile's top, macOS would stop it at the screen's bottom: up to the top first
+      // macOS stops a window it sizes at the bottom of the display it is on: up to its tile's
+      // top first, from below it or from another display (a window an app opens on the display
+      // above, to be tiled on this one, was cut at that display's bottom edge)
       let at = Self.frame(of: element).origin
-      if at.y > ask.top + 1, var top = Optional(CGPoint(x: at.x, y: ask.top)),
+      if abs(at.y - ask.top) > 1, var top = Optional(CGPoint(x: at.x, y: ask.top)),
         let position = AXValueCreate(.cgPoint, &top)
       {
         AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position)

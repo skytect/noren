@@ -28,14 +28,4 @@ nonisolated enum WindowElement {
     guard let value = AXValueCreate(.cgPoint, &position) else { return }
     AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
   }
-
-  /// Gives `element` `frame`, in the window server's coordinates (y down): size, then position,
-  /// then size again, as an app may refuse a size that does not fit where the window still is
-  static func setFrame(_ element: AXUIElement, _ frame: CGRect) {
-    var size = frame.size
-    guard let sizeValue = AXValueCreate(.cgSize, &size) else { return }
-    AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, sizeValue)
-    move(element, to: frame.origin)
-    AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, sizeValue)
-  }
 }
