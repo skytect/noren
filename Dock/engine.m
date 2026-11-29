@@ -20,7 +20,8 @@
 // (SLSRequestNotificationsForWindows), each ask replaces the connection's last, and the Dock's
 // connection is the Dock's. A second connection made in the Dock hears none (tried on macOS 27.2).
 //
-// When noren's process ends, every window it hid, transformed or covered is shown where it is.
+// When noren's process ends, every window it hid, transformed or covered is shown where it is, or
+// on the main display when where it is lies off every display.
 #import "engine.h"
 
 #import <stdatomic.h>
@@ -90,7 +91,26 @@ void NOREngineShow(uint32_t window) {
 // The alpha `window` is seen at, as the engine left it
 static float Alpha(NSNumber *window) { return gAlpha[window] ? gAlpha[window].floatValue : 1; }
 
-// Every window the engine changed shown as it is, and every cover down. Runs on gQueue.
+// Where a window left off every display goes back to: the main display's top-left, as far in
+// as its size allows. Its workspace's place was off the screens (another workspace, a column
+// scrolled away), and nothing would bring it back once noren is gone.
+static CGPoint OnScreen(CGRect frame) {
+  uint32_t count = 0;
+  CGDirectDisplayID displays[16];
+  if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess || count == 0) {
+    return frame.origin;
+  }
+  for (uint32_t i = 0; i < count; i++) {
+    if (CGRectIntersectsRect(CGRectInset(CGDisplayBounds(displays[i]), 40, 40), frame)) {
+      return frame.origin;
+    }
+  }
+  CGRect main = CGDisplayBounds(CGMainDisplayID());
+  return CGPointMake(main.origin.x + 40, main.origin.y + 40);
+}
+
+// Every window the engine changed shown as it is, and on a display, and every cover down. Runs
+// on gQueue.
 static void Restore(void) {
   CFTypeRef transaction = SLSTransactionCreate(gConnection);
   if (!transaction) return;
@@ -98,6 +118,11 @@ static void Restore(void) {
     uint32_t window = key.unsignedIntValue;
     CGRect frame;
     if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) continue;
+    CGPoint origin = OnScreen(frame);
+    if (!CGPointEqualToPoint(origin, frame.origin)) {
+      SLSTransactionMoveWindowWithGroup(transaction, window, origin);
+      frame.origin = origin;
+    }
     SLSTransactionSetWindowTransform(transaction, window, 0, 0, NORShowing(frame, frame));
     SLSTransactionSetWindowSystemAlpha(transaction, window, 1);
     if ([gOrderedOut containsObject:key]) SLSTransactionOrderWindowGroup(transaction, window, 1, 0);
