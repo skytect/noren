@@ -18,6 +18,14 @@ final class NorenApp {
   private var configText: String?
 
   func run() -> Never {
+    // Two engines would each place every window, against each other
+    if let id = Bundle.main.bundleIdentifier,
+      NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: {
+        $0.processIdentifier != getpid()
+      })
+    {
+      exit(Commands.fail("noren is already running"))
+    }
     NSApplication.shared.setActivationPolicy(.accessory)
     do {
       configText = try ConfigFile.text()
