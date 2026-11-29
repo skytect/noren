@@ -44,10 +44,14 @@ public struct WorldConfig: Equatable, Sendable {
 
 extension Model {
   /// A model of nothing yet, or of the `saved` layout and window `marks` until windows and
-  /// displays are reported.
-  public init(config: WorldConfig, saved: Layout? = nil, marks: [WindowID: WindowMarks] = [:]) {
+  /// displays are reported. `owners` has the app of each window in `saved`.
+  public init(
+    config: WorldConfig, saved: Layout? = nil, marks: [WindowID: WindowMarks] = [:],
+    owners: [WindowID: Int32] = [:]
+  ) {
     self.init(layout: saved ?? Layout(displays: [], options: config.layout))
     pendingMarks = marks
+    unconfirmed = owners
   }
 
   /// Applies `event` at `now` (seconds, the clock the Layout's springs run on).
@@ -60,6 +64,8 @@ extension Model {
     case .appFocused(let window): effects += reported(window, now: now)
     case .appTerminated(let pid):
       for window in windows.values where window.pid == pid { remove(window.id, now: now) }
+      dropUnconfirmed(of: pid, now: now)
+    case .appScanned(let pid): dropUnconfirmed(of: pid, now: now)
     case .sizeRefused(let window, let minimum):
       // A tile its app keeps larger than laid out is never laid out smaller again (the Layout)
       let origin = windows[window]?.actual?.origin ?? .zero
@@ -134,6 +140,7 @@ extension Model {
 
   private mutating func appear(_ facts: WindowFacts, now: Double, config: WorldConfig) {
     guard windows[facts.id] == nil else { return }
+    unconfirmed[facts.id] = nil
     var window = Window(
       id: facts.id, pid: facts.pid, bundleID: facts.bundleID, appName: facts.appName,
       title: facts.title, kind: facts.kind)
@@ -168,6 +175,14 @@ extension Model {
     case .tile: layout.apply(.open(facts.id, on: on), at: now)
     case .float: layout.apply(.open(facts.id, float: facts.frame.size, on: on), at: now)
     case .ignore: break
+    }
+  }
+
+  /// Takes out of the layout the kept windows of app `pid` it has not reported (Model.unconfirmed).
+  private mutating func dropUnconfirmed(of pid: Int32, now: Double) {
+    for (window, owner) in unconfirmed where owner == pid {
+      unconfirmed[window] = nil
+      if windows[window] == nil { layout.apply(.close(window), at: now) }
     }
   }
 

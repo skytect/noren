@@ -223,6 +223,9 @@ public struct Layout: Equatable, Sendable, Codable {
     displays.first { $0.spec.frame.contains(point) }.map { $0.workspaces[$0.activeWorkspace].id }
   }
 
+  /// Every window placed, tiled or floating, on any display.
+  public var windows: [WindowID] { displays.flatMap(\.workspaces).flatMap(\.windows) }
+
   /// The windows in fullscreen columns.
   public var fullscreenWindows: Set<WindowID> {
     Set(

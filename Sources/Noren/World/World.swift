@@ -45,9 +45,20 @@ final class World {
       try? JSONDecoder().decode([WindowID: WindowMarks].self, from: $0)
     }
     model = Model(
-      config: config, saved: layout, marks: (marks ?? [:]).filter { !isGone($0.key) })
+      config: config, saved: layout, marks: (marks ?? [:]).filter { !isGone($0.key) },
+      owners: Self.owners(of: layout?.windows ?? []))
     savedLayout = model.layout
     savedMarks = model.marks
+  }
+
+  /// The app of each of `windows` the window server has.
+  private static func owners(of windows: [WindowID]) -> [WindowID: Int32] {
+    var owners: [WindowID: Int32] = [:]
+    for window in windows {
+      let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]]
+      if let pid = info?.first?[kCGWindowOwnerPID as String] as? Int32 { owners[window] = pid }
+    }
+    return owners
   }
 
   /// Where the layout and the windows' marks are kept at rest, so a restart of noren (a switch, a

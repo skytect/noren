@@ -51,6 +51,10 @@ public struct Model: Equatable, Sendable {
   /// What windows not seen yet carried when noren last ran (WindowMarks), given back as each
   /// appears
   var pendingMarks: [WindowID: WindowMarks] = [:]
+  /// The app of each window a kept layout placed that its app has not reported yet: one its app
+  /// does not report once it has said what it has open (the window server keeps some windows an
+  /// app closed) leaves the layout, or it would hold an empty column
+  var unconfirmed: [WindowID: Int32] = [:]
   /// The last edge drag begun on a tile, for a second within `ResizeStart.doubleClick` to make a
   /// double click on the edge
   var lastResize: ResizeStart?
