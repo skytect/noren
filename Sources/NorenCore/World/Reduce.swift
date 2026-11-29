@@ -395,11 +395,13 @@ extension Model {
 
   // MARK: Sizes
 
-  /// Asks each tile once for each new target size. Floating windows keep the size their app
-  /// gives them.
+  /// Asks each tile once for each new target size, once its app has reported it: a layout read
+  /// back after a restart places windows before their apps report them, and an ask then would
+  /// reach no app. Floating windows keep the size their app gives them.
   private mutating func sizeRequests(at now: Double) -> [Effect] {
     var effects: [Effect] = []
-    for placement in layout.placements(at: now) where !placement.isFloating {
+    for placement in layout.placements(at: now)
+    where !placement.isFloating && windows[placement.window] != nil {
       let size = placement.target.size
       guard requestedSizes[placement.window] != size else { continue }
       requestedSizes[placement.window] = size
