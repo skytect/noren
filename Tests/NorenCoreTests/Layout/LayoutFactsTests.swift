@@ -183,7 +183,7 @@ import Testing
 @Suite struct LookupTests {
   @Test func `a window's workspace and each display's shown workspace can be looked up`() {
     let layout = layout(
-      [.open(1), .focusDisplay(.down), .open(2), .focus(.down)], displays: [top, bottom])
+      [.open(1), .focusDisplay(1), .open(2), .focus(.down)], displays: [top, bottom])
 
     #expect(layout.workspace(of: 1) == layout.displays[0].workspaces[0].id)
     #expect(layout.workspace(of: 2) == layout.displays[1].workspaces[0].id)

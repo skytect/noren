@@ -196,17 +196,28 @@ public struct Column: Equatable, Sendable, Codable {
     return tile
   }
 
-  /// Gives tile `index` `height`, turning the others to auto weighted to keep their current
-  /// heights, so the change comes out of their shares (niri `set_window_height` and
-  /// `convert_heights_to_auto`, scrolling.rs:5104-5182 and 5260-5274). The tile's learned least
-  /// height is forgotten, so the app is asked afresh.
+  /// Gives tile `index` `height`, the change coming out of the others' shares (niri
+  /// `set_window_height`, scrolling.rs:5104-5182). Only one tile is fixed at a time: unless it
+  /// already is, every tile first turns auto, weighted to keep its current height. The tile's
+  /// learned least height is forgotten, so the app is asked afresh.
   mutating func setHeight(_ height: TileHeight, ofTile index: Int, _ area: LayoutArea) {
-    let current = tileFrames(area).map(\.height)
-    for other in tiles.indices where other != index {
-      tiles[other].height = .auto(weight: current[other])
+    if case .auto = tiles[index].height {
+      // niri `convert_heights_to_auto` (scrolling.rs:5260-5273): the median height weighs 1, so
+      // a height reset to an even share (weight 1) is the size of a typical one
+      let current = tileFrames(area).map(\.height)
+      let median = current.sorted()[current.count / 2]
+      for other in tiles.indices { tiles[other].height = .auto(weight: current[other] / median) }
     }
     tiles[index].height = height
     tiles[index].minimumSize.height = 0
+  }
+
+  /// The active tile's height back to an even share; in a tabbed column, every tile's, since any
+  /// of them may be the fixed one (niri `reset_window_height`, scrolling.rs:5183-5196).
+  mutating func resetHeight() {
+    for index in isTabbed ? Array(tiles.indices) : [activeTile] {
+      tiles[index].height = .auto(weight: 1)
+    }
   }
 
   /// Steps the width through `presets` (niri `toggle_width`, scrolling.rs:4991-5040): from the

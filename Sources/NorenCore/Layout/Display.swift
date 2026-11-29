@@ -63,9 +63,11 @@ public struct Display: Equatable, Sendable, Codable {
   public internal(set) var workspaces: [Workspace]
   public internal(set) var activeWorkspace = 0
   var switching = WorkspaceSwitch.still
+  /// The workspace shown before the one shown now (niri `previous_workspace_id`, monitor.rs:70-71)
+  var previousWorkspace: WorkspaceID?
 
   private enum CodingKeys: String, CodingKey {
-    case spec, workspaces, activeWorkspace
+    case spec, workspaces, activeWorkspace, previousWorkspace
   }
 
   public var id: DisplayID { spec.id }
@@ -109,11 +111,31 @@ public struct Display: Equatable, Sendable, Codable {
       velocity = 0
     }
     let from = renderIndex(at: now)
+    previousWorkspace = workspaces[activeWorkspace].id
     activeWorkspace = index
     switching = .moving(
       Spring(
         from: from, to: Double(index), velocity: velocity, at: now,
         parameters: options.workspaceMotion, precision: 0.001))
+  }
+
+  /// Puts `workspace` in the stack at `index`, the shown one and a switch under way staying where
+  /// they are on screen (niri `add_workspace_at`, monitor.rs:415-436).
+  mutating func insert(_ workspace: Workspace, at index: Int) {
+    workspaces.insert(workspace, at: index)
+    guard index <= activeWorkspace else { return }
+    activeWorkspace += 1
+    switch switching {
+    case .still: break
+    case .moving(var spring):
+      spring.shift(by: 1)
+      switching = .moving(spring)
+    case .tracking(var gesture):
+      gesture.centre += 1
+      gesture.start += 1
+      gesture.current += 1
+      switching = .tracking(gesture)
+    }
   }
 
   /// Moves the shown workspace `step` places up or down the stack, still shown. A trailing empty
@@ -162,6 +184,7 @@ public struct Display: Equatable, Sendable, Codable {
       gesture.tracker.velocity / Self.workspaceGestureTravel
       * RubberBand.workspaces.clampDerivative(
         gesture.start + position, lower: bounds.lower, upper: bounds.upper)
+    if landing != activeWorkspace { previousWorkspace = workspaces[activeWorkspace].id }
     activeWorkspace = landing
     switching = .moving(
       Spring(

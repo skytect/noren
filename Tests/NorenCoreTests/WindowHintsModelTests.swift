@@ -8,7 +8,7 @@ import Testing
   /// moved to the workspace below, and a window floating over the shown one.
   func model() -> Model {
     var layout = layout([.open(1), .open(2), .open(3)])
-    layout.apply(.moveToWorkspace(1), at: 0)
+    layout.apply(.moveTo(display: 0, workspace: 1, .window), at: 0)
     layout.apply(.focusWorkspace(0), at: 0)
     let floating = CGRect(x: 300, y: 200, width: 400, height: 300)
     layout.apply(.open(4, float: floating.size), at: 0)

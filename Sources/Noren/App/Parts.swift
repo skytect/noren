@@ -69,6 +69,8 @@ func makeParts(config: Config, world: World) -> [any Part] {
   if config.overview.enable {
     parts.append(StackOverview(world: world))
   }
+  // Always made: it shows only while a key bound to `next-window` holds it open
+  parts.append(RecentWindowsPanel(world: world))
   if config.hints.enable {
     parts.append(Hints(world: world))
   }

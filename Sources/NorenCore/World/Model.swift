@@ -40,6 +40,10 @@ public struct Model: Equatable, Sendable {
   public var expected = ExpectedWindows()
   /// The overview is open
   public var overviewShown = false
+  /// When each window last held focus
+  public var recent = RecentWindows()
+  /// The recent windows switcher, while it is open
+  public var switcher: Switcher?
   /// The size each window was last asked to take, so each is asked once per change
   public var requestedSizes: [WindowID: CGSize] = [:]
   /// Numbers size requests, so an app's answer to an older one is dropped

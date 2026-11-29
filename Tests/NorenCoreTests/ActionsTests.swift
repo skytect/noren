@@ -48,10 +48,10 @@ import Testing
 
     #expect(
       Command(action: ["focus-column-or-monitor-right"], in: model)
-        == .layout(.focusDisplay(.right)))
+        == .layout(.focusDisplay(1)))
     #expect(
       Command(action: ["move-column-right-or-to-monitor-right"], in: model)
-        == .layout(.moveToDisplay(.right)))
+        == .layout(.moveTo(display: 1, workspace: nil, .column)))
   }
 
   @Test func `with no display that way, focus and moves stay within the workspaces`() {
@@ -72,7 +72,7 @@ import Testing
     )
     #expect(
       Command(action: ["move-column-to-workspace", "1", "sidecar"], in: model)
-        == .moveWindowToWorkspace(1, iPadsFirst, follow: true))
+        == .layout(.moveTo(display: 1, workspace: 0, .column)))
     #expect(Command(action: ["focus-workspace", "1", "projector"], in: model) == nil)
   }
 
@@ -97,10 +97,38 @@ import Testing
   @Test func `the first and last column are focused and moved to`() {
     let model = twoColumns()
 
-    #expect(Command(action: ["focus-column-first"], in: model) == .layout(.activate(1)))
-    #expect(Command(action: ["focus-column-last"], in: model) == .layout(.activate(2)))
+    #expect(Command(action: ["focus-column-first"], in: model) == .layout(.focusColumn(0)))
+    #expect(Command(action: ["focus-column-last"], in: model) == .layout(.focusColumn(.max)))
     #expect(Command(action: ["move-column-to-first"], in: model) == .layout(.moveColumn(by: -1)))
     #expect(Command(action: ["move-column-to-last"], in: model) == .layout(.moveColumn(by: 0)))
+  }
+
+  @Test func `the monitor actions take a direction, the next or previous in turn, or a name`() {
+    let model = laptopAndIPad()
+
+    #expect(Command(action: ["focus-monitor-next"], in: model) == .layout(.focusDisplay(1)))
+    // Two displays: the previous wraps round to the same
+    #expect(Command(action: ["focus-monitor-previous"], in: model) == .layout(.focusDisplay(1)))
+    #expect(
+      Command(action: ["move-workspace-to-monitor", "sidecar"], in: model)
+        == .layout(.moveWorkspaceToDisplay(1)))
+    #expect(
+      Command(action: ["move-window-to-monitor-right"], in: model)
+        == .layout(.moveTo(display: 1, workspace: nil, .window)))
+    #expect(Command(action: ["focus-monitor", "projector"], in: model) == nil)
+  }
+
+  @Test func `within a column, focus stops at the bottom or wraps to the top`() {
+    var model = twoColumns()
+    _ = model.reduce(
+      .command(.layout(.consumeOrExpel(.left))), at: 3,
+      config: WorldConfig(layout: LayoutOptions().withoutMotion, newColumnWidth: .fixed(500)))
+
+    #expect(Command(action: ["focus-window-down"], in: model) == nil)
+    #expect(Command(action: ["focus-window-up"], in: model) == .layout(.focusTile(0)))
+    #expect(Command(action: ["focus-window-down-or-top"], in: model) == .layout(.focusTile(0)))
+    #expect(
+      Command(action: ["focus-window-down-or-column-right"], in: model) == .layout(.focus(.right)))
   }
 
   @Test func `a window is focused by its id`() {
@@ -151,7 +179,8 @@ import Testing
   @Test func `a workspace moved up keeps its windows and stays shown`() {
     let config = WorldConfig(layout: LayoutOptions().withoutMotion, newColumnWidth: .fixed(500))
     var model = oneWindow()
-    _ = model.reduce(.command(.layout(.moveToWorkspace(1))), at: 2, config: config)
+    _ = model.reduce(
+      .command(.layout(.moveTo(display: 0, workspace: 1, .window))), at: 2, config: config)
 
     _ = model.reduce(
       .command(Command(action: ["move-workspace-up"], in: model)!), at: 3, config: config)
@@ -166,8 +195,6 @@ import Testing
     #expect(
       Command(action: ["focus-window-or-workspace-down"], in: empty) == .layout(.focus(.down)))
     #expect(
-      Command(action: ["move-column-to-monitor-up"], in: empty) == .layout(.moveToDisplay(.up)))
-    #expect(
       Command(action: ["switch-preset-column-width-back"], in: empty)
         == .layout(.cycleWidth(forward: false)))
     #expect(Command(action: ["close-window"], in: empty) == .closeWindow(nil))
@@ -176,7 +203,8 @@ import Testing
   @Test func `workspaces count from 1, as in niri`() {
     #expect(Command(action: ["focus-workspace", "1"], in: empty) == .layout(.focusWorkspace(0)))
     #expect(
-      Command(action: ["move-column-to-workspace", "9"], in: empty) == .layout(.moveToWorkspace(8)))
+      Command(action: ["move-column-to-workspace", "9"], in: empty)
+        == .layout(.moveTo(display: 0, workspace: 8, .column)))
   }
 
   @Test(arguments: [

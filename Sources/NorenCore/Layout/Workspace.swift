@@ -147,8 +147,9 @@ public struct Workspace: Equatable, Sendable {
   public static let viewGestureTravel = 1200.0
 
   public let id: WorkspaceID
-  /// Set for the few workspaces named in the config; a named workspace stays when empty.
-  public let name: String?
+  /// Set for the workspaces named in the config or by `nameWorkspace`; a named workspace stays
+  /// when empty.
+  public internal(set) var name: String?
   public internal(set) var columns: [Column] = []
   public internal(set) var activeColumn = 0
   var view = ViewOffset.still(0)
@@ -489,6 +490,59 @@ public struct Workspace: Equatable, Sendable {
     }
   }
 
+  /// niri `consume_into_column`, scrolling.rs:2009-2035.
+  mutating func consumeIntoColumn(_ context: LayoutContext) {
+    let source = activeColumn + 1
+    guard columns.indices.contains(source) else { return }
+    let (tile, _) = removeTile(column: source, tile: 0, context)
+    addTile(tile, toColumn: activeColumn, activate: false, context)
+  }
+
+  /// niri `expel_from_column`, scrolling.rs:2037-2073.
+  mutating func expelFromColumn(_ context: LayoutContext) {
+    guard !columns.isEmpty, columns[activeColumn].tiles.count > 1 else { return }
+    let (tile, width) = removeTile(
+      column: activeColumn, tile: columns[activeColumn].tiles.count - 1, context)
+    let column = Column(tile: tile, width: width, presets: context.options.presetWidths)
+    addColumn(column, at: activeColumn + 1, activate: false, context)
+  }
+
+  /// The active window and the active window of the column on that side trade places; two
+  /// columns of one window each simply trade places (niri `swap_window_in_direction`,
+  /// scrolling.rs:2075-2206).
+  mutating func swapWindow(left: Bool, _ context: LayoutContext) {
+    let source = activeColumn
+    let target = source + (left ? -1 : 1)
+    guard !columns.isEmpty, columns.indices.contains(target) else { return }
+    if columns[source].tiles.count == 1 && columns[target].tiles.count == 1 {
+      _ = moveColumn(by: target - source, context)
+      return
+    }
+    let sourceTile = columns[source].activeTile
+    let targetTile = columns[target].activeTile
+    let drained = columns[source].tiles.count == 1
+    let (moving, width) = removeTile(column: source, tile: sourceTile, context)
+    // Removing the source's last window removed its column, so the one on its right moved left
+    let landing = !left && drained ? target - 1 : target
+    columns[landing].insert(moving, at: targetTile)
+    let displaced = columns[landing].remove(at: targetTile + 1)
+    if drained {
+      let column = Column(tile: displaced, width: width, presets: context.options.presetWidths)
+      addColumn(column, at: source, activate: true, context)
+    } else {
+      columns[source].insert(displaced, at: sourceTile)
+    }
+    columns[source].activeTile = sourceTile
+    columns[target].activeTile = targetTile
+    activateColumn(target, context)
+  }
+
+  /// Focuses window `index` of the active column, or its last.
+  mutating func focusTile(at index: Int) {
+    guard !columns.isEmpty else { return }
+    columns[activeColumn].activeTile = min(max(index, 0), columns[activeColumn].tiles.count - 1)
+  }
+
   // MARK: Sizes and display modes
 
   mutating func cycleWidth(forward: Bool, _ context: LayoutContext) {
@@ -511,6 +565,12 @@ public struct Workspace: Equatable, Sendable {
     guard !columns.isEmpty else { return }
     columns[activeColumn].setHeight(
       height, ofTile: columns[activeColumn].activeTile, context.area)
+  }
+
+  /// niri `reset_window_height`, scrolling.rs:2761-2783 and 5183-5196.
+  mutating func resetHeight() {
+    guard !columns.isEmpty else { return }
+    columns[activeColumn].resetHeight()
   }
 
   /// niri `toggle_column_tabbed_display`, scrolling.rs:2208-2220.
@@ -549,6 +609,76 @@ public struct Workspace: Equatable, Sendable {
     animateView(
       column: activeColumn, to: centredOffset(at: nil, column: activeColumn, context.area),
       context)
+  }
+
+  /// The columns fully inside the working area, with the view where it is headed: the leftmost's
+  /// x, the active column's x if it is one of them, the width they take with a gap after each, and
+  /// whether any other than the active one is among them (niri scrolling.rs:2290-2323 and
+  /// 2867-2902).
+  private func columnsInView(_ area: LayoutArea)
+    -> (leftmostX: Double?, activeX: Double?, taken: Double, others: Bool)
+  {
+    let left = targetViewX(area) + area.work.minX
+    let xs = columnXs(area)
+    var result: (leftmostX: Double?, activeX: Double?, taken: Double, others: Bool) = (
+      nil, nil, 0, false
+    )
+    for (index, column) in columns.enumerated() {
+      let x = xs[index]
+      // Going off the left edge
+      if x < left + area.gaps { continue }
+      if result.leftmostX == nil { result.leftmostX = x }
+      let width = column.resolvedWidth(area)
+      // Going off the right edge: none further is in view
+      if left + area.work.width < x + width + area.gaps { break }
+      if index == activeColumn {
+        result.activeX = x
+      } else {
+        result.others = true
+      }
+      result.taken += width + area.gaps
+    }
+    return result
+  }
+
+  /// niri `center_visible_columns`, scrolling.rs:2284-2340.
+  mutating func centreVisibleColumns(_ context: LayoutContext) {
+    let area = context.area
+    guard !columns.isEmpty, context.options.centering != .always else { return }
+    let inView = columnsInView(area)
+    guard let leftmostX = inView.leftmostX, let activeX = inView.activeX else { return }
+    let free = area.work.width - inView.taken + area.gaps
+    animateView(column: activeColumn, to: leftmostX - free / 2 - area.work.minX - activeX, context)
+    animateView(toColumn: activeColumn, from: nil, context)
+  }
+
+  /// Widens the active column into the space the columns fully in view leave, and scrolls them
+  /// all into view; alone in view (or always centred), it becomes the working area's full width
+  /// (niri `expand_column_to_available_width`, scrolling.rs:2833-2928).
+  mutating func expandColumnToAvailableWidth(_ context: LayoutContext) {
+    let area = context.area
+    guard !columns.isEmpty, !columns[activeColumn].isFullscreen,
+      columns[activeColumn].width != .proportion(1)
+    else { return }
+    if context.options.centering == .always {
+      setWidth(.proportion(1), context)
+      return
+    }
+    let inView = columnsInView(area)
+    guard let leftmostX = inView.leftmostX, let activeX = inView.activeX else { return }
+    let available = area.work.width - area.gaps - inView.taken
+    guard available > 0 else { return }
+    guard inView.others else {
+      setWidth(.proportion(1), context)
+      return
+    }
+    let width = columns[activeColumn].resolvedWidth(area)
+    columns[activeColumn].forgetWidthFloors()
+    columns[activeColumn].width = .fixed(width + available)
+    columns[activeColumn].presetIndex = nil
+    animateView(
+      column: activeColumn, to: leftmostX - area.gaps - area.work.minX - activeX, context)
+    animateView(toColumn: activeColumn, from: nil, context)
   }
 
   // MARK: The view swipe (niri scrolling.rs:3119-3577)

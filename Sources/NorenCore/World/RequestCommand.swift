@@ -14,12 +14,10 @@ extension Command {
     case .expectWindow(let app): self = .expectWindow(app: app)
     case .stepWorkspace(let forward, let carrying):
       // Workspaces stack top to bottom: forward is the one below; the empty one at the bottom is
-      // as far as a step goes, and the top as far back
-      guard model.layout.displays.indices.contains(model.layout.focusedDisplay) else { return nil }
-      let display = model.layout.displays[model.layout.focusedDisplay]
-      let index = display.activeWorkspace + (forward ? 1 : -1)
-      guard display.workspaces.indices.contains(index) else { return nil }
-      self = .layout(carrying ? .moveToWorkspace(index) : .focusWorkspace(index))
+      // as far as a step goes, and the top as far back. AeroSpace's move carried the window.
+      guard let command = Self.step(forward: forward, carrying: carrying ? .window : nil, model)
+      else { return nil }
+      self = command
     }
   }
 }

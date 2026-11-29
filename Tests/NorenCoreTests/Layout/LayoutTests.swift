@@ -109,7 +109,7 @@ extension Layout {
   }
 
   @Test func `new columns take the width set for their display`() {
-    let layout = layout([.focusDisplay(.down), .open(1)], displays: [top, bottom])
+    let layout = layout([.focusDisplay(1), .open(1)], displays: [top, bottom])
 
     #expect(abs(layout.frame(1)!.width - (1000 * 2.0 / 3 - 10)) < 1e-6)
   }
@@ -243,7 +243,7 @@ extension Layout {
 
   @Test func `a display's workspaces move to another while it is gone and come back`() {
     var layout = layout(
-      [.open(1), .focusDisplay(.down), .open(2)], displays: [top, bottom])
+      [.open(1), .focusDisplay(1), .open(2)], displays: [top, bottom])
 
     layout.apply(.setDisplays([top]), at: 0)
     let whileGone = layout.placement(2)?.display
@@ -258,7 +258,7 @@ extension Layout {
   @Test func `moving a window to the display below follows it there`() {
     var layout = layout([.open(1), .open(2)], displays: [top, bottom])
 
-    layout.apply(.moveToDisplay(.down), at: 0)
+    layout.apply(.moveTo(display: 1, workspace: nil, .window), at: 0)
 
     #expect(layout.placement(2)?.display == bottom.id)
     #expect(layout.focusedWindow == 2)
@@ -425,7 +425,7 @@ extension Layout {
 
 @Suite struct DisplayEdgeTests {
   @Test func `a window sliding onto another display is hidden while it is there`() {
-    var layout = layout([.focusDisplay(.down), .open(1)], displays: [top, bottom])
+    var layout = layout([.focusDisplay(1), .open(1)], displays: [top, bottom])
 
     layout.apply(.focusWorkspace(1), at: 0)
 
@@ -438,7 +438,7 @@ extension Layout {
   @Test func `a saved layout reads back with each window on its workspace, less closed ones`()
     throws
   {
-    let before = layout([.open(1), .open(2), .moveToWorkspace(1), .open(3)])
+    let before = layout([.open(1), .open(2), .moveTo(display: 0, workspace: 1, .window), .open(3)])
     let data = try JSONEncoder().encode(before)
 
     let after = try Layout(saved: data, options: before.options) { $0 == 3 }

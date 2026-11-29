@@ -16,6 +16,12 @@ public enum Direction: Equatable, Sendable {
   case left, right, up, down
 }
 
+/// What a move to another workspace or display takes along: niri's `move-window-to-...` and
+/// `move-column-to-...` actions.
+public enum Carried: Equatable, Sendable {
+  case window, column
+}
+
 /// Everything that changes the layout, apart from the fingers moving during a swipe.
 public enum LayoutCommand: Equatable, Sendable {
   /// The connected displays, their geometry and per-display settings. Workspaces of a display
@@ -36,6 +42,12 @@ public enum LayoutCommand: Equatable, Sendable {
   /// Left and right between columns; up and down within a column, then to the workspace above or
   /// below.
   case focus(Direction)
+  /// Column `index` from the left, or the last if there are fewer (niri `focus-column`, and
+  /// `focus-column-first` and `-last`); from a floating window, back to the columns.
+  case focusColumn(Int)
+  /// Window `index` from the top of the focused column, or the bottom one if there are fewer (niri
+  /// `focus-window-in-column`, `focus-window-top` and `-bottom`).
+  case focusTile(Int)
   /// Left and right move the column; up and down move the window within its column, then to the
   /// workspace above or below, which focus follows.
   case move(Direction)
@@ -47,20 +59,45 @@ public enum LayoutCommand: Equatable, Sendable {
   case moveWorkspace(by: Int)
   /// The focused window into the column on that side, or out of its column into a new one there.
   case consumeOrExpel(Direction)
+  /// The top window of the column on the right to the bottom of the focused column; focus stays.
+  case consumeIntoColumn
+  /// The bottom window of the focused column out into a new column on its right; focus stays.
+  case expelFromColumn
+  /// The focused window trades places with the active window of the column that way (left or
+  /// right), and focus follows it.
+  case swapWindow(Direction)
   case cycleWidth(forward: Bool)
   case setWidth(ColumnWidth)
   case setHeight(TileHeight)
+  /// The focused window's height back to an even share (in a tabbed column, every window's).
+  case resetHeight
+  /// The focused column as wide as the space the other columns fully in view leave.
+  case expandColumnToAvailableWidth
   case toggleTabbed
   case toggleFullscreen
   case centreColumn
+  /// The columns fully in view centred together, as a group.
+  case centreVisibleColumns
   /// Show workspace `index` (from the top) of the focused display.
   case focusWorkspace(Int)
   case focusNamedWorkspace(String)
-  /// Move the focused window to workspace `index` of the focused display, and follow it.
-  case moveToWorkspace(Int)
-  case focusDisplay(Direction)
-  /// Move the focused window to the display that way, and follow it.
-  case moveToDisplay(Direction)
+  /// Show the workspace the focused display showed before this one.
+  case focusPreviousWorkspace
+  /// Names the focused workspace, which then stays when empty; nil takes its name away. A name
+  /// another workspace has already is not given again.
+  case nameWorkspace(String?)
+  /// Focus display `index` (of `displays`).
+  case focusDisplay(Int)
+  /// Moves the focused window, or its whole column, to workspace `workspace` (from the top) of
+  /// display `display`, or to the workspace that display shows when nil, and follows it there.
+  /// From a floating window only the window goes.
+  case moveTo(display: Int, workspace: Int?, Carried)
+  /// Moves the focused window, or its column, to a new workspace just below or above the focused
+  /// one, and follows it; below the last with windows, the empty one at the bottom is it.
+  case moveToNewWorkspace(below: Bool, Carried)
+  /// Moves the focused workspace to display `index`, below the workspace shown there, and follows
+  /// it.
+  case moveWorkspaceToDisplay(Int)
   /// Move a window to a workspace on any display, quietly: the workspaces shown and the focus
   /// stay as they are.
   case moveWindow(WindowID, to: WorkspaceID)
@@ -299,6 +336,16 @@ public struct Layout: Equatable, Sendable, Codable {
       displays[d].activateWorkspace(w, now: now, options: options)
       displays[d].workspaces[w].activate(window, context(d, now))
     case .focus(let direction): focus(direction, now: now)
+    case .focusColumn(let index):
+      // niri `focus_column` (workspace.rs:991-996, scrolling.rs:1610-1616)
+      withFocusedWorkspace(now) { workspace, context in
+        guard !workspace.columns.isEmpty else { return }
+        workspace.focusesFloating = false
+        workspace.activateColumn(min(max(index, 0), workspace.columns.count - 1), context)
+      }
+    case .focusTile(let index):
+      // niri `focus_window_in_column` (scrolling.rs:1618-1624, 4916-4919)
+      withFocusedColumn(now) { workspace, _ in workspace.focusTile(at: index) }
     case .move(let direction): move(direction, now: now)
     case .moveColumn(let step):
       guard !displays.isEmpty else { return }
@@ -312,16 +359,40 @@ public struct Layout: Equatable, Sendable, Codable {
     case .consumeOrExpel(let direction):
       guard direction == .left || direction == .right else { return }
       withFocusedColumn(now) { $0.consumeOrExpel(left: direction == .left, $1) }
+    case .consumeIntoColumn: withFocusedColumn(now) { $0.consumeIntoColumn($1) }
+    case .expelFromColumn: withFocusedColumn(now) { $0.expelFromColumn($1) }
+    case .swapWindow(let direction):
+      guard direction == .left || direction == .right else { return }
+      withFocusedColumn(now) { $0.swapWindow(left: direction == .left, $1) }
     case .cycleWidth(let forward):
       withFocusedColumn(now) { $0.cycleWidth(forward: forward, $1) }
     case .setWidth(let width): withFocusedColumn(now) { $0.setWidth(width, $1) }
     case .setHeight(let height): withFocusedColumn(now) { $0.setHeight(height, $1) }
+    case .resetHeight: withFocusedColumn(now) { workspace, _ in workspace.resetHeight() }
+    case .expandColumnToAvailableWidth:
+      withFocusedColumn(now) { $0.expandColumnToAvailableWidth($1) }
     case .toggleTabbed: withFocusedColumn(now) { workspace, _ in workspace.toggleTabbed() }
     case .toggleFullscreen: withFocusedColumn(now) { $0.toggleFullscreen($1) }
     case .centreColumn: withFocusedColumn(now) { $0.centreColumn($1) }
+    case .centreVisibleColumns: withFocusedColumn(now) { $0.centreVisibleColumns($1) }
     case .focusWorkspace(let index):
       guard !displays.isEmpty else { return }
       displays[focusedDisplay].activateWorkspace(index, now: now, options: options)
+    case .focusPreviousWorkspace:
+      // niri `switch_workspace_previous` (monitor.rs:1016-1041)
+      guard !displays.isEmpty, let previous = displays[focusedDisplay].previousWorkspace,
+        let index = displays[focusedDisplay].index(of: previous)
+      else { return }
+      displays[focusedDisplay].activateWorkspace(index, now: now, options: options)
+    case .nameWorkspace(let name):
+      // niri `set_workspace_name` and `unset_workspace_name` (mod.rs:4683-4740): a name in use is
+      // not taken
+      guard !displays.isEmpty else { return }
+      if let name, displays.contains(where: { $0.workspaces.contains { $0.name == name } }) {
+        return
+      }
+      let d = focusedDisplay
+      displays[d].workspaces[displays[d].activeWorkspace].name = name
     case .focusNamedWorkspace(let name):
       for (d, display) in displays.enumerated() {
         guard let w = display.workspaces.firstIndex(where: { $0.name == name }) else { continue }
@@ -329,10 +400,21 @@ public struct Layout: Equatable, Sendable, Codable {
         displays[d].activateWorkspace(w, now: now, options: options)
         return
       }
-    case .moveToWorkspace(let index): moveFocusedWindow(toWorkspace: index, now: now)
-    case .focusDisplay(let direction):
-      if let target = display(toward: direction) { focusedDisplay = target }
-    case .moveToDisplay(let direction): moveFocusedWindow(toDisplay: direction, now: now)
+    case .focusDisplay(let index):
+      if displays.indices.contains(index) { focusedDisplay = index }
+    case .moveTo(let display, let workspace, let carried):
+      moveFocused(carried, toDisplay: display, workspace: workspace, now: now)
+    case .moveWorkspaceToDisplay(let index): moveFocusedWorkspace(toDisplay: index, now: now)
+    case .moveToNewWorkspace(let below, let carried):
+      // niri `move_to_new_workspace` and `move_column_to_new_workspace` (mod.rs:2217-2310,
+      // monitor.rs:415-447): nothing is made with nothing to move
+      guard !displays.isEmpty, focusedWindow != nil else { return }
+      let d = focusedDisplay
+      let index = displays[d].activeWorkspace + (below ? 1 : 0)
+      if index < displays[d].workspaces.count - 1 {
+        displays[d].insert(Workspace(id: makeWorkspaceID(), display: displays[d].id), at: index)
+      }
+      moveFocused(carried, toDisplay: d, workspace: index, now: now)
     case .moveWindow(let window, let workspace):
       guard let (d, w) = locate(window),
         let td = displays.firstIndex(where: { $0.index(of: workspace) != nil }),
@@ -409,33 +491,63 @@ public struct Layout: Equatable, Sendable, Codable {
     case .up, .down:
       let step = direction == .up ? -1 : 1
       if floats || !displays[display].workspaces[active].moveTile(by: step) {
-        moveFocusedWindow(toWorkspace: active + step, now: now)
+        moveFocused(.window, toDisplay: display, workspace: active + step, now: now)
       }
     }
   }
 
-  /// niri `move_to_workspace` (monitor.rs:835-922), always following the window.
-  private mutating func moveFocusedWindow(toWorkspace target: Int, now: Double) {
-    guard !displays.isEmpty else { return }
+  /// niri `move_to_workspace` and `move_column_to_workspace` (monitor.rs:835-986) within the
+  /// focused display, `move_to_output` and `move_column_to_output` (mod.rs:3426-3567) to another:
+  /// the focused window, or its column, goes to workspace `workspace` of display `target` (the one
+  /// shown there when nil, the last if past it), focused, and the display shows it.
+  private mutating func moveFocused(
+    _ carried: Carried, toDisplay target: Int, workspace: Int?, now: Double
+  ) {
+    guard displays.indices.contains(target) else { return }
     let d = focusedDisplay
-    let source = displays[d].activeWorkspace
-    let target = min(max(target, 0), displays[d].workspaces.count - 1)
-    guard target != source, let window = displays[d].workspaces[source].activeWindow,
-      let removed = displays[d].workspaces[source].remove(window, context(d, now))
-    else { return }
-    displays[d].workspaces[target].insert(removed, context(d, now))
-    displays[d].activateWorkspace(target, now: now, options: options)
+    let w = displays[d].activeWorkspace
+    let tw = min(
+      max(workspace ?? displays[target].activeWorkspace, 0),
+      displays[target].workspaces.count - 1)
+    guard (d, w) != (target, tw) else { return }
+    if carried == .column, !displays[d].workspaces[w].focusesFloating,
+      !displays[d].workspaces[w].columns.isEmpty
+    {
+      let source = displays[d].workspaces[w].activeColumn
+      let column = displays[d].workspaces[w].removeColumn(source, context(d, now))
+      displays[target].workspaces[tw].focusesFloating = false
+      displays[target].workspaces[tw].addColumn(column, activate: true, context(target, now))
+    } else {
+      guard let window = displays[d].workspaces[w].activeWindow,
+        let removed = displays[d].workspaces[w].remove(window, context(d, now))
+      else { return }
+      displays[target].workspaces[tw].insert(removed, context(target, now))
+    }
+    focusedDisplay = target
+    displays[target].activateWorkspace(tw, now: now, options: options)
   }
 
-  private mutating func moveFocusedWindow(toDisplay direction: Direction, now: Double) {
-    guard let target = display(toward: direction) else { return }
+  /// niri `move_workspace_to_output` (mod.rs:3569-3640, monitor.rs:710-762): the focused
+  /// workspace leaves its display, the one above it shown there instead, and goes below the
+  /// workspace display `target` shows, which then shows it. It belongs to that display from now.
+  private mutating func moveFocusedWorkspace(toDisplay target: Int, now: Double) {
+    guard displays.indices.contains(target) else { return }
     let d = focusedDisplay
-    let source = displays[d].activeWorkspace
-    guard let window = displays[d].workspaces[source].activeWindow,
-      let removed = displays[d].workspaces[source].remove(window, context(d, now))
-    else { return }
-    let workspace = displays[target].activeWorkspace
-    displays[target].workspaces[workspace].insert(removed, context(target, now))
+    let w = displays[d].activeWorkspace
+    guard target != d else {
+      displays[d].workspaces[w].originalDisplay = displays[d].id
+      return
+    }
+    var workspace = displays[d].workspaces.remove(at: w)
+    if w > 0 { displays[d].activeWorkspace = w - 1 }
+    displays[d].switching = .still
+    workspace.originalDisplay = displays[target].id
+    // Never below the empty workspace at the bottom
+    let index = min(displays[target].activeWorkspace + 1, displays[target].workspaces.count - 1)
+    displays[target].workspaces.insert(workspace, at: index)
+    if index <= displays[target].activeWorkspace { displays[target].activeWorkspace += 1 }
+    displays[target].switching = .still
+    displays[target].activateWorkspace(index, now: now, options: options)
     focusedDisplay = target
   }
 

@@ -232,8 +232,8 @@ import Testing
   func desk() -> Layout {
     var layout = Layout(displays: [monitor, builtIn], options: LayoutOptions(gaps: 10))
     for command: LayoutCommand in [
-      .open(1), .open(2), .focus(.down), .open(3), .focusDisplay(.down), .open(4),
-      .focusDisplay(.up),
+      .open(1), .open(2), .focus(.down), .open(3), .focusDisplay(1), .open(4),
+      .focusDisplay(0),
     ] {
       layout.apply(command, at: 0)
     }
@@ -274,7 +274,8 @@ import Testing
     var layout = desk()
     layout.apply(.setDisplays([monitor, builtIn, sidecar]), at: rest)
     layout.apply(.activate(4), at: rest)
-    layout.apply(.moveToDisplay(.right), at: rest)
+    layout.apply(
+      .moveTo(display: layout.display(toward: .right)!, workspace: nil, .window), at: rest)
 
     layout.apply(.setDisplays([monitor, builtIn]), at: rest)
     let away = layout.placement(4)?.display

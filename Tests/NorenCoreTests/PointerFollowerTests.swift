@@ -40,7 +40,7 @@ import Testing
     var follower = PointerFollower()
     _ = follower.target(for: model, pointer: CGPoint(x: 100, y: 400))
 
-    _ = model.reduce(.command(.layout(.focusDisplay(.down))), at: 2, config: config)
+    _ = model.reduce(.command(.layout(.focusDisplay(1))), at: 2, config: config)
     let target = follower.target(for: model, pointer: CGPoint(x: 100, y: 400))
 
     #expect(target == CGPoint(x: 500, y: 1215))
@@ -49,7 +49,7 @@ import Testing
   @Test func `focus moving to a window takes the pointer to where it settles`() {
     var model = world()
     var follower = PointerFollower()
-    _ = model.reduce(.command(.layout(.focusDisplay(.down))), at: 2, config: config)
+    _ = model.reduce(.command(.layout(.focusDisplay(1))), at: 2, config: config)
     _ = follower.target(for: model, pointer: CGPoint(x: 500, y: 1200))
 
     _ = model.reduce(.command(.focusWindow(1)), at: 3, config: config)
@@ -63,7 +63,7 @@ import Testing
     var follower = PointerFollower()
     _ = follower.target(for: model, pointer: CGPoint(x: 100, y: 10))
 
-    _ = model.reduce(.command(.layout(.focusDisplay(.down))), at: 2, config: config)
+    _ = model.reduce(.command(.layout(.focusDisplay(1))), at: 2, config: config)
 
     #expect(follower.target(for: model, pointer: CGPoint(x: 100, y: 10)) == nil)
   }

@@ -31,7 +31,7 @@ struct SeededGenerator: RandomNumberGenerator {
         width: Double.random(in: 100...1200, using: &random),
         height: Double.random(in: 100...900, using: &random))
     }
-    switch Int.random(in: 0..<24, using: &random) {
+    switch Int.random(in: 0..<35, using: &random) {
     case 22: return .toggleFloating
     case 23:
       let siblings = Array(open.shuffled(using: &random).prefix(3))
@@ -56,9 +56,26 @@ struct SeededGenerator: RandomNumberGenerator {
     case 12: return .toggleFullscreen
     case 13: return .centreColumn
     case 14: return .focusWorkspace(Int.random(in: 0..<4, using: &random))
-    case 15: return .moveToWorkspace(Int.random(in: 0..<4, using: &random))
-    case 16: return .focusDisplay(direction)
-    case 17: return .moveToDisplay(direction)
+    case 15:
+      return .moveTo(
+        display: Int.random(in: 0..<2, using: &random),
+        workspace: Int.random(in: 0..<4, using: &random),
+        Bool.random(using: &random) ? .window : .column)
+    case 16: return .focusDisplay(Int.random(in: 0..<2, using: &random))
+    case 17: return .moveWorkspaceToDisplay(Int.random(in: 0..<2, using: &random))
+    case 24: return .consumeIntoColumn
+    case 25: return .expelFromColumn
+    case 26: return .swapWindow(Bool.random(using: &random) ? .left : .right)
+    case 27: return .resetHeight
+    case 28: return .centreVisibleColumns
+    case 29: return .expandColumnToAvailableWidth
+    case 30: return .focusPreviousWorkspace
+    case 31: return .focusColumn(Int.random(in: 0..<5, using: &random))
+    case 32: return .focusTile(Int.random(in: 0..<3, using: &random))
+    case 34:
+      return .moveToNewWorkspace(
+        below: Bool.random(using: &random), Bool.random(using: &random) ? .window : .column)
+    case 33: return .nameWorkspace(Bool.random(using: &random) ? "named" : nil)
     case 18: return .setDisplays(Bool.random(using: &random) ? [top, bottom] : [bottom])
     default: return .setWidth(.fixed(Double.random(in: 100...1200, using: &random)))
     }

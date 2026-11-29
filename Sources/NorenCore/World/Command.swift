@@ -8,9 +8,9 @@ public enum Command: Equatable, Sendable {
   /// Focus a window wherever it is, floating or tiled
   case focusWindow(WindowID)
   case focusWorkspace(WorkspaceID)
-  /// Move a window to a workspace; quietly, the workspaces shown and the focus stay, else focus
-  /// follows it there
-  case moveWindowToWorkspace(WindowID, WorkspaceID, follow: Bool = false)
+  /// Move a window to a workspace quietly: the workspaces shown and the focus stay (a key's move,
+  /// which focus follows, is the Layout's `moveTo`)
+  case moveWindowToWorkspace(WindowID, WorkspaceID)
   /// nil: the focused window
   case toggleFloating(WindowID?)
   case setFloating(WindowID, Bool)
@@ -22,6 +22,11 @@ public enum Command: Equatable, Sendable {
   /// `terminal` hidden while `child`, opened from it, is open; nil ends it
   case setSwallowed(child: WindowID, terminal: WindowID?)
   case toggleOverview
+  /// Focus the window focused before this one (niri `focus-window-previous`); given `sameApp`,
+  /// the one before of the focused window's app
+  case focusPreviousWindow(sameApp: Bool)
+  /// The recent windows switcher (niri's Recent Windows, Alt-Tab)
+  case switcher(SwitcherAction)
   case setMode(String)
   case closeWindow(WindowID?)
   /// The app's next window is the person's (`noren expect APP-ID`, Request.expectWindow)
