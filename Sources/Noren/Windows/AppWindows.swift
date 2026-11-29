@@ -34,7 +34,7 @@ nonisolated final class AppWindows: @unchecked Sendable {
     var stopped = false
     /// The latest size asked for each window, with its generation: a later ask replaces an
     /// earlier one not yet set, so a slow app skips sizes instead of trailing behind
-    var sizes: [CGWindowID: (size: CGSize, generation: UInt64)] = [:]
+    var sizes: [CGWindowID: (size: CGSize, top: CGFloat, generation: UInt64)] = [:]
   }
 
   private let shared = Mutex(Shared())
@@ -102,12 +102,12 @@ nonisolated final class AppWindows: @unchecked Sendable {
     perform { [self] in focusChanged() }
   }
 
-  /// Gives `window` `size`, unless a later size for it comes first; a window that stays bigger is
-  /// reported as refusing it.
-  func setSize(_ size: CGSize, of window: CGWindowID, generation: UInt64) {
+  /// Gives `window` `size`, its tile starting at `top`, unless a later size for it comes first; a
+  /// window that stays bigger is reported as refusing it.
+  func setSize(_ size: CGSize, top: CGFloat, of window: CGWindowID, generation: UInt64) {
     let drains = shared.withLock { shared in
       let idle = shared.sizes.isEmpty
-      shared.sizes[window] = (size, generation)
+      shared.sizes[window] = (size, top, generation)
       return idle
     }
     if drains { perform { [self] in applySizes() } }
@@ -308,6 +308,13 @@ nonisolated final class AppWindows: @unchecked Sendable {
       var size = ask.size
       guard let value = AXValueCreate(.cgSize, &size) else { continue }
       Self.log.debug("size \(window) \(ask.size.width)x\(ask.size.height) #\(ask.generation)")
+      // Below its tile's top, macOS would stop it at the screen's bottom: up to the top first
+      let at = Self.frame(of: element).origin
+      if at.y > ask.top + 1, var top = Optional(CGPoint(x: at.x, y: ask.top)),
+        let position = AXValueCreate(.cgPoint, &top)
+      {
+        AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position)
+      }
       AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
       let kept = Self.frame(of: element).size
       // A point either way is rounding, not refusal

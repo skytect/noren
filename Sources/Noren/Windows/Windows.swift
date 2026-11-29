@@ -68,8 +68,8 @@ final class Windows: Part {
 
   private func perform(_ effect: Effect) {
     switch effect {
-    case .setSize(let window, let size, let generation):
-      app(of: window)?.setSize(size, of: window, generation: generation)
+    case .setSize(let window, let size, let top, let generation):
+      app(of: window)?.setSize(size, top: top, of: window, generation: generation)
     case .focus(let window):
       guard let pid = owners[window], let app = apps[pid] else { return }
       // The app's key window, when the app is frontmost already, is let go of first

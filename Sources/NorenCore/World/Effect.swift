@@ -4,8 +4,10 @@ import CoreGraphics
 /// Asked of apps, over Accessibility, by the windows part: sizes and focus only. Positions,
 /// visibility and motion never go this way (Frame does them).
 public enum Effect: Equatable, Sendable {
-  /// Latest wins per window: an answer for an older generation is dropped
-  case setSize(WindowID, CGSize, generation: UInt64)
+  /// Latest wins per window: an answer for an older generation is dropped. `top` is where its tile
+  /// starts: macOS keeps a window from growing past the screen's bottom, so one lower down (an app
+  /// cascades its new windows) is moved up to it first, or it would come out short.
+  case setSize(WindowID, CGSize, top: CGFloat, generation: UInt64)
   case focus(WindowID)
   case close(WindowID)
   /// Quits the app: its last window was asked to close and it is one of `[close] quit-apps`
@@ -32,8 +34,13 @@ public struct WindowOp: Equatable, Sendable {
   /// Shown (true) or hidden by the HideMethod (false)
   public var visible: Bool?
   /// Where the window is seen when that differs from its real frame: a transform on the live
-  /// window (scale down only), or its cover while one is up
+  /// window (scale down only), or its cover while one is up; `unpresented` clears the transform
   public var presented: CGRect?
+
+  /// A presented frame that shows the window as it is, its transform cleared. Not its own frame:
+  /// the Dock reads the window's real size, which its app may have kept from the size asked, and a
+  /// transform onto the frame asked would scale it.
+  public static let unpresented = CGRect.zero
   /// Put a still capture over the window, at its presented frame, while its app resizes it; false
   /// takes the cover away
   public var covered: Bool?

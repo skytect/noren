@@ -202,7 +202,10 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
     } else if (op.changes & NOROpAlpha) {
       SLSTransactionSetWindowSystemAlpha(transaction, cover ? cover.drawn : op.window, op.alpha);
     }
-    if (op.changes & NOROpPresent && op.presented.size.width > 0 && op.presented.size.height > 0) {
+    if (op.changes & NOROpPresent && (op.presented.size.width <= 0 || op.presented.size.height <= 0)) {
+      // Back as it is: its cover, if it still has one, comes down on its own
+      if (!cover) SLSTransactionSetWindowTransform(transaction, op.window, 0, 0, CGAffineTransformIdentity);
+    } else if (op.changes & NOROpPresent) {
       if (cover) {
         SLSTransactionSetWindowTransform(transaction, cover.drawn, 0, 0,
                                          NORCoverCropping(cover, op.presented.size, op.presented));

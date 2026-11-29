@@ -24,7 +24,7 @@ import Testing
 
   func sizes(_ effects: [Effect]) -> [WindowID] {
     effects.compactMap {
-      if case .setSize(let window, _, _) = $0 { window } else { nil }
+      if case .setSize(let window, _, _, _) = $0 { window } else { nil }
     }
   }
 
@@ -39,6 +39,17 @@ import Testing
     #expect(sizes(opened) == [1])
     #expect(sizes(again).isEmpty)
     #expect(model.windows[1]?.title == "renamed")
+  }
+
+  @Test func `a tile's size request carries the top its tile starts at`() {
+    var model = world()
+
+    let opened = model.reduce(appear(1), at: 1, config: config)
+
+    let tops = opened.compactMap {
+      if case .setSize(_, _, let top, _) = $0 { top } else { nil }
+    }
+    #expect(tops == [model.shown(at: 1)[1]?.frame?.minY].compactMap { $0 })
   }
 
   @Test func `a window the window server reports gone leaves the layout`() {

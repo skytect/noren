@@ -131,22 +131,28 @@ public struct Committer: Equatable, Sendable {
         let sized = want.frame.map { frame in
           actual.map { Self.sameSize($0.size, frame.size) } ?? false
         }
+        // The live window itself is zoomed (a presented frame with no cover up), and is no longer
+        let unzooms = had.presented != nil && !had.covered && want.presented == nil
         var covers = false
         if let frame = want.frame {
           if had.origin != frame.origin {
             op.origin = frame.origin
             had.origin = frame.origin
           }
-          // Shown through a cover while its app resizes it, but only once it has been shown
-          covers = sized == false && had.visible == true
+          // Shown through a cover while its app resizes it, but only once it has been shown, and
+          // not while its zoom comes off: the cover would go up over the window still zoomed, and
+          // the zoom stay on once it came down
+          covers = sized == false && had.visible == true && !unzooms
         }
         if covers != had.covered { op.covered = covers }
         had.covered = covers
-        // Seen elsewhere than where it is (zoomed, or its cover's frame), or back where it is
+        // Seen elsewhere than where it is (zoomed, or its cover's frame). A zoom comes off by
+        // clearing the transform (WindowOp.unpresented), whatever size its app gave the window; a
+        // cover's frame goes with the cover
         let seen = want.presented ?? (covers ? want.frame : nil)
-        if let at = seen ?? (had.presented == nil ? nil : want.frame ?? actual),
-          at != had.presented
-        {
+        if unzooms {
+          op.presented = WindowOp.unpresented
+        } else if let at = seen, at != had.presented {
           op.presented = at
         }
         had.presented = seen

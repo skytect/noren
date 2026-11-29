@@ -332,7 +332,8 @@ extension Model {
       guard requestedSizes[placement.window] != size else { continue }
       requestedSizes[placement.window] = size
       sizeGeneration += 1
-      effects.append(.setSize(placement.window, size, generation: sizeGeneration))
+      effects.append(
+        .setSize(placement.window, size, top: placement.target.minY, generation: sizeGeneration))
     }
     return effects
   }

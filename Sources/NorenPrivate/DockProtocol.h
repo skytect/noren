@@ -84,8 +84,8 @@ typedef CF_OPTIONS(uint16_t, NOROpChange) {
 
 // A change to one window in a NORMessageCommit, in the same coordinates as NORMove's. Every op of
 // one commit is applied in one window server transaction, so they show in the same frame; a
-// cover goes up before the transaction and comes down after it. `presented` the window's own
-// frame shows it as it is: no transform. A transform only scales down.
+// cover goes up before the transaction and comes down after it. A `presented` of zero size shows
+// the window as it is: its transform cleared. A transform only scales down.
 typedef struct {
   uint32_t window;
   NOROpChange changes;

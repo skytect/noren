@@ -133,6 +133,21 @@ import Testing
       x: 600 + (frame.minX - 600) / 2, y: 400 + (frame.minY - 400) / 2, width: frame.width / 2,
       height: frame.height / 2)
     #expect(opened == [WindowOp(window: 1, presented: zoomed)])
-    #expect(closed == [WindowOp(window: 1, presented: frame)])
+    #expect(closed == [WindowOp(window: 1, presented: WindowOp.unpresented)])
+  }
+
+  @Test func `closing the overview clears the zoom of a window its app kept shorter than asked`() {
+    var model = world(size: .zero)
+    var committer = Committer()
+    let asked = target(model).size
+    resized(&model, to: CGSize(width: asked.width, height: asked.height - 24))
+    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
+
+    _ = model.reduce(.command(.toggleOverview), at: 2, config: config)
+    _ = committer.ops(for: model.shown(at: 2), in: model, at: 2)
+    _ = model.reduce(.command(.toggleOverview), at: 3, config: config)
+    let closed = committer.ops(for: model.shown(at: 3), in: model, at: 3)
+
+    #expect(closed.first?.presented == WindowOp.unpresented)
   }
 }
