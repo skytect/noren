@@ -14,6 +14,8 @@ work=$(ssh "$host" 'mkdir -p ~/tmp && mktemp -d ~/tmp/flash-count.XXXX')
 # $work is the host's own path, meant to expand here
 # shellcheck disable=SC2029
 tar -cf - -C "$here" palette.swift record swatch run.sh | ssh "$host" "tar -xf - -C $work"
+# This script reaches the host on stdin: each ssh into the VM in it reads /dev/null, or it would
+# swallow the lines after it
 ssh "$host" bash -s -- "$work" "$count" <<'REMOTE' >"$out/run.tar"
 set -euo pipefail
 work=$1
@@ -26,8 +28,8 @@ swiftc -O -swift-version 6 record/main.swift palette.swift -o kit/bin/record >&2
 swiftc -O -swift-version 6 swatch/main.swift palette.swift -o kit/bin/swatch >&2
 vm=~/vm/vm
 tar -cf - -C kit . | "$vm" ssh 'rm -rf ~/noren-vm/flash-count && mkdir -p ~/noren-vm/flash-count && tar -xf - -C ~/noren-vm/flash-count' >&2
-"$vm" ssh "sudo launchctl asuser \$(id -u) sudo -u \$(id -un) env NOREN=\$HOME/noren-vm/Noren.app/Contents/MacOS/noren ~/noren-vm/flash-count/run.sh ~/noren-vm/flash-count/out $count $count" >&2
-"$vm" ssh 'tar -cf - -C ~/noren-vm/flash-count/out .'
+"$vm" ssh "sudo launchctl asuser \$(id -u) sudo -u \$(id -un) env NOREN=\$HOME/noren-vm/Noren.app/Contents/MacOS/noren ~/noren-vm/flash-count/run.sh ~/noren-vm/flash-count/out $count $count" </dev/null >&2
+"$vm" ssh 'tar -cf - -C ~/noren-vm/flash-count/out .' </dev/null
 REMOTE
 tar -xf "$out/run.tar" -C "$out" && rm "$out/run.tar"
 python3 "$here/analyze.py" "$out" | tee "$out/report.txt"
