@@ -54,6 +54,14 @@ public struct TileFit: Sendable {
 
   public init() {}
 
+  /// The least width and height known for a window (window server id), for the log
+  public func least(of window: UInt32) -> String {
+    let sizes = least[window] ?? [:]
+    let width = sizes[.width].map { "\(Int($0))" } ?? "-"
+    let height = sizes[.height].map { "\(Int($0))" } ?? "-"
+    return "\(width)x\(height)"
+  }
+
   /// What outlives noren: the window server ids in each accordion noren made, and in each
   /// container the person set back to tiles
   public struct Kept: Codable, Equatable, Sendable {

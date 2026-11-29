@@ -88,7 +88,13 @@ final class Overflow: Part {
         _ = try await aeroSpace.run(
           ["layout", "--window-id", String(window), "--fail-if-noop", layout])
         fit.applied(change)
-        log.notice("window \(window)'s container made \(layout, privacy: .public)")
+        let workspace = windows.first { $0.id == window }?.workspace
+        let least = windows.filter { $0.workspace == workspace }.map {
+          "\($0.id) \($0.appName) \($0.treePath.last.map { "\(Int($0.rect.width))x\(Int($0.rect.height))" } ?? "?") least \($0.nativeId.map(fit.least(of:)) ?? "?")"
+        }
+        log.notice(
+          "window \(window)'s container made \(layout, privacy: .public): \(least.joined(separator: ", "), privacy: .public)"
+        )
       } catch {
         log.error(
           "could not make window \(window)'s container \(layout, privacy: .public): \(error, privacy: .public)"
