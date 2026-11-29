@@ -1,9 +1,10 @@
 // A key with modifiers, written as AeroSpace writes it, so bindings carry over as they are:
 // modifiers then the key, joined by hyphens ("ctrl-shift-h", "ctrl-leftSquareBracket", "f18").
 // Keys are the physical keys of a US (ANSI) keyboard, by macOS's virtual key codes, as AeroSpace's
-// qwerty preset has them.
+// qwerty preset has them. A turn of the mouse wheel is a key too, named as niri names it
+// ("ctrl-wheelScrollDown", niri docs/wiki/Configuration:-Key-Bindings.md "Scroll Bindings").
 
-/// One key and the modifiers held with it.
+/// One key, or a step of the mouse wheel, and the modifiers held with it.
 public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
   /// Modifiers, in macOS's drawing order ⌃⌥⇧⌘
   public struct Modifiers: OptionSet, Hashable, Sendable {
@@ -24,16 +25,31 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
     ]
   }
 
+  /// A step of a mouse wheel, by the way it scrolls
+  public enum Wheel: String, CaseIterable, Hashable, Sendable {
+    case wheelScrollUp, wheelScrollDown, wheelScrollLeft, wheelScrollRight
+
+    public var isVertical: Bool { self == .wheelScrollUp || self == .wheelScrollDown }
+  }
+
+  /// What sets the chord off
+  public enum Trigger: Hashable, Sendable {
+    /// A key, by macOS's virtual key code for it (kVK_*)
+    case key(UInt16)
+    case wheel(Wheel)
+  }
+
   public let modifiers: Modifiers
-  /// The key's name, as written ("h", "enter", "leftSquareBracket")
+  /// The key's name, as written ("h", "enter", "leftSquareBracket", "wheelScrollDown")
   public let key: String
-  /// macOS's virtual key code for it (kVK_*)
-  public let keyCode: UInt16
+  public let trigger: Trigger
 
   /// The chord `text` writes, nil when it names an unknown key or modifier, or a modifier twice.
   public init?(_ text: String) {
     var parts = text.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-    guard let key = parts.popLast(), let keyCode = Self.keyCodes[key] else { return nil }
+    guard let key = parts.popLast(),
+      let trigger = Self.keyCodes[key].map(Trigger.key) ?? Wheel(rawValue: key).map(Trigger.wheel)
+    else { return nil }
     var modifiers: Modifiers = []
     for part in parts {
       guard let modifier = Modifiers.named.first(where: { $0.name == part })?.modifier,
@@ -43,7 +59,7 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
     }
     self.modifiers = modifiers
     self.key = key
-    self.keyCode = keyCode
+    self.trigger = trigger
   }
 
   /// Written the one way: modifiers in a fixed order, so two spellings of a chord compare equal

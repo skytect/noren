@@ -49,7 +49,12 @@ public enum LayoutCommand: Equatable, Sendable {
   case consumeOrExpel(Direction)
   case cycleWidth(forward: Bool)
   case setWidth(ColumnWidth)
+  /// The focused column to the working area's full width, or back to the width it had (niri
+  /// `maximize-column`)
+  case toggleFullWidth
   case setHeight(TileHeight)
+  /// The focused window back to an automatic height (niri `reset-window-height`)
+  case resetHeight
   case toggleTabbed
   case toggleFullscreen
   case centreColumn
@@ -59,6 +64,8 @@ public enum LayoutCommand: Equatable, Sendable {
   /// Move the focused window to workspace `index` of the focused display, and follow it.
   case moveToWorkspace(Int)
   case focusDisplay(Direction)
+  /// Focus the display `point` (global) is on, as niri focuses the output under the pointer
+  case focusDisplayContaining(CGPoint)
   /// Move the focused window to the display that way, and follow it.
   case moveToDisplay(Direction)
   /// Move a window to a workspace on any display, quietly: the workspaces shown and the focus
@@ -315,7 +322,9 @@ public struct Layout: Equatable, Sendable, Codable {
     case .cycleWidth(let forward):
       withFocusedColumn(now) { $0.cycleWidth(forward: forward, $1) }
     case .setWidth(let width): withFocusedColumn(now) { $0.setWidth(width, $1) }
+    case .toggleFullWidth: withFocusedColumn(now) { $0.toggleFullWidth($1) }
     case .setHeight(let height): withFocusedColumn(now) { $0.setHeight(height, $1) }
+    case .resetHeight: withFocusedColumn(now) { workspace, _ in workspace.resetHeight() }
     case .toggleTabbed: withFocusedColumn(now) { workspace, _ in workspace.toggleTabbed() }
     case .toggleFullscreen: withFocusedColumn(now) { $0.toggleFullscreen($1) }
     case .centreColumn: withFocusedColumn(now) { $0.centreColumn($1) }
@@ -332,6 +341,10 @@ public struct Layout: Equatable, Sendable, Codable {
     case .moveToWorkspace(let index): moveFocusedWindow(toWorkspace: index, now: now)
     case .focusDisplay(let direction):
       if let target = display(toward: direction) { focusedDisplay = target }
+    case .focusDisplayContaining(let point):
+      if let target = displays.firstIndex(where: { $0.spec.frame.contains(point) }) {
+        focusedDisplay = target
+      }
     case .moveToDisplay(let direction): moveFocusedWindow(toDisplay: direction, now: now)
     case .moveWindow(let window, let workspace):
       guard let (d, w) = locate(window),

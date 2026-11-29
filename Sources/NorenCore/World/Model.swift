@@ -46,6 +46,9 @@ public struct Model: Equatable, Sendable {
   public var sizeGeneration: UInt64 = 0
   /// The button or a finger is down
   public var press: Press?
+  /// The last edge drag begun on a tile, for a second within `ResizeStart.doubleClick` to make a
+  /// double click on the edge
+  var lastResize: ResizeStart?
 
   public init(layout: Layout) {
     self.layout = layout
@@ -61,6 +64,16 @@ public struct FocusHold: Equatable, Sendable {
   public var window: WindowID
   /// When it is followed, unless the focused window closes first
   public var until: Double
+}
+
+/// An edge drag begun on a tile.
+struct ResizeStart: Equatable, Sendable {
+  /// How soon a second drag on the same edges must begin to make a double click (niri
+  /// `DOUBLE_CLICK_TIME`, src/input/mod.rs:81)
+  static let doubleClick = 0.4
+  var window: WindowID
+  var edges: ResizeEdges
+  var time: Double
 }
 
 /// The mouse's left button or a finger, held down.

@@ -5,9 +5,14 @@
 // app the same way, a command of its own as a process of this same program); a program runs as it
 // is. The World's mode (`noren mode NAME`) picks the
 // bindings; a chord another app holds is reported.
+//
+// Mouse wheel bindings (`ctrl-wheelScrollDown`) come through noren's event tap instead, which can
+// take a wheel's steps from the app under the pointer (WheelBinds has the rules). A binding with a
+// cooldown runs at most once in it, whatever sets it off.
 import AppKit
 import Carbon.HIToolbox
 import NorenCore
+import QuartzCore
 import os
 
 final class HotKeys: Part {
@@ -16,8 +21,11 @@ final class HotKeys: Part {
   private let world: World
   /// The mode whose chords are registered, nil before the first
   private var mode: String?
-  /// The current mode's bindings, by the id each was registered with
+  /// The current mode's key bindings, by the id each was registered with
   private var bound: [UInt32: KeyBinding] = [:]
+  /// The current mode's wheel bindings
+  private var wheel = WheelBinds([])
+  private var cooldowns = Cooldowns()
   private var registered: [EventHotKeyRef] = []
   private var handler: EventHandlerRef?
   /// Programs a binding started, kept until they exit
@@ -26,10 +34,13 @@ final class HotKeys: Part {
   /// "nren": the signature noren's hotkeys are registered with
   private static let signature: OSType = 0x6e72_656e
 
-  /// Binds `keys`, sending their actions to `world`.
-  init(keys: KeysConfig, world: World) {
+  /// Binds `keys`, sending their actions to `world`; the wheel's through `tap`.
+  init(keys: KeysConfig, world: World, tap: EventTap) {
     self.keys = keys
     self.world = world
+    if keys.modes.values.contains(where: { !WheelBinds($0).isEmpty }) {
+      tap.add([.scrollWheel]) { [unowned self] _, event in scrolled(event) }
+    }
   }
 
   func start() {
@@ -69,11 +80,14 @@ final class HotKeys: Part {
     registered = []
     bound = [:]
     self.mode = mode
-    for (index, binding) in (keys.modes[mode] ?? []).enumerated() {
+    let bindings = keys.modes[mode] ?? []
+    wheel = WheelBinds(bindings)
+    for (index, binding) in bindings.enumerated() {
+      guard case .key(let keyCode) = binding.chord.trigger else { continue }
       let id = UInt32(index)
       var ref: EventHotKeyRef?
       let status = RegisterEventHotKey(
-        UInt32(binding.chord.keyCode), Self.carbonModifiers(binding.chord.modifiers),
+        UInt32(keyCode), Self.carbonModifiers(binding.chord.modifiers),
         EventHotKeyID(signature: Self.signature, id: id), GetEventDispatcherTarget(), 0, &ref)
       guard status == noErr, let ref else {
         Problems.report(
@@ -87,7 +101,43 @@ final class HotKeys: Part {
   }
 
   private func pressed(_ id: UInt32) {
-    guard let binding = bound[id] else { return }
+    if let binding = bound[id] { run(binding) }
+  }
+
+  /// Runs a wheel step's bindings; false to take the step from the app, and the axes it takes are
+  /// taken out of it otherwise.
+  private func scrolled(_ event: CGEvent) -> Bool {
+    // A trackpad's and a Magic Mouse's scrolls are continuous: no wheel steps
+    guard event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0 else { return true }
+    let step = WheelStep(
+      vertical: event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1),
+      horizontal: event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2),
+      modifiers: Self.modifiers(event.flags))
+    let outcome = wheel.outcome(of: step)
+    for binding in outcome.run { run(binding) }
+    guard outcome.takesVertical || outcome.takesHorizontal else { return true }
+    if outcome.takesVertical {
+      for field in [
+        CGEventField.scrollWheelEventDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1,
+        .scrollWheelEventPointDeltaAxis1,
+      ] {
+        event.setIntegerValueField(field, value: 0)
+      }
+    }
+    if outcome.takesHorizontal {
+      for field in [
+        CGEventField.scrollWheelEventDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2,
+        .scrollWheelEventPointDeltaAxis2,
+      ] {
+        event.setIntegerValueField(field, value: 0)
+      }
+    }
+    return (!outcome.takesVertical && step.vertical != 0)
+      || (!outcome.takesHorizontal && step.horizontal != 0)
+  }
+
+  private func run(_ binding: KeyBinding) {
+    guard cooldowns.allows(binding, at: CACurrentMediaTime()) else { return }
     switch binding.action {
     case .command(let words):
       if Command.isAction(words[0]) {
@@ -138,6 +188,15 @@ final class HotKeys: Part {
     guard !unknown.isEmpty else { return }
     Problems.report(
       "[keys] binds commands noren does not have: \(unknown.joined(separator: ", "))")
+  }
+
+  private static func modifiers(_ flags: CGEventFlags) -> KeyChord.Modifiers {
+    var modifiers: KeyChord.Modifiers = []
+    if flags.contains(.maskControl) { modifiers.insert(.ctrl) }
+    if flags.contains(.maskAlternate) { modifiers.insert(.alt) }
+    if flags.contains(.maskShift) { modifiers.insert(.shift) }
+    if flags.contains(.maskCommand) { modifiers.insert(.cmd) }
+    return modifiers
   }
 
   private static func carbonModifiers(_ modifiers: KeyChord.Modifiers) -> UInt32 {

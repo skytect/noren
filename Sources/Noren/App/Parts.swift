@@ -8,8 +8,11 @@ func makeParts(config: Config, world: World) -> [any Part] {
   parts.append(Windows(rules: config.windows, world: world))
   // Always made: logs at debug level only, kept only while something streams it
   parts.append(Trace(world: world))
+  // The one event tap, for the parts that follow the mouse: started after them, with what they
+  // follow
+  let tap = EventTap()
   if !config.keys.modes.isEmpty {
-    parts.append(HotKeys(keys: config.keys, world: world))
+    parts.append(HotKeys(keys: config.keys, world: world, tap: tap))
   }
   // Parts that reach one another do so through closures over these, so any of them can be off
   // Read once for the parts that mark the focused window
@@ -30,9 +33,10 @@ func makeParts(config: Config, world: World) -> [any Part] {
     parts.append(Gestures(world: world))
   }
   if config.drag.enable {
-    parts.append(Drag(config: config.drag, world: world))
+    parts.append(Drag(config: config.drag, world: world, tap: tap))
     parts.append(Touchscreen(world: world))
   }
+  parts.append(tap)
   if config.pointer.enable {
     parts.append(Pointer(world: world))
   }

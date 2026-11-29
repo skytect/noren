@@ -66,8 +66,15 @@ public struct Column: Equatable, Sendable, Codable {
   /// The preset the width was last cycled to, so the next cycle steps from it rather than from a
   /// width the app rounded (niri `preset_width_idx`, scrolling.rs:4033-4044).
   var presetIndex: Int?
+  /// Shown at the working area's full width, `width` kept for when it is not (niri
+  /// `is_full_width`)
+  public internal(set) var isFullWidth = false
   public internal(set) var isFullscreen = false
   public internal(set) var isTabbed = false
+
+  private enum CodingKeys: String, CodingKey {
+    case tiles, activeTile, width, presetIndex, isFullWidth, isFullscreen, isTabbed
+  }
 
   init(tile: Tile, width: ColumnWidth, presets: [ColumnWidth]) {
     self.tiles = [tile]
@@ -75,7 +82,22 @@ public struct Column: Equatable, Sendable, Codable {
     self.presetIndex = presets.firstIndex(of: width)
   }
 
+  /// The column `decoder` holds; one saved before columns had a full width has none
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    tiles = try container.decode([Tile].self, forKey: .tiles)
+    activeTile = try container.decode(Int.self, forKey: .activeTile)
+    width = try container.decode(ColumnWidth.self, forKey: .width)
+    presetIndex = try container.decodeIfPresent(Int.self, forKey: .presetIndex)
+    isFullWidth = try container.decodeIfPresent(Bool.self, forKey: .isFullWidth) ?? false
+    isFullscreen = try container.decode(Bool.self, forKey: .isFullscreen)
+    isTabbed = try container.decode(Bool.self, forKey: .isTabbed)
+  }
+
   public var activeWindow: WindowID { tiles[activeTile].window }
+
+  /// The width it is laid out at
+  var shownWidth: ColumnWidth { isFullWidth ? .proportion(1) : width }
 
   func contains(_ window: WindowID) -> Bool { tiles.contains { $0.window == window } }
 
@@ -85,7 +107,7 @@ public struct Column: Equatable, Sendable, Codable {
   func resolvedWidth(_ area: LayoutArea) -> Double {
     if isFullscreen { return area.view.width }
     let floor = tiles.map { Double($0.minimumSize.width) }.max() ?? 0
-    return max(width.resolved(in: area.work.width, gaps: area.gaps), floor)
+    return max(shownWidth.resolved(in: area.work.width, gaps: area.gaps), floor)
   }
 
   /// Forgets the widths apps were seen to keep, so a new width is asked of them afresh; an app
@@ -198,27 +220,40 @@ public struct Column: Equatable, Sendable, Codable {
 
   /// Gives tile `index` `height`, turning the others to auto weighted to keep their current
   /// heights, so the change comes out of their shares (niri `set_window_height` and
-  /// `convert_heights_to_auto`, scrolling.rs:5104-5182 and 5260-5274). The tile's learned least
+  /// `convert_heights_to_auto`, scrolling.rs:5104-5182 and 5260-5274). A weight is a height over
+  /// the median's, so a tile reset to a weight of 1 takes a usual share. The tile's learned least
   /// height is forgotten, so the app is asked afresh.
   mutating func setHeight(_ height: TileHeight, ofTile index: Int, _ area: LayoutArea) {
     let current = tileFrames(area).map(\.height)
+    let median = max(current.sorted()[current.count / 2], 1)
     for other in tiles.indices where other != index {
-      tiles[other].height = .auto(weight: current[other])
+      tiles[other].height = .auto(weight: current[other] / median)
     }
     tiles[index].height = height
     tiles[index].minimumSize.height = 0
   }
 
+  /// Gives tile `index` an automatic height again, or every tile when tabbed (niri
+  /// `reset_window_height`, scrolling.rs:5183-5196). The learned least height is forgotten, so the
+  /// app is asked afresh.
+  mutating func resetHeight(ofTile index: Int) {
+    for other in isTabbed ? Array(tiles.indices) : [index] {
+      tiles[other].height = .auto(weight: 1)
+      tiles[other].minimumSize.height = 0
+    }
+  }
+
   /// Steps the width through `presets` (niri `toggle_width`, scrolling.rs:4991-5040): from the
-  /// preset last chosen, or else to the first preset wider (or narrower, going back) than now.
+  /// preset last chosen, or else to the first preset wider (or narrower, going back) than now. A
+  /// full-width column steps from its full width.
   mutating func cycleWidth(forward: Bool, presets: [ColumnWidth], _ area: LayoutArea) {
     guard !presets.isEmpty else { return }
     let count = presets.count
     let next: Int
-    if let presetIndex {
+    if let presetIndex, !isFullWidth {
       next = (presetIndex + (forward ? 1 : count - 1)) % count
     } else {
-      let current = width.resolved(in: area.work.width, gaps: area.gaps)
+      let current = shownWidth.resolved(in: area.work.width, gaps: area.gaps)
       let resolved = presets.map { $0.resolved(in: area.work.width, gaps: area.gaps) }
       next =
         forward
@@ -227,5 +262,6 @@ public struct Column: Equatable, Sendable, Codable {
     }
     width = presets[next]
     presetIndex = next
+    isFullWidth = false
   }
 }
