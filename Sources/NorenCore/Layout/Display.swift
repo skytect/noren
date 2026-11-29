@@ -148,6 +148,10 @@ public struct Display: Equatable, Sendable, Codable {
       gesture.start += 1
       gesture.current += 1
       switching = .tracking(gesture)
+    case .edgeScrolling(var scroll):
+      scroll.from += 1
+      scroll.upper += 1
+      switching = .edgeScrolling(scroll)
     }
   }
 

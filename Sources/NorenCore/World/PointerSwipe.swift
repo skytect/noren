@@ -44,10 +44,10 @@ public struct PointerSwipe: Equatable, Sendable {
       guard dx * dx + dy * dy >= Self.threshold * Self.threshold else { return [] }
       if abs(dx) > abs(dy) {
         phase = .view
-        return [.viewBegan, .viewMoved(delta: -dx * unitsAcross, time: time)]
+        return [.viewBegan(at: start), .viewMoved(delta: -dx * unitsAcross, time: time)]
       }
       phase = .workspaces
-      return [.workspaceBegan, .workspaceMoved(delta: -dy * unitsUp, time: time)]
+      return [.workspaceBegan(at: start), .workspaceMoved(delta: -dy * unitsUp, time: time)]
     case .view:
       return [.viewMoved(delta: -(point.x - last.x) * unitsAcross, time: time)]
     case .workspaces:
