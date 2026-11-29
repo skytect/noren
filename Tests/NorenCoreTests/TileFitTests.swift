@@ -63,6 +63,25 @@ import Testing
     #expect(afterOneClosed == [.tiles(window: 1)])
   }
 
+  @Test func `an accordion noren made before it started again still goes back to tiles`() {
+    var before = TileFit()
+    before.applied(before.changes(for: crowded)[0])
+    var fit = TileFit(kept: before.kept)
+
+    let afterOneClosed = fit.changes(for: accordion([1, 2]))
+
+    #expect(afterOneClosed == [.tiles(window: 1)])
+  }
+
+  @Test func `a row the person set back to tiles before noren started again stays tiles`() {
+    var before = TileFit()
+    before.applied(before.changes(for: crowded)[0])
+    _ = before.changes(for: crowded)
+    var fit = TileFit(kept: before.kept)
+
+    #expect(fit.changes(for: crowded) == [])
+  }
+
   @Test func `an accordion the person made is never set back to tiles`() {
     var fit = TileFit()
     _ = fit.changes(for: crowded)

@@ -13,6 +13,7 @@
 //
 // A command that finds the container already as asked (`--fail-if-noop`: the person changed it
 // meanwhile) is not counted as noren's doing, so an accordion the person made is never set back.
+// Which accordions are noren's is kept in the defaults, so noren starting again still knows.
 import AppKit
 import NorenCore
 import os
@@ -20,7 +21,10 @@ import os
 final class Overflow: Part {
   private let log = Logger(subsystem: "local.noren", category: "overflow")
   private let aeroSpace: AeroSpaceClient
-  private var fit = TileFit()
+  private var fit: TileFit
+  /// What `fit` last kept in the defaults
+  private var saved: TileFit.Kept?
+  private static let keptKey = "overflow.kept"
   /// The look under way, nil when none is
   private var looking: Task<Void, Never>?
   /// Whether AeroSpace said something changed while a look was under way
@@ -28,6 +32,11 @@ final class Overflow: Part {
 
   init(aeroSpace: AeroSpaceClient) {
     self.aeroSpace = aeroSpace
+    let kept = UserDefaults.standard.data(forKey: Self.keptKey).flatMap {
+      try? JSONDecoder().decode(TileFit.Kept.self, from: $0)
+    }
+    fit = kept.map(TileFit.init(kept:)) ?? TileFit()
+    saved = kept
   }
 
   func handle(_ event: AeroSpaceEvent) {
@@ -86,5 +95,13 @@ final class Overflow: Part {
         )
       }
     }
+    save()
+  }
+
+  private func save() {
+    let kept = fit.kept
+    guard kept != saved, let data = try? JSONEncoder().encode(kept) else { return }
+    UserDefaults.standard.set(data, forKey: Self.keptKey)
+    saved = kept
   }
 }

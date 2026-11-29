@@ -15,7 +15,9 @@
 // Containers have no ids, so a container is known by its windows: an accordion noren made is
 // followed by the windows in it, and one the person set back to tiles is left alone until a
 // window joins it. When AeroSpace starts again it makes its tree afresh: an accordion noren made
-// that comes back as tiles was not set back by the person.
+// that comes back as tiles was not set back by the person. Which accordions noren made, and which the
+// person set back, outlive noren itself (Kept): forgotten, an accordion noren made before it
+// started again would count as the person's, and never go back to tiles.
 import CoreGraphics
 
 public struct TileFit: Sendable {
@@ -51,6 +53,25 @@ public struct TileFit: Sendable {
   }
 
   public init() {}
+
+  /// What outlives noren: the window server ids in each accordion noren made, and in each
+  /// container the person set back to tiles
+  public struct Kept: Codable, Equatable, Sendable {
+    public var made: [[UInt32]]
+    public var declined: [[UInt32]]
+  }
+
+  /// What to keep for when noren starts again
+  public var kept: Kept {
+    Kept(made: made.map { $0.windows.sorted() }, declined: declined.map { $0.sorted() })
+  }
+
+  /// A fit that knows what an earlier noren kept. AeroSpace may have started again meanwhile, as
+  /// after reconnected().
+  public init(kept: Kept) {
+    made = kept.made.map { Made(windows: Set($0), afresh: true) }
+    declined = kept.declined.map(Set.init)
+  }
 
   /// The changes the containers of the visible workspaces need, at most one each, given every
   /// window as AeroSpace lists them now (`--all`). Call applied(_:) for each one carried out.
