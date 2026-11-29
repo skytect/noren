@@ -11,6 +11,9 @@ public enum Effect: Equatable, Sendable {
   /// or narrow. The next frame puts it where it is shown.
   case setSize(WindowID, CGSize, from: CGPoint, generation: UInt64)
   case focus(WindowID)
+  /// Focus no app's window: the workspace shown is empty, so keys go to noren's own window rather
+  /// than to the one hidden there before
+  case unfocus
   case close(WindowID)
   /// Quits the app: its last window was asked to close and it is one of `[close] quit-apps`
   case quit(pid: Int32)

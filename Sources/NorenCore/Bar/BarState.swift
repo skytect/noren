@@ -44,6 +44,8 @@ public struct BarState: Equatable, Sendable {
   public let visible: [Int: String]
   /// The screens whose workspace has tiled windows.
   public let busyScreens: Set<Int>
+  /// The screens showing a fullscreen column: its focused column is fullscreen.
+  public let fullscreenScreens: Set<Int>
   /// The screen with keyboard focus.
   public let focusedScreen: Int?
   /// Each workspace's apps with windows on it, each once, tiles first, left to right.
@@ -60,6 +62,7 @@ public struct BarState: Equatable, Sendable {
     var labels: [String: String] = [:]
     var visible: [Int: String] = [:]
     var busy: Set<Int> = []
+    var fullscreen: Set<Int> = []
     var apps: [String: [AppKey]] = [:]
     var pids: [AppKey: Int32] = [:]
     func add(_ window: WindowID, to key: String) {
@@ -77,6 +80,7 @@ public struct BarState: Equatable, Sendable {
         if isShown {
           visible[screen] = key
           if !workspace.isEmpty { busy.insert(screen) }
+          if workspace.showsFullscreen { fullscreen.insert(screen) }
         }
         let isTrailingEmpty =
           index == display.workspaces.count - 1 && workspace.isEmpty && workspace.name == nil
@@ -98,6 +102,7 @@ public struct BarState: Equatable, Sendable {
     self.labels = labels
     self.visible = visible
     busyScreens = busy
+    fullscreenScreens = fullscreen
     focusedScreen = focusedDisplay.flatMap { screens[$0] }
     self.apps = apps
     self.pids = pids

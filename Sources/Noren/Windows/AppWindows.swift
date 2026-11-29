@@ -43,6 +43,9 @@ nonisolated final class AppWindows: @unchecked Sendable {
   private var app: AXUIElement?
   private var observer: AXObserver?
   private var elements: [CGWindowID: AXUIElement] = [:]
+  /// How often a window just sized is read, and how many reads it gets to hold still
+  private static let settleStep = 0.1
+  private static let settleReads = 10
 
   /// The notifications on the app that mean it may have a window noren has not seen
   private static let appNotifications = [
@@ -103,7 +106,7 @@ nonisolated final class AppWindows: @unchecked Sendable {
   }
 
   /// Gives `window` `size`, sized from `from` (Effect.setSize), unless a later size for it comes
-  /// first; a window that stays bigger is reported as refusing it.
+  /// first; the size the window then holds is reported (`sizeSettled`).
   func setSize(_ size: CGSize, from: CGPoint, of window: CGWindowID, generation: UInt64) {
     let drains = shared.withLock { shared in
       let idle = shared.sizes.isEmpty
@@ -206,6 +209,11 @@ nonisolated final class AppWindows: @unchecked Sendable {
     CFRunLoopWakeUp(runLoop.value)
   }
 
+  /// Runs `work` on the app's thread `delay` seconds from now.
+  private func perform(after delay: Double, _ work: @escaping @Sendable () -> Void) {
+    DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in perform(work) }
+  }
+
   /// The window server tells the World of a window closing; Accessibility only lets go of it.
   private func notified(_ notification: String, _ element: AXUIElement) {
     switch notification {
@@ -263,6 +271,19 @@ nonisolated final class AppWindows: @unchecked Sendable {
             id: window, pid: pid, bundleID: bundleID, appName: appName, title: traits.title ?? "",
             kind: traits.kind(rules: rules), frame: Self.frame(of: element),
             personOpened: Self.personActed())))
+      classifyAgain(window)
+    }
+  }
+
+  /// Reads `window`'s traits again once it has settled and reports its kind: an app still
+  /// launching shows its first window before that window can go fullscreen, which reads as a
+  /// dialog.
+  private func classifyAgain(_ window: CGWindowID) {
+    perform(after: WindowFacts.settle) { [self] in
+      guard let app, let element = elements[window] else { return }
+      let focused = Self.windowID(Self.element(app, kAXFocusedWindowAttribute))
+      let traits = traits(of: element, window, isAppFocusedWindow: window == focused)
+      sink(.windowClassified(window, traits.kind(rules: rules)))
     }
   }
 
@@ -293,9 +314,8 @@ nonisolated final class AppWindows: @unchecked Sendable {
       isMain: Self.value(element, kAXMainAttribute), isAppFocusedWindow: isAppFocusedWindow)
   }
 
-  /// Sets every size waiting, the latest asked for each window, and reports a window that stays
-  /// bigger than asked as refusing it, with the size it kept as its least.
-  /// Chromium, Firefox and Electron animate each frame change while their
+  /// Sets every size waiting, the latest asked for each window, then follows each until it holds
+  /// still. Chromium, Firefox and Electron animate each frame change while their
   /// AXEnhancedUserInterface is on, so it is off meanwhile (yabai 3fe4c77).
   private func applySizes() {
     guard let app else { return }
@@ -316,14 +336,26 @@ nonisolated final class AppWindows: @unchecked Sendable {
         AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position)
       }
       AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
-      let kept = Self.frame(of: element).size
-      // A point either way is rounding, not refusal
-      if kept.width > ask.size.width + 1 || kept.height > ask.size.height + 1 {
-        sink(.sizeRefused(window, minimum: kept))
-      }
+      settle(window, generation: ask.generation, last: nil, reads: 0)
     }
     if enhanced {
       AXUIElementSetAttributeValue(app, Self.enhancedUserInterface as CFString, kCFBooleanTrue)
+    }
+  }
+
+  /// Reads `window`'s size `settleStep` from now, and reports it once two reads in a row agree:
+  /// many apps (Chromium, Electron, Firefox) take an AX size and resize a moment later, so a size
+  /// read at once is still the old one. A window still changing after `settleReads` is not
+  /// reported; the World drops a report for an ask a later one replaced.
+  private func settle(_ window: CGWindowID, generation: UInt64, last: CGSize?, reads: Int) {
+    perform(after: Self.settleStep) { [self] in
+      guard let element = elements[window] else { return }
+      let size = Self.frame(of: element).size
+      if size == last {
+        sink(.sizeSettled(window, size, generation: generation))
+      } else if reads + 1 < Self.settleReads {
+        settle(window, generation: generation, last: size, reads: reads + 1)
+      }
     }
   }
 

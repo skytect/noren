@@ -34,6 +34,16 @@ import Testing
       ])
   }
 
+  @Test func `a held layout key repeats, one that closes or runs something does not`() {
+    let chord = KeyChord("ctrl-h")!
+
+    #expect(KeyBinding(chord: chord, action: .command(["focus-column-left"])).repeats)
+    #expect(KeyBinding(chord: chord, action: .command(["set-column-width", "+10%"])).repeats)
+    #expect(!KeyBinding(chord: chord, action: .command(["close-window"])).repeats)
+    #expect(!KeyBinding(chord: chord, action: .command(["lock"])).repeats)
+    #expect(!KeyBinding(chord: chord, action: .run(["open", "-a", "Terminal"])).repeats)
+  }
+
   @Test func `a chord is the same chord whatever order its modifiers are written in`() {
     let chord = KeyChord("shift-ctrl-leftSquareBracket")
 

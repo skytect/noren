@@ -268,6 +268,8 @@ The scrolling layout: windows sit in columns on a strip wider than the display.
   "1"]`).
 - `new-column-width`: the width a new column opens at (`"1/2"`).
 - `workspaces`: workspaces by name, top first, which every display keeps even when empty.
+- `always-center-single-column`: a workspace's only column sits in the middle of the display,
+  as niri's option of that name (`false`).
 
 A width is a share of the display, as a fraction or a percentage (`"2/3"`, `"50%"`), or points as
 a number (`1200`). A display can open new columns at a width of its own; its name is the one

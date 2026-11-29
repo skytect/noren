@@ -35,6 +35,7 @@ public struct WorldConfig: Equatable, Sendable {
     var layout = LayoutOptions()
     layout.gaps = config.layout.gaps
     layout.presetWidths = config.layout.presetWidths
+    layout.centersSingleColumn = config.layout.alwaysCenterSingleColumn
     self.init(
       layout: layout, newColumnWidths: config.layout.displays,
       newColumnWidth: config.layout.newColumnWidth, namedWorkspaces: config.layout.workspaces,
@@ -54,29 +55,24 @@ extension Model {
   public mutating func reduce(_ event: Event, at now: Double, config: WorldConfig) -> [Effect] {
     let before = self
     var effects: [Effect] = []
+    // Focus an app reported was macOS falling back from a closing window
+    var fellBack = false
     switch event {
     case .windowAppeared(let facts): appear(facts, now: now, config: config)
     case .windowRetitled(let window, let title): windows[window]?.title = title
+    case .windowClassified(let window, let kind): reclassify(window, as: kind, now: now)
     case .appFocused(let window): effects += reported(window, now: now)
     case .appTerminated(let pid):
       for window in windows.values where window.pid == pid { remove(window.id, now: now) }
-    case .sizeRefused(let window, let minimum):
-      // A tile its app keeps larger than laid out is never laid out smaller again (the Layout)
-      let origin = windows[window]?.actual?.origin ?? .zero
-      layout.apply(.observe(window, frame: CGRect(origin: origin, size: minimum)), at: now)
+    case .sizeSettled(let window, let size, let generation):
+      settled(window, at: size, generation: generation, now: now)
     // The window server knows focus first: within milliseconds of a click or a Cmd-Tab, where an
     // app's own Accessibility notice can take a second (a Chromium app); appFocused stays for a
     // change the window server does not report
     case .observed(let fact) where fact.kind == .front: effects += reported(fact.window, now: now)
     case .observed(let fact):
-      // The focused window closed while its app's next one waited: that was macOS falling back,
-      // not anyone asking. The Layout's neighbour takes focus, and the app is told
-      let fellBack = heldFocus != nil && fact.kind == .destroyed && fact.window == focusedWindow
+      if fact.kind == .destroyed { fellBack = closing(fact.window, now: now) }
       observe(fact, now: now)
-      if fellBack {
-        heldFocus = nil
-        if let window = layout.focusedWindow { effects.append(.focus(window)) }
-      }
     case .dockReady, .dockGone: break
     case .displays(let facts):
       layout.apply(
@@ -96,9 +92,11 @@ extension Model {
       if let due = layout.dragHoldDue, now >= due { layout.apply(.activateDragHold, at: now) }
     case .command(let command):
       heldFocus = nil
+      leftFocus = nil
       effects += perform(command, now: now, quitApps: config.quitApps)
     case .gesture(let gesture):
       heldFocus = nil
+      leftFocus = nil
       track(gesture, now: now)
     }
     // A window placed quietly takes focus as usual once its workspace is shown
@@ -115,11 +113,20 @@ extension Model {
     if focusedWindow != before.focusedWindow, let window = focusedWindow {
       recent.focused(window, at: now)
     }
-    if focusedWindow != before.focusedWindow, let window = focusedWindow,
-      event.isCommandOrGesture
+    // Focus is noren's to give when a key or gesture moved it, or the focused window closed: then
+    // niri's neighbour takes it, never the window macOS falls back to, and an empty workspace
+    // keeps keys from any window (niri `remove_column_by_idx`, scrolling.rs:1192-1275)
+    let focusedClosed = before.focusedWindow.map { windows[$0] == nil } ?? false
+    if focusedWindow != before.focusedWindow,
+      event.isCommandOrGesture || focusedClosed || fellBack
     {
-      effects.append(.focus(window))
-      askedFocus = FocusHold(window: window, until: now + FocusHold.lasts)
+      heldFocus = nil
+      if let window = focusedWindow {
+        effects.append(.focus(window))
+        askedFocus = FocusHold(window: window, until: now + FocusHold.lasts)
+      } else {
+        effects.append(.unfocus)
+      }
     }
     effects += sizeRequests(at: now)
     var compared = before
@@ -169,6 +176,17 @@ extension Model {
     case .float: layout.apply(.open(facts.id, float: facts.frame.size, on: on), at: now)
     case .ignore: break
     }
+  }
+
+  /// Takes a window's kind read again once settled, floating or tiling it to match. Its kind
+  /// changing is the app's doing; had the person floated or tiled it meanwhile, it is already as
+  /// the new kind says. A window noren ignores stays out of the Layout either way.
+  private mutating func reclassify(_ id: WindowID, as kind: WindowKind, now: Double) {
+    guard let old = windows[id]?.kind, old != kind, old != .ignore, kind != .ignore else {
+      return
+    }
+    windows[id]?.kind = kind
+    setFloating(id, kind == .float, now: now)
   }
 
   /// Whether a window, seen or not yet, swallows `id`.
@@ -259,8 +277,21 @@ extension Model {
       return []
     }
     heldFocus = nil
+    if let left = focusedWindow, left != id, windows[left]?.pid == windows[id]?.pid {
+      leftFocus = FocusHold(window: left, until: now + FocusHold.lasts)
+    }
     focus(id, now: now)
     return []
+  }
+
+  /// Before `id` leaves: when an app's own report took focus from it moments ago, that was macOS
+  /// falling back as it closed, so focus goes back to it to leave as niri's does. True then.
+  private mutating func closing(_ id: WindowID, now: Double) -> Bool {
+    guard let left = leftFocus, left.window == id else { return false }
+    leftFocus = nil
+    guard now < left.until, isPlaced(id) else { return false }
+    layout.apply(.activate(id), at: now)
+    return true
   }
 
   /// Whether focus reported to `id` may be its app falling back from a closing window: `id` is on
@@ -376,10 +407,16 @@ extension Model {
   }
 
   private mutating func setFloating(_ id: WindowID, _ floats: Bool, now: Double) {
-    guard let window = windows[id], isPlaced(id), floats != isFloating(id) else { return }
+    guard let window = windows[id], let workspace = layout.workspace(of: id),
+      floats != isFloating(id)
+    else { return }
     layout.apply(.close(id), at: now)
-    layout.apply(.open(id, float: floats ? window.actual?.size ?? .zero : nil), at: now)
-    if floats { requestedSizes[id] = nil }
+    layout.apply(
+      .open(id, float: floats ? window.actual?.size ?? .zero : nil, on: workspace), at: now)
+    if floats {
+      requestedSizes[id] = nil
+      windows[id]?.maximumSize = nil
+    }
   }
 
   /// Shows `workspace` on its display, which takes focus, empty or not.
@@ -479,10 +516,10 @@ extension Model {
     for placement in layout.placements(at: now)
     where !placement.isFloating && windows[placement.window] != nil {
       let size = placement.target.size
-      guard requestedSizes[placement.window] != size else { continue }
-      requestedSizes[placement.window] = size
+      guard requestedSizes[placement.window]?.size != size else { continue }
       sizeGeneration += 1
       let display = layout.displays.first { $0.id == placement.display }?.spec.workArea
+      requestedSizes[placement.window] = SizeRequest(size: size, generation: sizeGeneration)
       effects.append(
         .setSize(
           placement.window, size, from: Self.sizingOrigin(placement.target, within: display),
@@ -501,6 +538,27 @@ extension Model {
     return CGPoint(
       x: inside(target.minX, target.width, area.minX, area.maxX),
       y: inside(target.minY, target.height, area.minY, area.maxY))
+  }
+
+  /// Learns what a tile's app keeps it at, from the size it settled at after answering the latest
+  /// ask: an answer to an older ask, or a size read before the app finished resizing, is how the
+  /// window was, not what the app keeps. Larger than asked is the least the app keeps (the
+  /// Layout's); smaller, the most, and the window is shown centred in its tile.
+  private mutating func settled(
+    _ window: WindowID, at size: CGSize, generation: UInt64, now: Double
+  ) {
+    guard let asked = requestedSizes[window], asked.generation == generation, isTiled(window)
+    else { return }
+    layout.apply(.kept(window, size: size), at: now)
+    let slack = Committer.sizeSlack
+    let smaller = (
+      width: size.width < asked.size.width - slack, height: size.height < asked.size.height - slack
+    )
+    windows[window]?.maximumSize =
+      smaller.width || smaller.height
+      ? CGSize(
+        width: smaller.width ? size.width : .greatestFiniteMagnitude,
+        height: smaller.height ? size.height : .greatestFiniteMagnitude) : nil
   }
 
   // MARK: Where things are

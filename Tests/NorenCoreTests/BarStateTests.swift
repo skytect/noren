@@ -26,6 +26,16 @@ import Testing
 
   var state: BarState { BarState(model: model, screens: [top.id: 0, bottom.id: 1]) }
 
+  @Test func `a display showing a fullscreen column is marked so its bar steps aside`() {
+    var model = model
+    model.layout.apply(.toggleFullscreen, at: rest)
+
+    let state = BarState(model: model, screens: [top.id: 0, bottom.id: 1])
+
+    #expect(self.state.fullscreenScreens.isEmpty)
+    #expect(state.fullscreenScreens == [0])
+  }
+
   @Test func `a display's chips are its workspaces top first, without the empty one at the bottom`()
   {
     #expect(state.chips[0] == [keys[0], keys[1]])

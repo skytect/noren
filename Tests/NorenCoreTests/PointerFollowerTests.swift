@@ -58,6 +58,25 @@ import Testing
     #expect(target.map { upper.contains($0) } == true)
   }
 
+  @Test func `focus moving along the columns moves the pointer only across`() {
+    var model = world()
+    _ = model.reduce(
+      .windowAppeared(
+        WindowFacts(
+          id: 2, pid: 10, bundleID: "app", appName: "App", title: "2", kind: .tile,
+          frame: CGRect(x: 0, y: 0, width: 300, height: 300))),
+      at: 2, config: config)
+    var follower = PointerFollower()
+    _ = follower.target(for: model, pointer: CGPoint(x: 900, y: 333))
+
+    _ = model.reduce(.command(.layout(.focus(.left))), at: 3, config: config)
+    let target = follower.target(for: model, pointer: CGPoint(x: 900, y: 333))
+
+    let window = model.layout.placements(at: 3).first { $0.window == 1 }?.target
+    #expect(target?.y == 333)
+    #expect(target.map { window?.contains($0) == true } == true)
+  }
+
   @Test func `a pointer on the bar stays where the click was`() {
     var model = world()
     var follower = PointerFollower()

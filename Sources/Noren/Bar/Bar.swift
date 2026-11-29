@@ -91,14 +91,20 @@ final class Bar: Part {
   /// change of that back, and a click then falls through the bar.
   func uncover(_ uncovered: Bool) {
     self.uncovered = uncovered
-    for screen in screens {
-      if uncovered {
-        screen.panel.orderOut(nil)
-      } else {
-        screen.fadeIn()
-      }
-    }
+    for screen in screens { cover(screen) }
     if uncovered { watch?.start() }
+  }
+
+  /// Shows `screen`'s bar over the menu bar, or takes it away while the menu bar is uncovered or
+  /// a fullscreen column is shown there: niri draws a fullscreen window above its bar
+  /// (monitor.rs `render_above_top_layer`).
+  private func cover(_ screen: BarScreen) {
+    let hides = uncovered || state?.fullscreenScreens.contains(screen.index) == true
+    if hides {
+      screen.panel.orderOut(nil)
+    } else if !screen.panel.isVisible {
+      screen.fadeIn()
+    }
   }
 
   // MARK: Drawing
@@ -113,6 +119,7 @@ final class Bar: Part {
   func redraw() {
     for screen in screens {
       screen.show(busy: state?.busyScreens.contains(screen.index) ?? false)
+      cover(screen)
     }
   }
 
@@ -123,7 +130,7 @@ final class Bar: Part {
       let screen = BarScreen(
         screen: nsScreen, index: index, minimumHeight: height, bar: self,
         busy: state?.busyScreens.contains(index) ?? false)
-      if uncovered { screen.panel.orderOut(nil) }
+      cover(screen)
       return screen
     }
   }

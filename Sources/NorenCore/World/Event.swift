@@ -7,14 +7,16 @@ public enum Event: Equatable, Sendable {
   // From the windows part (Accessibility, one thread per app)
   /// An app window was found and classified
   case windowAppeared(WindowFacts)
+  /// Its kind, read again once it settled (`WindowFacts.settle`)
+  case windowClassified(WindowID, WindowKind)
   /// Its title changed
   case windowRetitled(WindowID, String)
   /// The app says its focused window is now this one (activation, Cmd-Tab, a click)
   case appFocused(WindowID)
   /// The app quit: every window of its pid is gone
   case appTerminated(pid: Int32)
-  /// The app would not take a size smaller than this
-  case sizeRefused(WindowID, minimum: CGSize)
+  /// The app answered size request `generation` and the window has held this size since
+  case sizeSettled(WindowID, CGSize, generation: UInt64)
 
   // From the Dock payload (window-server notifications)
   case observed(WindowFact)
@@ -49,6 +51,8 @@ public struct WindowFacts: Equatable, Sendable {
 
   /// How recent a key press or click must be for the person to have opened a window, in seconds
   public static let personActedWithin = 1.5
+  /// How long after a window is found its kind is read again, in seconds
+  public static let settle = 0.5
 
   public init(
     id: WindowID, pid: Int32, bundleID: String?, appName: String, title: String,

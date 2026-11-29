@@ -1,7 +1,9 @@
-// Where the pointer goes as keyboard focus moves (the Pointer part): to the middle of where the
-// newly focused window settles, or, when focus moves to an empty workspace on another display, to
-// the middle of that display's work area. It stays where it is when it is already there, and when
-// it is outside every work area: on the bar, where a click picked the workspace.
+// Where the pointer goes as keyboard focus moves (the Pointer part), as niri's
+// `warp-mouse-to-focus` in its default mode (niri.rs:1090-1123, 1186-1218): into the newly focused
+// window where it settles on screen, moving only along the axis that takes it there, both axes to
+// the middle when focus changed display, or to the middle of that display's work area when focus
+// moves to an empty workspace there. It stays where it is when it is already in, and when it is
+// outside every work area: on the bar, where a click picked the workspace.
 import CoreGraphics
 
 /// Follows focus through the model's revisions and says where the pointer goes.
@@ -27,15 +29,25 @@ public struct PointerFollower {
     guard let last, focus != last,
       layout.displays.contains(where: { $0.spec.workArea.contains(pointer) })
     else { return nil }
-    let area: CGRect?
+    let crossed = focus.display != last.display
+    let area: CGRect
     if let window = focus.window {
-      guard window != last.window else { return nil }
-      area = layout.placements(at: 0).first { $0.window == window }?.target
+      // The part of the window on its display once the view settles (niri
+      // `active_window_visual_rectangle`, scrolling.rs:2637-2651)
+      guard window != last.window,
+        let placement = layout.placements(at: 0).first(where: { $0.window == window }),
+        let screen = layout.displays.first(where: { $0.id == placement.display })?.spec.frame
+      else { return nil }
+      area = placement.target.intersection(screen)
     } else {
-      guard focus.display != last.display else { return nil }
-      area = display?.spec.workArea
+      guard crossed, let workArea = display?.spec.workArea else { return nil }
+      area = workArea
     }
-    guard let area, !area.contains(pointer) else { return nil }
-    return CGPoint(x: area.midX, y: area.midY)
+    guard !area.isNull, !area.contains(pointer) else { return nil }
+    let middle = CGPoint(x: area.midX, y: area.midY)
+    if crossed { return middle }
+    if (area.minY...area.maxY).contains(pointer.y) { return CGPoint(x: middle.x, y: pointer.y) }
+    if (area.minX...area.maxX).contains(pointer.x) { return CGPoint(x: pointer.x, y: middle.y) }
+    return middle
   }
 }

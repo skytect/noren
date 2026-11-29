@@ -33,10 +33,15 @@ public enum LayoutCommand: Equatable, Sendable {
   /// quietly, and focus stays where it is.
   case open(WindowID, float: CGSize? = nil, on: WorkspaceID? = nil)
   case close(WindowID)
-  /// What the window server reports about a window after it moved or resized: a floating window
-  /// is now there; a tile shown larger than laid out has an app that will not go smaller, and is
-  /// never laid out smaller again until its size is set afresh.
+  /// What the window server reports about a window after it moved or resized: it is shown from
+  /// there, and a floating window stays there if its workspace is shown and at rest. Mid-slide the
+  /// window server clamps windows it is moved past (none goes above the menu bar), which says
+  /// nothing of where the person wants it.
   case observe(WindowID, frame: CGRect)
+  /// The app keeps tile `window` at `size` once it has answered the latest size asked of it:
+  /// larger than laid out is the least it keeps, and the tile is never laid out smaller again
+  /// until its size is set afresh.
+  case kept(WindowID, size: CGSize)
   /// Focus `window` wherever it is, as when an app is activated.
   case activate(WindowID)
   /// Left and right between columns; up and down within a column, then to the workspace above or
@@ -162,7 +167,8 @@ public struct Placement: Equatable, Sendable {
 public struct Layout: Equatable, Sendable, Codable {
   public internal(set) var displays: [Display] = []
   public internal(set) var focusedDisplay = 0
-  public var options: LayoutOptions
+  /// Given afresh by whoever runs the layout, so not saved.
+  public var options = LayoutOptions()
   private var lastWorkspaceID: UInt64 = 0
   /// The workspace each display that left was showing, to show again when it is back.
   private var shownWhenGone: [DisplayID: WorkspaceID] = [:]
@@ -173,7 +179,7 @@ public struct Layout: Equatable, Sendable, Codable {
   var overviewMotion = OverviewMotion.still
 
   private enum CodingKeys: String, CodingKey {
-    case displays, focusedDisplay, options, lastWorkspaceID, shownWhenGone
+    case displays, focusedDisplay, lastWorkspaceID, shownWhenGone
   }
 
   public init(displays specs: [DisplaySpec], options: LayoutOptions = LayoutOptions()) {
@@ -240,7 +246,10 @@ public struct Layout: Equatable, Sendable, Codable {
   public mutating func apply(_ command: LayoutCommand, at now: Double) {
     // An observed frame is where the window really is, so it starts from there.
     var observed: (WindowID, CGRect)?
-    if case .observe(let window, let frame) = command { observed = (window, frame) }
+    if case .observe(let window, let frame) = command {
+      guard shownAtRest(window, at: now) != nil else { return }
+      observed = (window, frame)
+    }
     changing(at: now, observed: observed) { $0.perform(command, now: now) }
   }
 
@@ -333,6 +342,14 @@ public struct Layout: Equatable, Sendable, Codable {
     return nil
   }
 
+  /// Where `window` is, if its workspace is shown and not sliding.
+  private func shownAtRest(_ window: WindowID, at now: Double) -> (display: Int, workspace: Int)? {
+    guard let (d, w) = locate(window), w == displays[d].activeWorkspace,
+      displays[d].renderIndex(at: now) == Double(w)
+    else { return nil }
+    return (d, w)
+  }
+
   mutating func perform(_ command: LayoutCommand, now: Double) {
     switch command {
     case .setDisplays(let specs): setDisplays(specs)
@@ -360,11 +377,13 @@ public struct Layout: Equatable, Sendable, Codable {
       guard let (d, w) = locate(window) else { return }
       _ = displays[d].workspaces[w].remove(window, context(d, now))
     case .observe(let window, let frame):
-      guard let (d, w) = locate(window) else { return }
+      guard let (d, w) = shownAtRest(window, at: now) else { return }
       let origin = displays[d].spec.frame.origin
       displays[d].workspaces[w].placeFloating(
-        window, at: frame.offsetBy(dx: -origin.x, dy: -origin.y))
-      displays[d].workspaces[w].observeSize(window, frame.size, context(d, now))
+        window, at: frame.offsetBy(dx: -origin.x, dy: -origin.y), now: now)
+    case .kept(let window, let size):
+      guard let (d, w) = locate(window) else { return }
+      displays[d].workspaces[w].observeSize(window, size, context(d, now))
     case .activate(let window):
       guard let (d, w) = locate(window) else { return }
       focusedDisplay = d

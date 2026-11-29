@@ -444,4 +444,96 @@ import Testing
 
     #expect(model.layout.workspace(of: 2) == shown)
   }
+
+  @Test
+  func `closing the focused window focuses its neighbour, not the window its app falls back to`() {
+    var model = world()
+    _ = model.reduce(appear(1, .float), at: 1, config: config)
+    _ = model.reduce(appear(2), at: 2, config: config)
+    _ = model.reduce(appear(3), at: 3, config: config)
+
+    // macOS keys the app's next window first, and reports the close itself later
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .front, frame: .zero)), at: 5, config: config)
+    let closed = model.reduce(
+      .observed(WindowFact(window: 3, kind: .destroyed, frame: .zero)), at: 5.3, config: config)
+
+    #expect(model.focusedWindow == 2)
+    #expect(closed.contains(.focus(2)))
+  }
+
+  @Test func `focus moving to an empty workspace takes keys away from every app`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+
+    let effects = model.reduce(.command(.layout(.focusWorkspace(1))), at: 2, config: config)
+
+    #expect(model.focusedWindow == nil)
+    #expect(effects.contains(.unfocus))
+  }
+
+  @Test func `closing the last window of the shown workspace takes keys away from its app`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+
+    let effects = model.reduce(
+      .observed(WindowFact(window: 1, kind: .destroyed, frame: .zero)), at: 2, config: config)
+
+    #expect(effects.contains(.unfocus))
+  }
+
+  @Test func `a window first read as floating tiles once it settles as a tile`() {
+    var model = world()
+    _ = model.reduce(appear(1, .float), at: 1, config: config)
+
+    let effects = model.reduce(.windowClassified(1, .tile), at: 1.5, config: config)
+
+    #expect(model.isTiled(1))
+    #expect(model.windows[1]?.kind == .tile)
+    #expect(sizes(effects) == [1])
+  }
+
+  @Test func `a tile the person floated stays floating when it settles as a tile`() {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    _ = model.reduce(.command(.toggleFloating(1)), at: 1.2, config: config)
+
+    _ = model.reduce(.windowClassified(1, .tile), at: 1.5, config: config)
+
+    #expect(model.isFloating(1))
+  }
+
+  @Test func `a size the app settles at teaches the tile's least size only for the latest ask`()
+    throws
+  {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    let first = try #require(model.requestedSizes[1])
+    _ = model.reduce(.command(.layout(.setWidth(.proportion(1.0 / 3)))), at: 2, config: config)
+    let latest = try #require(model.requestedSizes[1])
+    let wide = CGSize(width: 700, height: latest.size.height)
+
+    _ = model.reduce(.sizeSettled(1, wide, generation: first.generation), at: 3, config: config)
+    let afterStale = model.layout.placements(at: 4).first { $0.window == 1 }?.target.width
+    _ = model.reduce(.sizeSettled(1, wide, generation: latest.generation), at: 4, config: config)
+
+    #expect(afterStale == latest.size.width)
+    #expect(model.layout.placements(at: 5).first { $0.window == 1 }?.target.width == 700)
+  }
+
+  @Test func `a window its app keeps smaller than its tile is shown in the tile's middle`() throws {
+    var model = world()
+    _ = model.reduce(appear(1), at: 1, config: config)
+    let asked = try #require(model.requestedSizes[1])
+    let tile = try #require(model.shown(at: 1)[1]?.frame)
+
+    _ = model.reduce(
+      .sizeSettled(1, CGSize(width: 300, height: asked.size.height), generation: asked.generation),
+      at: 2, config: config)
+
+    #expect(
+      model.shown(at: 2)[1]?.frame
+        == CGRect(x: tile.midX - 150, y: tile.minY, width: 300, height: tile.height))
+    #expect(model.requestedSizes[1] == asked)
+  }
 }

@@ -115,6 +115,12 @@ then quit, restart and reload noren and restart the Dock, and the window must co
 - **Focus** comes from the window server first: the Dock's `front` fact, within milliseconds of a
   click or a Cmd-Tab. An app's own Accessibility notice (`appFocused`) is the fallback for a change
   the window server does not report; it can come a second late (Chromium apps).
+- **Focus is noren's to give** after a key or gesture moves it, and when the focused window closes:
+  the Layout's neighbour takes it, as niri's, not the window macOS keys next. macOS keys the
+  app's next window before the window server reports the close, so focus an app reports moving
+  between its own windows is undone if the window it left closes within `FocusHold.lasts`. With
+  no window to focus (an empty workspace) noren keys a window of its own that shows nothing
+  (`Effect.unfocus`, Windows/EmptyFocus.swift), so keys reach no hidden window.
 - **Opened** means the window server reported the window created (`WindowFact.created`) while noren
   ran, whether its app was already running or just launched. A window found already open, at start
   or as Accessibility finds it, is not opened. `Window.opened` says which; `OpenedWindows` hands

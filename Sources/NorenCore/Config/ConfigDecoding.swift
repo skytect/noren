@@ -383,7 +383,7 @@ extension WindowRules: Decodable {
 
 extension LayoutConfig: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
-    case gaps, presetWidths, newColumnWidth, display, workspaces
+    case gaps, presetWidths, newColumnWidth, display, workspaces, alwaysCenterSingleColumn
   }
 
   /// `[[layout.display]]`: the width a new column opens at on one display
@@ -422,6 +422,8 @@ extension LayoutConfig: Decodable {
       }
     }
     workspaces = try container.value(.workspaces, default: workspaces)
+    alwaysCenterSingleColumn = try container.value(
+      .alwaysCenterSingleColumn, default: alwaysCenterSingleColumn)
   }
 }
 

@@ -35,7 +35,17 @@ extension Model {
       if windows[placement.window]?.sticky == true || press?.follows == placement.window {
         result[placement.window] = Shown(frame: nil, visible: true)
       } else {
-        result[placement.window] = Shown(frame: placement.frame, visible: placement.isVisible)
+        var frame = placement.frame
+        // A window its app keeps smaller than its tile sits in the tile's middle, as niri's tile
+        // centres a window smaller than itself (tile.rs `window_loc`)
+        if let most = windows[placement.window]?.maximumSize, !placement.isFloating {
+          let size = CGSize(
+            width: min(frame.width, most.width), height: min(frame.height, most.height))
+          frame = CGRect(
+            x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width,
+            height: size.height)
+        }
+        result[placement.window] = Shown(frame: frame, visible: placement.isVisible)
       }
     }
     let specialArea = layout.displays.first { specialShown.contains($0.id) }?.spec.workArea

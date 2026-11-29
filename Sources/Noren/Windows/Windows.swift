@@ -18,6 +18,7 @@ final class Windows: Part {
   private var owners: [WindowID: pid_t] = [:]
   private var observers: [any NSObjectProtocol] = []
   private var mouseUp: Any?
+  private let emptyFocus = EmptyFocus()
 
   init(rules: WindowRules, world: World) {
     self.rules = rules
@@ -78,6 +79,8 @@ final class Windows: Part {
         isFrontmost && owners[$0] == pid ? $0 : nil
       }
       app.focus(window, previous: previous)
+    case .unfocus:
+      emptyFocus.take()
     case .close(let window):
       app(of: window)?.close(window)
     case .quit(let pid):

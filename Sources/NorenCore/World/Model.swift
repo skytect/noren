@@ -33,6 +33,10 @@ public struct Model: Equatable, Sendable {
   /// window was still there: what macOS does when that window closes. Held for `FocusHold.lasts`;
   /// if the focused window is gone by then it was a close, and focus stays on this workspace
   public var heldFocus: FocusHold?
+  /// The window an app's own report took focus from, to another of its windows: if it closes
+  /// within `FocusHold.lasts`, that report was macOS falling back, and focus goes where niri sends
+  /// it from the closed window
+  public var leftFocus: FocusHold?
   /// Focus noren asked an app for, until the app reports it: activating an app brings its last key
   /// window forward first, and that report is not followed meanwhile
   public var askedFocus: FocusHold?
@@ -42,8 +46,9 @@ public struct Model: Equatable, Sendable {
   public var recent = RecentWindows()
   /// The recent windows switcher, while it is open
   public var switcher: Switcher?
-  /// The size each window was last asked to take, so each is asked once per change
-  public var requestedSizes: [WindowID: CGSize] = [:]
+  /// The size each window was last asked to take, and that ask's generation, so each is asked
+  /// once per change and an answer is known for the latest ask
+  public var requestedSizes: [WindowID: SizeRequest] = [:]
   /// Numbers size requests, so an app's answer to an older one is dropped
   public var sizeGeneration: UInt64 = 0
   /// The button or a finger is down
@@ -67,6 +72,12 @@ public struct Model: Equatable, Sendable {
   public var due: Double? {
     [heldFocus?.until, layout.dragHoldDue].compactMap { $0 }.min()
   }
+}
+
+/// A size asked of a window's app.
+public struct SizeRequest: Equatable, Sendable {
+  public var size: CGSize
+  public var generation: UInt64
 }
 
 /// Focus not settled yet: reported to a window on a workspace not shown and not followed yet, or
@@ -151,6 +162,9 @@ public struct Window: Equatable, Sendable, Identifiable {
   public var opened = false
   /// In the special workspace rather than any other
   public var special = false
+  /// The largest its app keeps it, learned when it stayed smaller than the tile it was asked to
+  /// fill: it is shown centred in its tile
+  public var maximumSize: CGSize?
   /// A terminal hidden while this window, opened from it, is open (swallowing); it comes back
   /// where this window is when this one closes
   public var swallowed: WindowID?

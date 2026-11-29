@@ -85,9 +85,12 @@ extension Workspace {
     return true
   }
 
-  /// Takes the floating window `window` to where its app or the person put it.
-  mutating func placeFloating(_ window: WindowID, at frame: CGRect) {
-    guard let index = floatingIndex(of: window) else { return }
+  /// Takes the floating window `window` to where its app or the person put it, unless it is still
+  /// gliding to where noren put it: the window server reports those moves a frame or two late.
+  mutating func placeFloating(_ window: WindowID, at frame: CGRect, now: Double) {
+    guard let index = floatingIndex(of: window),
+      floating[index].motion?.isSettled(at: now) ?? true
+    else { return }
     floating[index].frame = frame
   }
 
@@ -116,8 +119,9 @@ extension Workspace {
 
   // MARK: What apps keep
 
-  /// Records that the app shows `window` at `size` after being asked for its laid-out size: a
-  /// size larger than asked is the least the app keeps, and the tile is never laid out smaller.
+  /// Records that the app keeps `window` at `size` after answering the latest ask for its laid-out
+  /// size: a size larger than asked is the least the app keeps, and the tile is never laid out
+  /// smaller.
   mutating func observeSize(_ window: WindowID, _ size: CGSize, _ context: LayoutContext) {
     guard let c = columnIndex(of: window), let t = columns[c].index(of: window) else { return }
     let laidOut = columns[c].tileFrames(context.area)[t].size
@@ -152,13 +156,13 @@ extension Workspace {
     let area = context.area
     if !resize.edges.isDisjoint(with: [.left, .right]) {
       var dx = resize.edges.contains(.left) ? -delta.width : delta.width
-      if context.options.centering == .always { dx *= 2 }
+      if centering(context.options) == .always { dx *= 2 }
       let before = columns[c].resolvedWidth(area)
       columns[c].width = .fixed(max(resize.originalSize.width + dx, 1).rounded())
       columns[c].presetIndex = nil
       columns[c].isFullWidth = false
       if c == activeColumn {
-        if context.options.centering == .always {
+        if centering(context.options) == .always {
           view = .still(centredOffset(at: nil, column: c, area))
         } else if resize.edges.contains(.left) {
           view.shift(by: columns[c].resolvedWidth(area) - before)

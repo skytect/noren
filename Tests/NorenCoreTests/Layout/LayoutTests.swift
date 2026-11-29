@@ -457,3 +457,14 @@ extension Layout {
     #expect(after.displays[0].workspaces.map(\.windows) == [[1], [2], []])
   }
 }
+
+@Suite struct SingleColumnTests {
+  @Test func `a lone column sits in the middle when lone columns are centred`() {
+    var layout = Layout(
+      displays: [top], options: LayoutOptions(gaps: 10, centersSingleColumn: true))
+
+    layout.apply(.open(1), at: 0)
+
+    #expect(layout.frame(1)?.midX == 505)
+  }
+}

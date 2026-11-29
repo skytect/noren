@@ -30,6 +30,9 @@ final class HotKeys: Part {
   private var handler: EventHandlerRef?
   /// Programs a binding started, kept until they exit
   private var running: Set<Process> = []
+  /// The binding a held chord runs again at the key repeat rate, until its key comes up; one at a
+  /// time, as niri's, so a new press stops it
+  private var repeating: Timer?
 
   /// "nren": the signature noren's hotkeys are registered with
   private static let signature: OSType = 0x6e72_656e
@@ -76,6 +79,7 @@ final class HotKeys: Part {
 
   /// Registers `mode`'s chords in place of the current mode's.
   private func bind(_ mode: String) {
+    repeating?.invalidate()
     for ref in registered { UnregisterEventHotKey(ref) }
     registered = []
     bound = [:]
@@ -101,7 +105,25 @@ final class HotKeys: Part {
   }
 
   private func pressed(_ id: UInt32) {
-    if let binding = bound[id] { run(binding) }
+    guard let binding = bound[id] else { return }
+    repeating?.invalidate()
+    repeating = nil
+    run(binding)
+    guard binding.repeats else { return }
+    // Carbon tells of the press only, so the key's own state says when it is let go
+    let key = CGKeyCode(binding.chord.keyCode)
+    let timer = Timer(timeInterval: NSEvent.keyRepeatInterval, repeats: true) { [weak self] timer in
+      MainActor.assumeIsolated {
+        guard let self, CGEventSource.keyState(.combinedSessionState, key: key) else {
+          timer.invalidate()
+          return
+        }
+        self.run(binding)
+      }
+    }
+    timer.fireDate = Date(timeIntervalSinceNow: NSEvent.keyRepeatDelay)
+    RunLoop.main.add(timer, forMode: .common)
+    repeating = timer
   }
 
   /// Runs a wheel step's bindings; false to take the step from the app, and the axes it takes are

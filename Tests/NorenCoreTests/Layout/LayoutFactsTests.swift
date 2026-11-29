@@ -89,13 +89,27 @@ import Testing
     #expect(layout.frame(2, at: rest) == moved)
     #expect(layout.frame(2, at: 2 * rest) == moved)
   }
+
+  @Test func `a floating window the window server moves mid-switch keeps its place`() throws {
+    var layout = layout([.open(1), .open(2, float: dialog)])
+    let placed = try #require(layout.frame(2))
+    layout.apply(.focusWorkspace(1), at: rest)
+
+    // The window server keeps a window from going above the menu bar as it slides up and away
+    layout.apply(
+      .observe(2, frame: CGRect(origin: CGPoint(x: placed.minX, y: 25), size: placed.size)),
+      at: rest + 0.05)
+    layout.apply(.focusWorkspace(0), at: 2 * rest)
+
+    #expect(layout.frame(2, at: 4 * rest) == placed)
+  }
 }
 
 @Suite struct AppMinimumTests {
   @Test func `a tile whose app keeps it wider widens its column`() {
     var layout = layout([.open(1), .open(2), .focus(.left)])
 
-    layout.apply(.observe(1, frame: CGRect(x: 10, y: 10, width: 600, height: 780)), at: rest)
+    layout.apply(.kept(1, size: CGSize(width: 600, height: 780)), at: rest)
 
     #expect(layout.frame(1, at: 2 * rest)?.width == 600)
     #expect(layout.frame(2, at: 2 * rest)?.minX == 620)
@@ -106,22 +120,31 @@ import Testing
     let actual = CGRect(x: 10, y: 10, width: 600, height: 780)
 
     layout.apply(.observe(1, frame: actual), at: rest)
+    layout.apply(.kept(1, size: actual.size), at: rest)
 
     #expect(layout.frame(1, at: rest) == actual)
     #expect(layout.frame(2, at: rest)?.minX == 510)
   }
 
+  @Test func `a size the window server reports teaches no least size`() {
+    var layout = layout([.open(1), .open(2), .focus(.left)])
+
+    layout.apply(.observe(1, frame: CGRect(x: 10, y: 10, width: 600, height: 780)), at: rest)
+
+    #expect(layout.frame(1, at: 2 * rest)?.width == 490)
+  }
+
   @Test func `a tile shown at the size laid out sets no minimum`() {
     var layout = layout([.open(1), .open(2), .focus(.left)])
 
-    layout.apply(.observe(1, frame: CGRect(x: 10, y: 10, width: 490.5, height: 780)), at: rest)
+    layout.apply(.kept(1, size: CGSize(width: 490.5, height: 780)), at: rest)
 
     #expect(layout.frame(1, at: 2 * rest)?.width == 490)
   }
 
   @Test func `setting the width again asks the app afresh`() {
     var layout = layout([.open(1), .open(2), .focus(.left)])
-    layout.apply(.observe(1, frame: CGRect(x: 10, y: 10, width: 600, height: 780)), at: rest)
+    layout.apply(.kept(1, size: CGSize(width: 600, height: 780)), at: rest)
 
     layout.apply(.setWidth(.proportion(0.5)), at: rest)
 
@@ -131,7 +154,7 @@ import Testing
   @Test func `a tile whose app keeps it taller takes height from the tile beside it`() {
     var layout = layout([.open(1), .open(2), .consumeOrExpel(.left)])
 
-    layout.apply(.observe(2, frame: CGRect(x: 10, y: 405, width: 490, height: 500)), at: rest)
+    layout.apply(.kept(2, size: CGSize(width: 490, height: 500)), at: rest)
 
     #expect(layout.frame(2, at: 2 * rest)?.height == 500)
     #expect(layout.frame(1, at: 2 * rest)?.height == 270)

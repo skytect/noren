@@ -48,6 +48,9 @@ public struct LayoutConfig: Equatable, Sendable {
   public var displays: [String: ColumnWidth] = [:]
   /// Workspaces by name, top first, kept on every display even when empty
   public var workspaces: [String] = []
+  /// A lone column on a workspace sits in the middle of the display (niri's
+  /// `always-center-single-column`)
+  public var alwaysCenterSingleColumn = LayoutOptions().centersSingleColumn
 
   public init() {}
 }

@@ -35,6 +35,14 @@ public struct KeyBinding: Equatable, Sendable {
     self.action = action
     self.cooldown = cooldown
   }
+
+  /// Whether holding the chord runs the binding again at the system's key repeat: niri repeats a
+  /// held bind (src/input/mod.rs:779-805) but for close-window, which its default config stops.
+  /// Programs and noren's other commands run once a press.
+  public var repeats: Bool {
+    guard case .command(let words) = action, let name = words.first else { return false }
+    return Command.isAction(name) && name != "close-window"
+  }
 }
 
 /// Every mode's bindings, by mode name. The modes noren knows are the ones named here; "main" is

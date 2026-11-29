@@ -192,6 +192,10 @@ public struct Workspace: Equatable, Sendable {
     return columns.isEmpty ? nil : columns[activeColumn].activeWindow
   }
 
+  /// Whether its active column is fullscreen, so that column covers the bar (niri
+  /// `fullscreen_window_above_top_layer`, scrolling.rs:2992-3007).
+  public var showsFullscreen: Bool { !columns.isEmpty && columns[activeColumn].isFullscreen }
+
   func columnIndex(of window: WindowID) -> Int? { columns.firstIndex { $0.contains(window) } }
 
   // MARK: Geometry
@@ -262,13 +266,19 @@ public struct Workspace: Equatable, Sendable {
     return -(area.work.width - width) / 2 - area.work.minX
   }
 
+  /// How focus moves the view here: always centred while it has one column, if the options say so
+  /// (niri `is_centering_focused_column`, scrolling.rs:575-578).
+  func centering(_ options: LayoutOptions) -> Centering {
+    options.centersSingleColumn && columns.count <= 1 ? .always : options.centering
+  }
+
   /// The view offset that shows column `index` after focus came from `previous` (niri
   /// `compute_new_view_offset_for_column`, scrolling.rs:655-713).
   private func viewOffset(
     at targetX: Double?, column index: Int, from previous: Int?, _ context: LayoutContext
   ) -> Double {
     let area = context.area
-    switch context.options.centering {
+    switch centering(context.options) {
     case .always: return centredOffset(at: targetX, column: index, area)
     case .never: return fitOffset(at: targetX, column: index, area)
     case .onOverflow:
@@ -774,11 +784,11 @@ public struct Workspace: Equatable, Sendable {
       }
       let centre = work.width <= width ? x - leftStrut : x - (work.width - width) / 2 - leftStrut
       snaps.append((centre, index))
-      if context.options.centering == .always { continue }
+      if centering(context.options) == .always { continue }
       if index == 0 { leftmost = centre } else if index == last { rightmost = centre }
       let padding = min(max((work.width - width) / 2, 0), gaps)
       func overflows(_ neighbour: Double?) -> Bool {
-        guard context.options.centering == .onOverflow, let neighbour else { return false }
+        guard centering(context.options) == .onOverflow, let neighbour else { return false }
         return neighbour + 3 * gaps + width > work.width
       }
       if !overflows(index + 1 < columns.count ? widths[index + 1] : nil) {
@@ -792,7 +802,7 @@ public struct Workspace: Equatable, Sendable {
         if index == last { rightmost = right }
       }
     }
-    if context.options.centering != .always, let leftmost, let rightmost {
+    if centering(context.options) != .always, let leftmost, let rightmost {
       let low = min(leftmost, rightmost)
       let high = max(leftmost, rightmost)
       snaps.removeAll {
@@ -807,7 +817,7 @@ public struct Workspace: Equatable, Sendable {
   private func furthestVisibleColumn(
     from start: Int, snapX: Double, forward: Bool, _ context: LayoutContext
   ) -> Int {
-    guard context.options.centering != .always else { return start }
+    guard centering(context.options) != .always else { return start }
     let area = context.area
     let xs = columnXs(area)
     func padding(_ width: Double) -> Double {

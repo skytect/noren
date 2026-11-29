@@ -5,7 +5,7 @@
 import CoreGraphics
 
 /// When focusing a column moves the view to centre it (niri `CenterFocusedColumn`).
-public enum Centering: Equatable, Sendable, Codable {
+public enum Centering: Equatable, Sendable {
   /// Scroll only as far as needed to show the column.
   case never
   /// Always centre the focused column.
@@ -14,12 +14,14 @@ public enum Centering: Equatable, Sendable, Codable {
   case onOverflow
 }
 
-public struct LayoutOptions: Equatable, Sendable, Codable {
+public struct LayoutOptions: Equatable, Sendable {
   /// Points between columns, between tiles, and around the edges.
   public var gaps: Double
   /// The widths the width key steps through.
   public var presetWidths: [ColumnWidth]
   public var centering: Centering
+  /// A lone column is centred whatever `centering` says (niri `always-center-single-column`).
+  public var centersSingleColumn: Bool
   /// The view sliding and windows gliding.
   public var motion: SpringParameters
   /// A workspace switch.
@@ -31,12 +33,14 @@ public struct LayoutOptions: Equatable, Sendable, Codable {
       .proportion(1.0 / 3), .proportion(0.5), .proportion(2.0 / 3), .proportion(1),
     ],
     centering: Centering = .onOverflow,
+    centersSingleColumn: Bool = false,
     motion: SpringParameters = .view,
     workspaceMotion: SpringParameters = .workspace
   ) {
     self.gaps = gaps
     self.presetWidths = presetWidths
     self.centering = centering
+    self.centersSingleColumn = centersSingleColumn
     self.motion = motion
     self.workspaceMotion = workspaceMotion
   }
