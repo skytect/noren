@@ -37,6 +37,9 @@ final class Drag: Part {
   private enum Held {
     /// A press that passed on to the app
     case pressed
+    /// A press noren acted on at once, kept from every app to its release: a click reaching the
+    /// desktop would have macOS move every window aside to show it
+    case taken
     case moving
     case resizing(at: CGPoint)
     case swiping(PointerSwipe)
@@ -109,6 +112,7 @@ final class Drag: Part {
       if type == .leftMouseDown, keys.isEmpty, window(at: point) == nil,
         let tab = world.tab(at: point)
       {
+        held = .taken
         world.send(.focusWindow(tab))
         return false
       }
@@ -160,6 +164,8 @@ final class Drag: Part {
         held = .scrolling(from: point)
         world.handle(.gesture(.viewMoved(delta: last.x - point.x, time: now)))
         return false
+      case .taken:
+        return false
       case .pressed:
         // A window the World follows under this press is dragged by its title bar: the window
         // server reports only its first few moves, so the World follows the pointer from here
@@ -175,7 +181,7 @@ final class Drag: Part {
       switch held {
       case .swiping: return true
       case .pressed, nil: passed = true
-      case .moving, .resizing, .scrolling: passed = false
+      case .taken, .moving, .resizing, .scrolling: passed = false
       }
       end()
       return passed
@@ -207,7 +213,7 @@ final class Drag: Part {
     case .resizing: world.handle(.gesture(.resizeEnded))
     case .swiping(let swipe): for gesture in swipe.end() { world.handle(.gesture(gesture)) }
     case .scrolling: world.handle(.gesture(.viewEnded))
-    case nil: break
+    case .taken, nil: break
     }
     held = nil
     if gap != nil {
