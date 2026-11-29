@@ -1,5 +1,5 @@
 // What noren learns from AeroSpace's own config, so the same fact is not written twice: which apps
-// float, and which keys close a window.
+// float, which keys close a window, and the gaps between tiles.
 import TOMLDecoder
 
 /// The facts noren reads from AeroSpace's config file.
@@ -10,6 +10,14 @@ public struct AeroSpaceConfigFacts: Equatable, Sendable {
   public let floatingApps: Set<String>
   /// The bindings, in any mode, whose commands include `close`, or run `noren close`.
   public let closeBindings: Set<String>
+  /// The gap between tiles side by side (`gaps.inner.horizontal`) and one above the other
+  /// (`gaps.inner.vertical`), in points. A per-monitor list counts by its default, its last entry.
+  public let innerGaps: (horizontal: Double, vertical: Double)
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.floatingApps == rhs.floatingApps && lhs.closeBindings == rhs.closeBindings
+      && lhs.innerGaps == rhs.innerGaps
+  }
 
   /// The facts in AeroSpace's config `toml`.
   public init(toml: String) throws(ConfigError) {
@@ -30,6 +38,8 @@ public struct AeroSpaceConfigFacts: Equatable, Sendable {
       config.modes.values.flatMap { mode in
         mode.bindings.filter { $0.value.contains(where: closes) }.keys
       })
+    let inner = config.gaps?.inner
+    innerGaps = (inner?.horizontal?.value ?? 0, inner?.vertical?.value ?? 0)
   }
 }
 
@@ -105,17 +115,72 @@ private struct AeroSpaceConfig: Decodable {
     }
   }
 
+  /// A gap: points, or a per-monitor list whose last entry, plain points, is the default
+  struct Gap: Decodable {
+    let value: Double
+
+    init(from decoder: any Decoder) throws {
+      if let points = Points(try? decoder.singleValueContainer()) {
+        value = points.value
+        return
+      }
+      var container = try decoder.unkeyedContainer()
+      var last: Double?
+      while !container.isAtEnd {
+        let entry = try container.decode(Entry.self)
+        if let points = entry.points { last = points }
+      }
+      value = last ?? 0
+    }
+
+    /// Whole or fractional points
+    private struct Points {
+      let value: Double
+
+      init?(_ container: (any SingleValueDecodingContainer)?) {
+        if let whole = try? container?.decode(Int.self) {
+          value = Double(whole)
+        } else if let points = try? container?.decode(Double.self) {
+          value = points
+        } else {
+          return nil
+        }
+      }
+    }
+
+    /// A list entry: points, or a per-monitor table, passed over
+    private struct Entry: Decodable {
+      let points: Double?
+
+      init(from decoder: any Decoder) throws {
+        points = Points(try? decoder.singleValueContainer())?.value
+      }
+    }
+  }
+
+  struct Gaps: Decodable {
+    struct Inner: Decodable {
+      let horizontal: Gap?
+      let vertical: Gap?
+    }
+
+    let inner: Inner?
+  }
+
   enum CodingKeys: String, CodingKey {
     case onWindowDetected = "on-window-detected"
     case modes = "mode"
+    case gaps
   }
 
   let onWindowDetected: [Rule]
   let modes: [String: Mode]
+  let gaps: Gaps?
 
   init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     onWindowDetected = try container.decodeIfPresent([Rule].self, forKey: .onWindowDetected) ?? []
     modes = try container.decodeIfPresent([String: Mode].self, forKey: .modes) ?? [:]
+    gaps = try container.decodeIfPresent(Gaps.self, forKey: .gaps)
   }
 }

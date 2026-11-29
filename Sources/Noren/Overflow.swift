@@ -43,6 +43,16 @@ final class Overflow: Part {
     switch event {
     case .connected:
       fit.reconnected()
+      Task {
+        do {
+          let gaps = try await aeroSpace.configFacts().innerGaps
+          fit.gaps = [.width: gaps.horizontal, .height: gaps.vertical]
+        } catch {
+          log.error("could not read AeroSpace's gaps: \(error, privacy: .public)")
+        }
+        look()
+      }
+      return
     case .layoutChanged:
       break
     default:

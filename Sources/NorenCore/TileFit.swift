@@ -34,8 +34,10 @@ public struct TileFit: Sendable {
 
   /// Each window's least width and height known, by window server id
   private var least: [UInt32: [TileSpill.Axis: CGFloat]] = [:]
-  /// The gap between tiles along each axis on each workspace, as last seen
-  private var gaps: [String: [TileSpill.Axis: CGFloat]] = [:]
+  /// The gap between tiles along each axis: AeroSpace's config's inner gaps (AeroSpaceConfigFacts).
+  /// Not read from the tiles: the rects of a layout under way overlap or leave holes, and a gap
+  /// read from them made every container on a workspace seem too small for good.
+  public var gaps: [TileSpill.Axis: CGFloat] = [:]
   /// The containers noren made accordions
   private var made: [Made] = []
   /// The containers the person set back to tiles after noren made them accordions, by the window
@@ -85,7 +87,7 @@ public struct TileFit: Sendable {
   /// window as AeroSpace lists them now (`--all`). Call applied(_:) for each one carried out.
   public mutating func changes(for windows: [ListedWindow]) -> [Change] {
     learn(from: windows)
-    let tree = Tree(windows, gaps: &gaps)
+    let tree = Tree(windows, gaps: gaps)
     deciding = [:]
     var changes: [Change] = []
     var stillMade: [Made] = []
@@ -195,10 +197,10 @@ private struct Tree {
   private let containersIn: [Path: [Path]]
   /// Each container's workspace, and whether it is on a screen
   private let workspaceOf: [Path: (name: String, isVisible: Bool)]
-  /// The gaps on each workspace
-  private let gaps: [String: [TileSpill.Axis: CGFloat]]
+  /// The gap between tiles along each axis
+  private let gaps: [TileSpill.Axis: CGFloat]
 
-  init(_ windows: [ListedWindow], gaps: inout [String: [TileSpill.Axis: CGFloat]]) {
+  init(_ windows: [ListedWindow], gaps: [TileSpill.Axis: CGFloat]) {
     var windowsIn: [Path: [ListedWindow]] = [:]
     var containersIn: [Path: Set<Path>] = [:]
     var workspaceOf: [Path: (name: String, isVisible: Bool)] = [:]
@@ -217,19 +219,6 @@ private struct Tree {
     self.windowsIn = windowsIn
     self.containersIn = containersIn.mapValues(Array.init)
     self.workspaceOf = workspaceOf
-    // A gap is seen in tiles with more than one child: what their extents leave of the container's
-    for container in containers {
-      guard let (workspace, _) = workspaceOf[container], let step = container.last,
-        let axis = Self.axis(of: step), step.layout.hasSuffix("_tiles")
-      else { continue }
-      let children =
-        (windowsIn[container] ?? []).compactMap(\.treePath.last?.rect)
-        + (containersIn[container] ?? []).compactMap(\.last?.rect)
-      guard children.count > 1 else { continue }
-      let left =
-        TileFit.extent(step.rect, axis) - children.map { TileFit.extent($0, axis) }.reduce(0, +)
-      gaps[workspace, default: [:]][axis] = max(0, left / CGFloat(children.count - 1))
-    }
     self.gaps = gaps
   }
 
@@ -287,7 +276,7 @@ private struct Tree {
         need($0, along: axis, asTiles: $0.last?.layout.hasSuffix("_tiles") ?? false, least: least)
       }
     guard asTiles, Self.axis(of: step) == axis else { return children.max() ?? 0 }
-    let gap = workspaceOf[container].flatMap { gaps[$0.name]?[axis] } ?? 0
+    let gap = gaps[axis] ?? 0
     return children.reduce(0, +) + gap * CGFloat(max(0, children.count - 1))
   }
 

@@ -44,6 +44,17 @@ import Testing
     #expect(facts.closeBindings == ["alt-q", "alt-shift-q", "q", "ctrl-q", "ctrl-shift-q"])
   }
 
+  @Test func `the inner gaps are the config's, a per-monitor list by its default`() throws {
+    let facts = try AeroSpaceConfigFacts(
+      toml: """
+        [gaps]
+        inner.horizontal = 12
+        inner.vertical = [{ monitor.main = 20 }, 8]
+        """)
+
+    #expect(facts.innerGaps == (horizontal: 12, vertical: 8))
+  }
+
   @Test func `a config without rules or modes has no facts`() throws {
     let facts = try AeroSpaceConfigFacts(toml: "start-at-login = true")
 

@@ -22,6 +22,13 @@ import Testing
         asked: tile.size, taken: CGSize(width: width ?? tile.width, height: tile.height)))
   }
 
+  /// A fit with the 5-point gaps the rows here are laid out with, as AeroSpace's config gives them
+  func fitWithGaps() -> TileFit {
+    var fit = TileFit()
+    fit.gaps = [.width: 5, .height: 5]
+    return fit
+  }
+
   /// The row of three windows whose apps kept each 400 wide: 1210 points of windows and gaps
   var crowded: [ListedWindow] {
     (1...3).map { window(UInt32($0), under: [row], at: tiles[$0 - 1], tookWidth: 400) }
@@ -36,14 +43,14 @@ import Testing
   }
 
   @Test func `a row whose apps keep its windows too wide to fit becomes an accordion`() {
-    var fit = TileFit()
+    var fit = fitWithGaps()
 
     #expect(fit.changes(for: crowded) == [.accordion(window: 1)])
   }
 
   @Test func `a row with one window kept wider than its tile, the rest fitting, is left as tiles`()
   {
-    var fit = TileFit()
+    var fit = fitWithGaps()
     let windows = [
       window(1, under: [row], at: tiles[0], tookWidth: 400),
       window(2, under: [row], at: tiles[1]),
@@ -54,7 +61,7 @@ import Testing
   }
 
   @Test func `an accordion noren made goes back to tiles once its windows fit`() {
-    var fit = TileFit()
+    var fit = fitWithGaps()
     fit.applied(fit.changes(for: crowded)[0])
     #expect(fit.changes(for: accordion([1, 2, 3])) == [])
 
@@ -64,7 +71,7 @@ import Testing
   }
 
   @Test func `an accordion noren made before it started again still goes back to tiles`() {
-    var before = TileFit()
+    var before = fitWithGaps()
     before.applied(before.changes(for: crowded)[0])
     var fit = TileFit(kept: before.kept)
 
@@ -74,7 +81,7 @@ import Testing
   }
 
   @Test func `a row the person set back to tiles before noren started again stays tiles`() {
-    var before = TileFit()
+    var before = fitWithGaps()
     before.applied(before.changes(for: crowded)[0])
     _ = before.changes(for: crowded)
     var fit = TileFit(kept: before.kept)
@@ -82,15 +89,29 @@ import Testing
     #expect(fit.changes(for: crowded) == [])
   }
 
+  @Test
+  func `tiles read mid-layout, with a hole between them, do not make the next row overflow`() {
+    var fit = fitWithGaps()
+    // One window just left: the two others still have their old places, a hole between them
+    let midLayout = [
+      window(1, under: [row], at: CGRect(x: 0, y: 0, width: 100, height: 800)),
+      window(2, under: [row], at: CGRect(x: 900, y: 0, width: 100, height: 800)),
+    ]
+    _ = fit.changes(for: midLayout)
+    let laidOut = (1...3).map { window(UInt32($0), under: [row], at: tiles[$0 - 1]) }
+
+    #expect(fit.changes(for: laidOut) == [])
+  }
+
   @Test func `an accordion the person made is never set back to tiles`() {
-    var fit = TileFit()
+    var fit = fitWithGaps()
     _ = fit.changes(for: crowded)
 
     #expect(fit.changes(for: accordion([1, 2])) == [])
   }
 
   @Test func `a row the person set back to tiles stays tiles until a window joins it`() {
-    var fit = TileFit()
+    var fit = fitWithGaps()
     fit.applied(fit.changes(for: crowded)[0])
     _ = fit.changes(for: accordion([1, 2, 3]))
     #expect(fit.changes(for: crowded) == [])
@@ -105,7 +126,7 @@ import Testing
 
   @Test func `the innermost container that cannot fit becomes an accordion, not the one around it`()
   {
-    var fit = TileFit()
+    var fit = fitWithGaps()
     let column = ListedWindow.TreeStep("v_tiles", CGRect(x: 505, y: 0, width: 495, height: 800))
     let inner = ListedWindow.TreeStep("h_tiles", CGRect(x: 505, y: 405, width: 495, height: 395))
     let windows = [
@@ -123,7 +144,7 @@ import Testing
   }
 
   @Test func `a column whose apps keep its windows too tall to fit becomes an accordion`() {
-    var fit = TileFit()
+    var fit = fitWithGaps()
     let column = ListedWindow.TreeStep("v_tiles", CGRect(x: 0, y: 0, width: 1000, height: 800))
     let windows = [0, 405].enumerated().map { index, y in
       ListedWindow(
@@ -138,7 +159,7 @@ import Testing
   }
 
   @Test func `a workspace that is not on screen is left alone`() {
-    var fit = TileFit()
+    var fit = fitWithGaps()
     let hidden = (1...3).map {
       window(
         UInt32($0), under: [row], at: tiles[$0 - 1], tookWidth: 400, workspace: "2", visible: false)
@@ -148,7 +169,7 @@ import Testing
   }
 
   @Test func `an app that later takes less than it kept counts as fitting`() {
-    var fit = TileFit()
+    var fit = fitWithGaps()
     fit.applied(fit.changes(for: crowded)[0])
     let shrunk = accordion([1, 2, 3]).map { listed in
       ListedWindow(
@@ -167,7 +188,7 @@ import Testing
   func
     `an accordion noren made that comes back as tiles after AeroSpace starts again is made again`()
   {
-    var fit = TileFit()
+    var fit = fitWithGaps()
     fit.applied(fit.changes(for: crowded)[0])
 
     fit.reconnected()
