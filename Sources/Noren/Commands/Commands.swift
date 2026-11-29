@@ -20,6 +20,10 @@
 //                               there
 //   noren workspace next|prev [move]  the next or previous workspace with windows on the focused
 //                               screen; with move, the focused window goes along
+//   noren expect APP-ID         says the app (a bundle id) was just asked for a new window: its
+//                               next window stays on the workspace in use and takes focus, as one
+//                               opened by a key, however long the app takes (a key binding runs it
+//                               before asking the app)
 //   noren resize ARROW [POINTS]  moves the edge between the focused window and its neighbour the
 //                               way ARROW (left, right, up, down) points, by POINTS (20)
 //   noren keys                  the running AeroSpace's bindings, as a cheat sheet
@@ -43,6 +47,7 @@ enum Commands {
            noren hints
            noren overview
            noren workspace next|prev [move]
+           noren expect APP-ID
            noren keys
            noren close
            noren wallpaper make OUT.heic HH:MM=IMAGE...
@@ -59,7 +64,7 @@ enum Commands {
     case "keys": Keys.run(arguments)
     case "close": Close.run(arguments)
     case "wallpaper": WallpaperCommand.run(arguments)
-    case "special", "pin", "hints", "overview", "workspace": post([name] + arguments)
+    case "special", "pin", "hints", "overview", "workspace", "expect": post([name] + arguments)
     default: fail(usage, status: 2)
     }
   }

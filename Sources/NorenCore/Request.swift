@@ -18,6 +18,9 @@ public enum Request: Equatable, Sendable {
   /// Goes to the next workspace with windows on the focused screen, or the one before; carrying
   /// the focused window along, and then also to the first empty workspace after the last used one
   case stepWorkspace(forward: Bool, carrying: Bool)
+  /// The app (a bundle id) was just asked for a new window, by a key that opens one: its next
+  /// window is the person's, however long the app takes to open it (ExpectedWindows)
+  case expectWindow(app: String)
 
   /// The distributed notification a request travels as, its words as the object
   public static let notification = "local.noren.request"
@@ -34,6 +37,8 @@ public enum Request: Equatable, Sendable {
     case ["workspace", "prev"]: self = .stepWorkspace(forward: false, carrying: false)
     case ["workspace", "next", "move"]: self = .stepWorkspace(forward: true, carrying: true)
     case ["workspace", "prev", "move"]: self = .stepWorkspace(forward: false, carrying: true)
+    case let words where words.count == 2 && words[0] == "expect" && !words[1].isEmpty:
+      self = .expectWindow(app: words[1])
     default: return nil
     }
   }
@@ -48,6 +53,7 @@ public enum Request: Equatable, Sendable {
     case .toggleOverview: ["overview"]
     case .stepWorkspace(let forward, let carrying):
       ["workspace", forward ? "next" : "prev"] + (carrying ? ["move"] : [])
+    case .expectWindow(let app): ["expect", app]
     }
   }
 }

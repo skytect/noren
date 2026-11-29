@@ -13,16 +13,22 @@ import Testing
     #expect(
       Request(arguments: ["workspace", "next", "move"])
         == .stepWorkspace(forward: true, carrying: true))
+    #expect(
+      Request(arguments: ["expect", "dev.example.browser"])
+        == .expectWindow(app: "dev.example.browser"))
   }
 
   @Test func `words that name no request are none`() {
     #expect(Request(arguments: ["special", "hide"]) == nil)
     #expect(Request(arguments: []) == nil)
+    #expect(Request(arguments: ["expect"]) == nil)
   }
 
   @Test func `a request travels as the words that make it`() {
     #expect(Request(arguments: Request.sendToSpecial.arguments) == .sendToSpecial)
     let step = Request.stepWorkspace(forward: true, carrying: true)
     #expect(Request(arguments: step.arguments) == step)
+    let expect = Request.expectWindow(app: "dev.example.browser")
+    #expect(Request(arguments: expect.arguments) == expect)
   }
 }

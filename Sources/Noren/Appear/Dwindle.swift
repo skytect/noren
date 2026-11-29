@@ -10,7 +10,10 @@
 //
 // With placement on (UsualWorkspace), a window its app opened by itself, no key pressed or button
 // clicked just before, goes first to the workspace holding most of the app's other windows,
-// unnested, and the focused workspace stays.
+// unnested, and the focused workspace stays. A window `noren expect` said a key asked for
+// (ExpectedWindows) is the person's however late it comes, and takes focus once nested: the key
+// asked the app for it without bringing the app to the front, which would focus its old window,
+// on another workspace, as the new one appears.
 //
 // One new window at a time: windows that open together (an app restoring several) each see the
 // layout the one before left.
@@ -49,6 +52,8 @@ final class Dwindle: Part {
   /// The terminals whose windows a window their process started swallows (bundle ids)
   private let terminals: Set<String>
   private let swallow: Swallow
+  /// The apps a key just asked for a window
+  private var expected = ExpectedWindows()
 
   init(
     aeroSpace: AeroSpaceClient, places: Bool, terminals: Set<String>,
@@ -72,16 +77,37 @@ final class Dwindle: Part {
     case .focusChanged: releaseSwallowed()
     default: break
     }
-    guard case .windowDetected(let window, _, _, _) = event else { return }
+    guard case .windowDetected(let window, _, let app, _) = event else { return }
     // Asked now: the window opened a moment ago, and the windows before it may take a while
-    let appOpened = places && !Self.personActed()
+    let asked = app.map { expected.take($0, at: Self.now()) } ?? false
+    let appOpened = places && !asked && !Self.personActed()
     let detected = ContinuousClock.now
     following = Task { [previous = following] in
       await previous?.value
       await nest(window, appOpened: appOpened)
+      if asked { await focus(window) }
       log.notice(
         "window \(window) placed \(detected.duration(to: .now), privacy: .public) after detected")
     }
+  }
+
+  func handle(_ request: Request) {
+    guard case .expectWindow(let app) = request else { return }
+    expected.expect(app, at: Self.now())
+  }
+
+  /// Focuses `window` (an AeroSpace window id), bringing its app to the front
+  private func focus(_ window: UInt32) async {
+    do {
+      _ = try await aeroSpace.run(["focus", "--window-id", String(window)])
+    } catch {
+      log.error("could not focus window \(window): \(error, privacy: .public)")
+    }
+  }
+
+  /// Seconds since boot, for ExpectedWindows
+  private static func now() -> Double {
+    ProcessInfo.processInfo.systemUptime
   }
 
   private func releaseSwallowed() {
