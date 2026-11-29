@@ -156,6 +156,7 @@ extension Workspace {
       let before = columns[c].resolvedWidth(area)
       columns[c].width = .fixed(max(resize.originalSize.width + dx, 1).rounded())
       columns[c].presetIndex = nil
+      columns[c].isFullWidth = false
       if c == activeColumn {
         if context.options.centering == .always {
           view = .still(centredOffset(at: nil, column: c, area))

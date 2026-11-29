@@ -402,8 +402,7 @@ extension Model {
     case .moveBegan(let window, let point): layout.apply(.beginMove(window, at: point), at: now)
     case .moveTracked(let point, let time): layout.trackMove(to: point, at: time)
     case .moveEnded: layout.apply(.endMove, at: now)
-    case .resizeBegan(let window, let edges):
-      layout.apply(.beginResize(window, edges: edges), at: now)
+    case .resizeBegan(let window, let edges): beginResize(window, edges: edges, now: now)
     case .resizeTracked(let delta, let time): layout.trackResize(by: delta, at: time)
     case .resizeEnded: layout.apply(.endResize, at: now)
     case .pressed(let point): press = Press(point: point)
@@ -414,6 +413,31 @@ extension Model {
   }
 
   // MARK: Dragging
+
+  /// Begins dragging `edges` of `window`, unless it is the second press on those edges in a double
+  /// click: then a left or right edge toggles the column's full width, and a top or bottom edge
+  /// gives the window an automatic height again, as niri does (src/input/mod.rs:3446-3480). A
+  /// floating window has neither, and a third press begins a drag.
+  private mutating func beginResize(_ window: WindowID, edges: ResizeEdges, now: Double) {
+    let last = lastResize
+    lastResize = isFloating(window) ? nil : ResizeStart(window: window, edges: edges, time: now)
+    guard let last, lastResize != nil, last.window == window,
+      now - last.time <= ResizeStart.doubleClick
+    else {
+      layout.apply(.beginResize(window, edges: edges), at: now)
+      return
+    }
+    lastResize = nil
+    let both = edges.intersection(last.edges)
+    if !both.isDisjoint(with: [.left, .right]) {
+      layout.apply(.activate(window), at: now)
+      layout.apply(.toggleFullWidth, at: now)
+    }
+    if !both.isDisjoint(with: [.top, .bottom]) {
+      layout.apply(.activate(window), at: now)
+      layout.apply(.resetHeight, at: now)
+    }
+  }
 
   /// Follows a move the window server made of a window held by a press: its title bar is
   /// dragged, so the Layout moves it as niri's interactive move does, the pointer where the press

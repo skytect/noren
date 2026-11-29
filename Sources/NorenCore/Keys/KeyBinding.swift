@@ -9,6 +9,11 @@
 //   [[keys.main]]
 //   key = "ctrl-enter"
 //   run = ["open", "-a", "Terminal"]     # a program and its arguments, run as they are
+//
+//   [[keys.main]]
+//   key = "ctrl-wheelScrollDown"         # a step of the mouse wheel
+//   command = "focus-workspace-down"
+//   cooldown-ms = 150                    # runs at most once in this long (niri's cooldown-ms)
 
 /// What a binding does.
 public enum KeyAction: Equatable, Sendable {
@@ -22,10 +27,13 @@ public enum KeyAction: Equatable, Sendable {
 public struct KeyBinding: Equatable, Sendable {
   public let chord: KeyChord
   public let action: KeyAction
+  /// Once run, the binding does nothing for this long, in seconds (niri `cooldown-ms`)
+  public let cooldown: Double?
 
-  public init(chord: KeyChord, action: KeyAction) {
+  public init(chord: KeyChord, action: KeyAction, cooldown: Double? = nil) {
     self.chord = chord
     self.action = action
+    self.cooldown = cooldown
   }
 }
 

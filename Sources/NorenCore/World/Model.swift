@@ -53,6 +53,9 @@ public struct Model: Equatable, Sendable {
   /// What windows not seen yet carried when noren last ran (WindowMarks), given back as each
   /// appears
   var pendingMarks: [WindowID: WindowMarks] = [:]
+  /// The last edge drag begun on a tile, for a second within `ResizeStart.doubleClick` to make a
+  /// double click on the edge
+  var lastResize: ResizeStart?
 
   public init(layout: Layout) {
     self.layout = layout
@@ -96,6 +99,16 @@ extension Model {
   public var marks: [WindowID: WindowMarks] {
     pendingMarks.merging(windows.mapValues(WindowMarks.init)) { $1 }.filter { !$0.value.isEmpty }
   }
+}
+
+/// An edge drag begun on a tile.
+struct ResizeStart: Equatable, Sendable {
+  /// How soon a second drag on the same edges must begin to make a double click (niri
+  /// `DOUBLE_CLICK_TIME`, src/input/mod.rs:81)
+  static let doubleClick = 0.4
+  var window: WindowID
+  var edges: ResizeEdges
+  var time: Double
 }
 
 /// The mouse's left button or a finger, held down.

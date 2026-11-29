@@ -11,37 +11,34 @@
 // resize_on_border does. Over a gap the pointer is a resize arrow. Only the app under the pointer
 // may set the cursor, the desktop here, unless the window server lets noren's connection set it in
 // the background (SkyLight's SetsCursorInBackground, which other window managers set for the same).
+// Either edge drag pressed twice quickly is niri's double click on an edge (Reduce.swift): a side
+// edge toggles the column's full width, a top or bottom edge resets the window's height.
+//
+// The modifier held with the middle button (the wheel) drags the view sideways or switches
+// workspaces up and down, on the display under the pointer, as niri does (PointerSwipe).
 //
 // A press with the modifier never reaches the app under it (with Ctrl: no right-click). The window
 // is never moved here: the World places it under the pointer and the Dock moves it, as every
-// window.
-//
-// Needs Accessibility, to change events. An active tap whose process loses that grant can hold
-// every click on the screen, so the tap runs only while the grant is there: it is looked at every
-// grantCheckInterval, and the tap removed when it is gone and made again when it is back. The
-// com.apple.accessibility.api notification does not replace the timer: it is not posted when an
-// app's row is removed, and on a first grant it can arrive before the grant is committed.
+// window. The events come through noren's one event tap (EventTap), which needs Accessibility.
 import AppKit
 import NorenCore
 import QuartzCore
-import os
 
 final class Drag: Part {
-  private static let grantCheckInterval: TimeInterval = 2
-
   private enum Held {
     /// A press that passed on to the app
     case pressed
     case moving
     case resizing(at: CGPoint)
+    case swiping(PointerSwipe)
   }
 
-  private let log = Logger(subsystem: "local.noren", category: "drag")
+  /// The middle button's number in CGEvent's mouseEventButtonNumber
+  private static let middleButton: Int64 = 2
+
   private let world: World
   /// The key held for a drag
   private let modifier: CGEventFlags
-  /// nil while there is no tap
-  private var tap: (port: CFMachPort, source: CFRunLoopSource)?
   private var held: Held?
   /// The gap being dragged, for its cursor; nil while none is
   private var gap: GapHit?
@@ -49,7 +46,7 @@ final class Drag: Part {
   private var cursorSet = false
   private let hint = InsertHintPanel()
 
-  init(config: DragConfig, world: World) {
+  init(config: DragConfig, world: World, tap: EventTap) {
     self.world = world
     modifier =
       switch config.modifier {
@@ -57,6 +54,11 @@ final class Drag: Part {
       case .ctrl: .maskControl
       case .cmd: .maskCommand
       }
+    tap.add(
+      [
+        .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged,
+        .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp,
+      ], stopped: { [unowned self] in end() }, follow: { [unowned self] in handle($0, $1) })
   }
 
   func start() {
@@ -64,66 +66,9 @@ final class Drag: Part {
     NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [unowned self] _ in
       hover(at: CGEvent(source: nil)?.location ?? .zero)
     }
-    // Asks once (the system prompt); the later looks take no options: an empty dictionary there
-    // crashed in AXIsProcessTrustedWithOptions. The key is kAXTrustedCheckOptionPrompt's value:
-    // Swift 6 reads that C global as shared mutable state.
-    let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-    if AXIsProcessTrustedWithOptions(prompt) {
-      startTap()
-    } else {
-      log.info("no Accessibility permission yet: dragging windows starts once it is granted")
-    }
-    let timer = Timer(timeInterval: Self.grantCheckInterval, repeats: true) { [unowned self] _ in
-      MainActor.assumeIsolated { grantMayHaveChanged() }
-    }
-    RunLoop.main.add(timer, forMode: .common)
     // Each frame: the hint moves with the view while a held edge scrolls it
     world.onFrame { [unowned self] model, now in hint.show(model.layout.insertHint(at: now)?.frame)
     }
-  }
-
-  private func grantMayHaveChanged() {
-    let granted = AXIsProcessTrusted()
-    if granted, tap == nil { startTap() }
-    if !granted, tap != nil { stopTap() }
-  }
-
-  private func startTap() {
-    let types: [CGEventType] = [
-      .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged,
-      .rightMouseUp,
-    ]
-    let mask = types.reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
-    guard
-      let port = CGEvent.tapCreate(
-        tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
-        eventsOfInterest: mask,
-        callback: { _, type, event, drag in
-          // The tap's source is on the main run loop
-          let passed = MainActor.assumeIsolated {
-            Unmanaged<Drag>.fromOpaque(drag!).takeUnretainedValue().handle(type, event)
-          }
-          return passed ? Unmanaged.passUnretained(event) : nil
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-    else {
-      log.error("could not create the event tap; dragging windows is off")
-      return
-    }
-    let source = CFMachPortCreateRunLoopSource(nil, port, 0)!
-    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-    CGEvent.tapEnable(tap: port, enable: true)
-    tap = (port, source)
-    log.info("dragging windows on")
-  }
-
-  private func stopTap() {
-    guard let tap else { return }
-    CGEvent.tapEnable(tap: tap.port, enable: false)
-    CFRunLoopRemoveSource(CFRunLoopGetMain(), tap.source, .commonModes)
-    CFMachPortInvalidate(tap.port)
-    self.tap = nil
-    end()
-    log.info("Accessibility permission gone: dragging windows off until it is back")
   }
 
   /// Follows `event`; false to take it from the app under the pointer.
@@ -131,9 +76,25 @@ final class Drag: Part {
     let point = event.location
     let now = CACurrentMediaTime()
     switch type {
-    case .tapDisabledByTimeout, .tapDisabledByUserInput:
-      if let tap { CGEvent.tapEnable(tap: tap.port, enable: true) }
-      return true
+    case .otherMouseDown:
+      guard event.getIntegerValueField(.mouseEventButtonNumber) == Self.middleButton,
+        event.flags.intersection([.maskControl, .maskAlternate, .maskCommand]) == modifier
+      else { return true }
+      end()
+      world.send(.layout(.focusDisplayContaining(point)))
+      let layout = world.model.layout
+      guard layout.displays.indices.contains(layout.focusedDisplay) else { return true }
+      held = .swiping(PointerSwipe(at: point, on: layout.displays[layout.focusedDisplay]))
+      return false
+    case .otherMouseDragged:
+      guard case .swiping(var swipe) = held else { return true }
+      for gesture in swipe.follow(to: point, time: now) { world.handle(.gesture(gesture)) }
+      held = .swiping(swipe)
+      return false
+    case .otherMouseUp:
+      guard case .swiping = held else { return true }
+      end()
+      return false
     case .leftMouseDown, .rightMouseDown:
       end()
       let keys = event.flags.intersection([.maskControl, .maskAlternate, .maskCommand])
@@ -179,6 +140,8 @@ final class Drag: Part {
         world.handle(.gesture(.resizeTracked(by: delta, time: now)))
         if let gap { showCursor(for: gap) }
         return false
+      case .swiping:
+        return true
       case .pressed:
         // A window the World follows under this press is dragged by its title bar: the window
         // server reports only its first few moves, so the World follows the pointer from here
@@ -192,6 +155,7 @@ final class Drag: Part {
     case .leftMouseUp, .rightMouseUp:
       let passed: Bool
       switch held {
+      case .swiping: return true
       case .pressed, nil: passed = true
       case .moving, .resizing: passed = false
       }
@@ -208,6 +172,7 @@ final class Drag: Part {
     case .pressed: world.handle(.gesture(.released))
     case .moving: world.handle(.gesture(.moveEnded))
     case .resizing: world.handle(.gesture(.resizeEnded))
+    case .swiping(let swipe): for gesture in swipe.end() { world.handle(.gesture(gesture)) }
     case nil: break
     }
     held = nil

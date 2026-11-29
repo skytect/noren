@@ -380,7 +380,7 @@ public struct Workspace: Equatable, Sendable {
   )
     -> (Tile, ColumnWidth)
   {
-    let width = columns[columnIndex].width
+    let width = columns[columnIndex].shownWidth
     if columns[columnIndex].tiles.count == 1 {
       let column = removeColumn(columnIndex, context)
       return (column.tiles[0], width)
@@ -557,7 +557,16 @@ public struct Workspace: Equatable, Sendable {
     guard !columns.isEmpty else { return }
     columns[activeColumn].forgetWidthFloors()
     columns[activeColumn].width = width
+    columns[activeColumn].isFullWidth = false
     columns[activeColumn].presetIndex = context.options.presetWidths.firstIndex(of: width)
+    revealActiveColumn(context)
+  }
+
+  /// niri `toggle_full_width`, scrolling.rs:5045-5053.
+  mutating func toggleFullWidth(_ context: LayoutContext) {
+    guard !columns.isEmpty else { return }
+    columns[activeColumn].forgetWidthFloors()
+    columns[activeColumn].isFullWidth.toggle()
     revealActiveColumn(context)
   }
 
@@ -567,10 +576,9 @@ public struct Workspace: Equatable, Sendable {
       height, ofTile: columns[activeColumn].activeTile, context.area)
   }
 
-  /// niri `reset_window_height`, scrolling.rs:2761-2783 and 5183-5196.
   mutating func resetHeight() {
     guard !columns.isEmpty else { return }
-    columns[activeColumn].resetHeight()
+    columns[activeColumn].resetHeight(ofTile: columns[activeColumn].activeTile)
   }
 
   /// niri `toggle_column_tabbed_display`, scrolling.rs:2208-2220.

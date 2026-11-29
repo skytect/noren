@@ -100,6 +100,8 @@ public struct KeySheet: Equatable, Sendable {
       "semicolon": ";", "quote": "'", "minus": "-", "equal": "=", "tab": "⇥", "space": "␣",
       "leftSquareBracket": "[", "rightSquareBracket": "]", "home": "↖", "end": "↘",
       "pageUp": "⇞", "pageDown": "⇟", "forwardDelete": "⌦", "keypadEnter": "⌤",
+      "wheelScrollUp": "wheel↑", "wheelScrollDown": "wheel↓", "wheelScrollLeft": "wheel←",
+      "wheelScrollRight": "wheel→",
     ]
     let parts = key.split(separator: "-").map(String.init)
     // macOS's order: ⌃⌥⇧⌘

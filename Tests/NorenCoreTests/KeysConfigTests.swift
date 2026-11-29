@@ -39,7 +39,25 @@ import Testing
 
     #expect(chord == KeyChord("ctrl-shift-leftSquareBracket"))
     #expect(chord?.description == "ctrl-shift-leftSquareBracket")
-    #expect(chord?.keyCode == 0x21)
+    #expect(chord?.trigger == .key(0x21))
+  }
+
+  @Test func `a wheel step is bound like a key, with a cooldown in milliseconds`() throws {
+    let config = try Config(
+      toml: """
+        [[keys.main]]
+        key = "ctrl-wheelScrollDown"
+        command = "focus-workspace-down"
+        cooldown-ms = 150
+        """)
+
+    #expect(
+      config.keys.modes["main"] == [
+        KeyBinding(
+          chord: KeyChord("ctrl-wheelScrollDown")!, action: .command(["focus-workspace-down"]),
+          cooldown: 0.15)
+      ])
+    #expect(config.keys.modes["main"]?.first?.chord.trigger == .wheel(.wheelScrollDown))
   }
 
   @Test(arguments: ["super-h", "ctrl-ctrl-h", "ctrl-", "ctrl-hh", "", "ctrl-H"])

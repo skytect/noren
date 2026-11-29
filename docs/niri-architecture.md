@@ -147,7 +147,7 @@ to the dock helper, with the gestures.
 | Restore | migrated | snapshots the model; restored windows go to their workspaces with the quiet `moveWindowToWorkspace` |
 | Pointer | migrated (`World/Pointer.swift`, `PointerFollower`) | the pointer goes to where the newly focused window settles, or to the display of an empty workspace focus moves to; it stays when outside the work areas (on the bar, where a click picked the workspace: main's "stay") |
 | FocusRules | migrated | follows `focusedWindow`; a rule command running noren with an action (`noren mode passthrough`) goes to the World at once, anything else runs as a program |
-| Drag | migrated (engine, `World/Drag.swift`) | the key and the left button: the Layout's interactive move; the key and the right button: the nearest edges; a gap pressed with no key: the edge of the tile beside it (`GapHit` on the placements) |
+| Drag | migrated (engine, `World/Drag.swift`) | the key and the left button: the Layout's interactive move; the key and the right button: the nearest edges; a gap pressed with no key: the edge of the tile beside it (`GapHit` on the placements); an edge pressed twice: full width or automatic height (`reduce`); the key and the middle button: the view or the workspaces (`PointerSwipe`, as `Gesture`s). Its events and the wheel bindings' come through the one event tap (`Shared/EventTap.swift`) |
 | Placement (was in Dwindle) | migrated, into `reduce` | `Layout.open(on:)` at open; see above |
 | Cursors | works unchanged | system cursors; no window state |
 | LowBattery | works unchanged | IOKit power sources |

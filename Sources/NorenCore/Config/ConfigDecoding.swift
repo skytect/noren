@@ -479,6 +479,7 @@ extension KeysConfig: Decodable {
 extension KeyBinding: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
     case key, command, run
+    case cooldownMs
   }
 
   public init(from decoder: any Decoder) throws {
@@ -489,7 +490,8 @@ extension KeyBinding: Decodable {
       throw DecodingError.dataCorruptedError(
         forKey: .key, in: container,
         debugDescription:
-          "not a key: modifiers (ctrl, alt, shift, cmd) then a key, joined by -, as ctrl-shift-h")
+          "not a key: modifiers (ctrl, alt, shift, cmd) then a key, joined by -, as ctrl-shift-h"
+          + " or ctrl-wheelScrollDown")
     }
     let command = try container.optional(String.self, .command)
     let run = try container.optional([String].self, .run)
@@ -512,7 +514,12 @@ extension KeyBinding: Decodable {
       throw DecodingError.dataCorruptedError(
         forKey: .command, in: container, debugDescription: "needs command or run, not both")
     }
-    self.init(chord: chord, action: action)
+    let cooldown = try container.optional(Int.self, .cooldownMs)
+    if let cooldown, cooldown < 0 {
+      throw DecodingError.dataCorruptedError(
+        forKey: .cooldownMs, in: container, debugDescription: "cannot be negative")
+    }
+    self.init(chord: chord, action: action, cooldown: cooldown.map { Double($0) / 1000 })
   }
 }
 

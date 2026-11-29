@@ -107,7 +107,9 @@ A drag with the key held moves the window under the pointer, in any app; so does
 window's title bar, with the mouse or a finger on a touchscreen. Dragged far enough, the window
 leaves its place, and where it is let go it becomes a new column or joins one, on whichever display
 it is over; a hint shows where. Held near the left or right edge of a display, the view scrolls. A
-right-button drag with the key held resizes the window from its nearest edges.
+right-button drag with the key held resizes the window from its nearest edges. A middle-button
+(wheel) drag with the key held moves the view sideways, or switches workspaces up and down, on the
+display under the pointer, and glides on when let go, as a three-finger swipe does.
 
 It needs noren allowed Accessibility, which it asks for when it starts, and Input Monitoring for a
 touchscreen. A click with the key held over a window no longer reaches the app (with Ctrl: no
@@ -116,6 +118,11 @@ right-click).
 Dragging the gap between two tiled windows, with no key held, resizes the column left of it, or
 the window above it; where gaps cross, both ways when one window has both edges. Over a gap the
 pointer turns into a resize arrow.
+
+Either edge, a gap's or one held with the right button and the key, clicked twice quickly (within
+400 ms, as niri) does what niri's double click on an edge does: a left or right edge toggles the
+column to the full width of the display and back, a top or bottom edge gives the window an
+automatic height again. A floating window's edges have neither.
 
 ## `[displays]`
 
@@ -209,6 +216,11 @@ run = ["open", "-a", "Terminal"]
 key = "ctrl-backslash"
 command = "lock"
 
+[[keys.main]]
+key = "ctrl-wheelScrollDown"
+command = "focus-workspace-down"
+cooldown-ms = 150
+
 [[keys.passthrough]]
 key = "f18"
 command = "mode main"
@@ -219,6 +231,13 @@ command = "mode main"
   `enter`, `esc`, `tab`, `space`, `backspace`, `left`, `right`, `up`, `down`, `minus`, `equal`,
   `leftSquareBracket`, `rightSquareBracket`, `semicolon`, `quote`, `comma`, `period`, `slash`,
   `backslash`, `backtick`, `home`, `end`, `pageUp`, `pageDown`, `forwardDelete`, `keypadEnter`.
+  A step of a mouse wheel is a key too: `wheelScrollUp`, `wheelScrollDown`, `wheelScrollLeft`,
+  `wheelScrollRight`. While the modifiers of a wheel binding are held, every wheel step on its axis
+  (up and down, or sideways) is noren's, bound or not; the other axis still reaches the app. The
+  direction is the scroll's, so it turns with natural scrolling. A trackpad or a Magic Mouse
+  scrolls without steps, and sets off no wheel binding.
+- `cooldown-ms`: once run, the binding does nothing for this many milliseconds, as niri's
+  `cooldown-ms` (niri's own wheel bindings for workspaces take 150).
 - `command`: one of niri's actions by its niri name (`focus-column-left`, `focus-workspace 2`,
   `switch-preset-column-width`; `noren keys` lists the ones bound), or any other `noren` command,
   the same words as on the command line (`lock`, `mode main`).

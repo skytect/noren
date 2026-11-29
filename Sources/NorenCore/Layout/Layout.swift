@@ -68,6 +68,9 @@ public enum LayoutCommand: Equatable, Sendable {
   case swapWindow(Direction)
   case cycleWidth(forward: Bool)
   case setWidth(ColumnWidth)
+  /// The focused column to the working area's full width, or back to the width it had (niri
+  /// `maximize-column`)
+  case toggleFullWidth
   case setHeight(TileHeight)
   /// The focused window's height back to an even share (in a tabbed column, every window's).
   case resetHeight
@@ -98,6 +101,8 @@ public enum LayoutCommand: Equatable, Sendable {
   /// Moves the focused workspace to display `index`, below the workspace shown there, and follows
   /// it.
   case moveWorkspaceToDisplay(Int)
+  /// Focus the display `point` (global) is on, as niri focuses the output under the pointer
+  case focusDisplayContaining(CGPoint)
   /// Move a window to a workspace on any display, quietly: the workspaces shown and the focus
   /// stay as they are.
   case moveWindow(WindowID, to: WorkspaceID)
@@ -374,6 +379,7 @@ public struct Layout: Equatable, Sendable, Codable {
     case .cycleWidth(let forward):
       withFocusedColumn(now) { $0.cycleWidth(forward: forward, $1) }
     case .setWidth(let width): withFocusedColumn(now) { $0.setWidth(width, $1) }
+    case .toggleFullWidth: withFocusedColumn(now) { $0.toggleFullWidth($1) }
     case .setHeight(let height): withFocusedColumn(now) { $0.setHeight(height, $1) }
     case .resetHeight: withFocusedColumn(now) { workspace, _ in workspace.resetHeight() }
     case .expandColumnToAvailableWidth:
@@ -422,6 +428,10 @@ public struct Layout: Equatable, Sendable, Codable {
         displays[d].insert(Workspace(id: makeWorkspaceID(), display: displays[d].id), at: index)
       }
       moveFocused(carried, toDisplay: d, workspace: index, now: now)
+    case .focusDisplayContaining(let point):
+      if let target = displays.firstIndex(where: { $0.spec.frame.contains(point) }) {
+        focusedDisplay = target
+      }
     case .moveWindow(let window, let workspace):
       guard let (d, w) = locate(window),
         let td = displays.firstIndex(where: { $0.index(of: workspace) != nil }),

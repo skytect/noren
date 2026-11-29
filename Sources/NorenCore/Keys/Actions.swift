@@ -73,7 +73,7 @@ extension Command {
     "switch-preset-column-width-back": .layout(.cycleWidth(forward: false)),
     "switch-preset-window-width": .layout(.cycleWidth(forward: true)),
     "switch-preset-window-width-back": .layout(.cycleWidth(forward: false)),
-    "maximize-column": .layout(.setWidth(.proportion(1))),
+    "maximize-column": .layout(.toggleFullWidth),
     "expand-column-to-available-width": .layout(.expandColumnToAvailableWidth),
     "reset-window-height": .layout(.resetHeight),
     "fullscreen-window": .layout(.toggleFullscreen),
