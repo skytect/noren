@@ -9,10 +9,11 @@
 // way, and `focus-workspace` and `move-column-to-workspace` take a display as well as a number
 // (the first display whose name has it in, any case, as AeroSpace matches monitors).
 //
-// Left out, as macOS has no such thing for noren to do: the compositor's own (quit, power,
-// screenshots, spawning, the hotkey overlay, debug tints, screencasts, keyboard-shortcut
-// inhibition, urgency, window rule opacity, windowed fullscreen and maximize-to-edges), the
-// `...-by-id` forms and `focus=false` properties, and moving floating windows with keys.
+// Left out: the compositor's own, which macOS has no such thing for (quit, power, screenshots,
+// spawning, the hotkey overlay, debug tints, screencasts, keyboard-shortcut inhibition, urgency,
+// window rule opacity, windowed fullscreen); the `...-by-id` forms and `focus=false` and `scope`
+// properties; and what noren's layout has no state for yet (maximize-to-edges, preset window
+// heights, floating windows moved or focused by direction).
 import CoreGraphics
 
 extension Command {
@@ -156,6 +157,12 @@ extension Command {
           return nil
         }
         return .setFloating(window, false)
+      },
+      "set-window-fullscreen": { focused in
+        focused.tiledColumn?.isFullscreen == false ? .layout(.toggleFullscreen) : nil
+      },
+      "unset-window-fullscreen": { focused in
+        focused.tiledColumn?.isFullscreen == true ? .layout(.toggleFullscreen) : nil
       },
       "open-overview": { $0.model.overviewShown ? nil : .toggleOverview },
       "close-overview": { $0.model.overviewShown ? .toggleOverview : nil },
