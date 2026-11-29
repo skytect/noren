@@ -330,4 +330,20 @@ import Testing
     #expect(model.revision == revision)
     #expect(model.windows[1]?.actual == frame)
   }
+
+  @Test func `the app's last key window, brought forward as noren focuses another, waits`() {
+    var model = twoWorkspaces()
+    _ = model.reduce(.command(.layout(.focus(.left))), at: 5, config: config)
+
+    _ = model.reduce(
+      .observed(WindowFact(window: 3, kind: .front, frame: .zero)), at: 5.1, config: config)
+    let meanwhile = model.focusedWindow
+    _ = model.reduce(
+      .observed(WindowFact(window: 2, kind: .front, frame: .zero)), at: 5.2, config: config)
+    _ = model.reduce(
+      .observed(WindowFact(window: 3, kind: .front, frame: .zero)), at: 6, config: config)
+
+    #expect(meanwhile == 2)
+    #expect(model.focusedWindow == 3)
+  }
 }

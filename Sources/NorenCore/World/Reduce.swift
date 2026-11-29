@@ -112,6 +112,7 @@ extension Model {
       event.isCommandOrGesture
     {
       effects.append(.focus(window))
+      askedFocus = FocusHold(window: window, until: now + FocusHold.lasts)
     }
     effects += sizeRequests(at: now)
     var compared = before
@@ -209,6 +210,13 @@ extension Model {
   /// Follows focus an app or the window server reports: a window placed quietly on a workspace
   /// not shown keeps it from no one, and focus goes back where it was.
   private mutating func reported(_ id: WindowID, now: Double) -> [Effect] {
+    if let asked = askedFocus {
+      if asked.window == id || now >= asked.until || windows[asked.window] == nil {
+        askedFocus = nil
+      } else if windows[id]?.pid == windows[asked.window]?.pid {
+        return []
+      }
+    }
     if placedQuietly.contains(id) { return focusedWindow.map { [.focus($0)] } ?? [] }
     if fallsBack(to: id) {
       if heldFocus?.window != id { heldFocus = FocusHold(window: id, until: now + FocusHold.lasts) }

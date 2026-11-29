@@ -33,6 +33,9 @@ public struct Model: Equatable, Sendable {
   /// window was still there: what macOS does when that window closes. Held for `FocusHold.lasts`;
   /// if the focused window is gone by then it was a close, and focus stays on this workspace
   public var heldFocus: FocusHold?
+  /// Focus noren asked an app for, until the app reports it: activating an app brings its last key
+  /// window forward first, and that report is not followed meanwhile
+  public var askedFocus: FocusHold?
   /// The overview is open
   public var overviewShown = false
   /// The size each window was last asked to take, so each is asked once per change
@@ -47,10 +50,11 @@ public struct Model: Equatable, Sendable {
   }
 }
 
-/// Focus reported to a window on a workspace not shown, not followed yet.
+/// Focus not settled yet: reported to a window on a workspace not shown and not followed yet, or
+/// asked of an app and not reported yet.
 public struct FocusHold: Equatable, Sendable {
-  /// How long a report waits for the focused window to close: macOS reports the app's next window
-  /// about 150 ms after a close, and the window server the close itself about 250 ms after that
+  /// How long either waits: macOS reports the app's next window about 150 ms after a close, and the
+  /// window server the close itself about 250 ms after that; an asked focus lands within that
   public static let lasts = 0.5
   public var window: WindowID
   /// When it is followed, unless the focused window closes first
