@@ -167,6 +167,8 @@ public struct Committer: Equatable, Sendable {
         had.visible = false
         had.covered = false
         covering[id] = nil
+        // A window hidden before it was revealed waits for nothing: it shows when next wanted
+        waiting[id] = nil
       } else {
         let actual = model.windows[id]?.actual
         let sized = want.frame.map { frame in

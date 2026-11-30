@@ -55,6 +55,16 @@ import Testing
     #expect(limit.contains { $0.visible == true })
   }
 
+  @Test func `a new window hidden before it was revealed leaves the committer idle`() {
+    let model = world(size: CGSize(width: 10, height: 10))
+    var committer = Committer()
+    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
+
+    _ = committer.ops(for: [1: Shown(frame: nil, visible: false)], in: model, at: 1.1)
+
+    #expect(committer.isIdle)
+  }
+
   @Test func `a shown window is covered while its app resizes it, uncovered once it has`() {
     var model = world(size: .zero)
     var committer = Committer()
