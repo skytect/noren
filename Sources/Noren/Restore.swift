@@ -5,7 +5,7 @@
 //
 // While noren runs it keeps a snapshot (RestoreSnapshot) in
 // ~/Library/Application Support/noren/snapshot.json: the regular apps from an Applications
-// folder, windows or none, and each window's AeroSpace workspace and title. It is taken again
+// folder that have windows, and each window's AeroSpace workspace and title. It is taken again
 // shortly after any AeroSpace event and any app launch or quit. When macOS announces a logout,
 // restart or shutdown, one last snapshot is marked as the session's end and kept from then on, so
 // the apps quitting one by one do not empty it.

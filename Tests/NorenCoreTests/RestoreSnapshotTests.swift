@@ -39,7 +39,7 @@ import Testing
     )
   }
 
-  @Test func `a snapshot holds the apps given, each with only its own windows`() {
+  @Test func `a snapshot holds the apps given that have windows, each with only its own`() {
     let snapshot = RestoreSnapshot(
       boot: "B", apps: ["com.example.mail", "com.example.notes"],
       windows: [
@@ -53,8 +53,7 @@ import Testing
       snapshot.apps == [
         .init(
           bundleId: "com.example.mail",
-          windows: [.init(workspace: "2", title: "Inbox"), .init(workspace: "4", title: "Sent")]),
-        .init(bundleId: "com.example.notes", windows: []),
+          windows: [.init(workspace: "2", title: "Inbox"), .init(workspace: "4", title: "Sent")])
       ])
   }
 

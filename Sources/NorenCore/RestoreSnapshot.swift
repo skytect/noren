@@ -41,15 +41,20 @@ public struct RestoreSnapshot: Codable, Equatable, Sendable {
     self.ending = ending
   }
 
-  /// The snapshot of `apps`, in their order, each with its windows among `windows` (in theirs).
-  /// Windows of other apps are left out.
+  /// The snapshot of `apps` that have windows among `windows`, in their order, each with its
+  /// windows (in theirs). An app running with no window is left out, so a restart does not open
+  /// it with a fresh window of its own; windows of other apps are left out too.
   public init(boot: String, apps: [String], windows: [(appId: String?, window: Window)]) {
     var byApp = Dictionary(apps.map { ($0, [Window]()) }, uniquingKeysWith: { first, _ in first })
     for (appId, window) in windows {
       if let appId { byApp[appId]?.append(window) }
     }
     self.init(
-      boot: boot, apps: apps.map { App(bundleId: $0, windows: byApp[$0] ?? []) }, ending: false)
+      boot: boot,
+      apps: apps.compactMap { id in
+        byApp[id].flatMap { $0.isEmpty ? nil : App(bundleId: id, windows: $0) }
+      },
+      ending: false)
   }
 
   /// Whether noren, starting in the boot `boot`, brings this snapshot's apps back: when it ended
