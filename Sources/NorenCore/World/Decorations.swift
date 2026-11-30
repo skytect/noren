@@ -101,11 +101,13 @@ extension Model {
     for window in ringed where !fullscreen.contains(window) {
       guard let frame = seen(window) else { continue }
       let focused = window == focusedWindow
+      // Fading in with its window as it opens
+      let alpha = shown[window]?.alpha ?? 1
       result.append(
         ring(
           around: frame, corners: corners(window, frame), of: window,
-          start: focused ? style.start : DecorationStyle.inactive,
-          end: focused ? style.end : DecorationStyle.inactive, width: style.width))
+          start: (focused ? style.start : DecorationStyle.inactive).faded(alpha),
+          end: (focused ? style.end : DecorationStyle.inactive).faded(alpha), width: style.width))
     }
     for column in layout.displays.flatMap(\.workspaces).flatMap(\.columns)
     where column.isTabbed && !column.isFullscreen {

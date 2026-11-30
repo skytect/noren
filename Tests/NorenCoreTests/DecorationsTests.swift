@@ -44,6 +44,24 @@ import Testing
       corners: { _, _ in WindowCorners(all: 10) }, at: time)
   }
 
+  @Test func `the focus ring grows and fades in with a window opening`() throws {
+    let config = WorldConfig(layout: LayoutOptions())
+    var model = world([left], config: config)
+    let app = CGRect(x: 0, y: 0, width: 300, height: 300)
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .created, frame: app)), at: 1, config: config)
+    open(1, in: &model, at: 1, config: config)
+    let tile = model.layout.placements(at: 5)[0].target
+    _ = model.reduce(
+      .observed(WindowFact(window: 1, kind: .resized, frame: tile)), at: 1.1, config: config)
+
+    let growing = try #require(model.shown(at: 1.12)[1]?.presented)
+    let ring = try #require(decorations(model, at: 1.12).first { $0.shape == .ring(width: 4) })
+
+    #expect(ring.frame == growing.insetBy(dx: -4, dy: -4))
+    #expect(ring.start.alpha > 0 && ring.start.alpha < 1)
+  }
+
   @Test func `the focus ring rides outside its window through a glide, in the same frame`() {
     let config = WorldConfig(layout: LayoutOptions())
     var model = world([left], config: config)
