@@ -47,7 +47,7 @@ final class NorenApp {
     let world = World(config: WorldConfig(config))
     self.world = world
     let dock = DockLink { [unowned world] event in world.handle(event) }
-    world.commit = { [unowned dock] frame in dock.send(frame) }
+    world.commit = { [unowned dock] frame, applied in dock.send(frame, applied: applied) }
     self.dock = dock
     parts = makeParts(config: config, world: world)
     for part in parts { part.start() }

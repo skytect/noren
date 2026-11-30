@@ -47,8 +47,9 @@ final class DockLink {
     sender.stop()
   }
 
-  /// Hands the payload one display frame, after every frame handed before.
-  func send(_ frame: Frame) {
+  /// Hands the payload one display frame, after every frame handed before; `applied`, if given,
+  /// runs on the main actor once the payload has applied it.
+  func send(_ frame: Frame, applied: (@MainActor @Sendable () -> Void)? = nil) {
     var commit = NORCommit(
       ops: UInt32(frame.ops.count), decorations: UInt32(frame.decorations.count))
     var data = Data(bytes: &commit, count: MemoryLayout<NORCommit>.size)
@@ -56,7 +57,7 @@ final class DockLink {
       data.append(contentsOf: $0)
     }
     frame.decorations.map(Self.encode).withUnsafeBytes { data.append(contentsOf: $0) }
-    sender.send(data)
+    sender.send(data, applied: applied)
   }
 
   // MARK: - Facts
@@ -200,6 +201,9 @@ final class DockLink {
 nonisolated private final class FrameSender: @unchecked Sendable {
   /// How long the payload may take to take one message, in seconds: a frame later is too late
   private static let timeout: CFTimeInterval = 0.1
+  /// How long a commit waited on may take to apply: a cover's capture of a large window takes
+  /// tens of milliseconds
+  private static let applyTimeout: CFTimeInterval = 0.25
 
   private let queue = DispatchQueue(label: "local.noren.dock-link", qos: .userInteractive)
   private let reached: @Sendable (Bool) -> Void
@@ -238,11 +242,13 @@ nonisolated private final class FrameSender: @unchecked Sendable {
     }
   }
 
-  /// Sends a NORMessageCommit's `data`.
-  func send(_ data: Data) {
+  /// Sends a NORMessageCommit's `data`, and runs `applied` on the main actor once the payload has
+  /// applied it, or could not be reached.
+  func send(_ data: Data, applied: (@MainActor @Sendable () -> Void)?) {
     queue.async { [self] in
+      defer { if let applied { Task { @MainActor in applied() } } }
       guard let port = port ?? engine() else { return }
-      if !send(.commit, data, through: port) { lost() }
+      if !send(.commit, data, through: port, waiting: applied != nil) { lost() }
     }
   }
 
@@ -267,8 +273,12 @@ nonisolated private final class FrameSender: @unchecked Sendable {
     ready = false
   }
 
-  private func send(_ message: NORMessage, _ data: Data, through port: CFMessagePort) -> Bool {
-    CFMessagePortSendRequest(port, message.rawValue, data as CFData, Self.timeout, 0, nil, nil)
-      == kCFMessagePortSuccess
+  /// Sends `message`; `waiting`, returns once the payload has handled it.
+  private func send(
+    _ message: NORMessage, _ data: Data, through port: CFMessagePort, waiting: Bool = false
+  ) -> Bool {
+    CFMessagePortSendRequest(
+      port, message.rawValue, data as CFData, Self.timeout, waiting ? Self.applyTimeout : 0,
+      waiting ? CFRunLoopMode.defaultMode.rawValue : nil, nil) == kCFMessagePortSuccess
   }
 }

@@ -32,7 +32,7 @@ final class World {
   /// The window server's corner radius of each window decorated at the last frame
   private var serverRadii: [WindowID: CGFloat] = [:]
   /// Sends a Frame to the Dock payload; nil while there is no payload
-  var commit: ((Frame) -> Void)?
+  var commit: ((Frame, _ applied: (@MainActor @Sendable () -> Void)?) -> Void)?
   /// Asks an app, over Accessibility, for a size, focus or close
   var perform: ((Effect) -> Void)?
 
@@ -120,11 +120,15 @@ final class World {
     cause = event
     let due = model.due
     let effects = model.reduce(event, at: now, config: config)
-    // Before any app is asked a size: a cover for a resize goes up over the window as it was
-    if effects.contains(where: { if case .setSize = $0 { true } else { false } }) {
-      commitFrame(at: now)
+    // An app is asked a size only once the Dock has applied this frame: a resize's cover goes up
+    // over the window as it was, before its app redraws it
+    let sizes = effects.filter { if case .setSize = $0 { true } else { false } }
+    for effect in effects where !sizes.contains(effect) { perform?(effect) }
+    if !sizes.isEmpty {
+      commitFrame(at: now) { [weak self] in
+        for effect in sizes { self?.perform?(effect) }
+      }
     }
-    for effect in effects { perform?(effect) }
     if let next = model.due, next != due {
       Task { [weak self] in
         try? await Task.sleep(for: .seconds(max(0, next - now)))
@@ -177,16 +181,21 @@ final class World {
   }
 
   /// Sends the Dock what changed in how windows and their decorations are seen at `now`: how
-  /// many ops, and whether the decorations changed.
+  /// many ops, and whether the decorations changed. `applied` runs once the Dock has applied
+  /// them, at once when nothing went.
   @discardableResult
-  private func commitFrame(at now: Double) -> (ops: Int, decorationsChanged: Bool) {
+  private func commitFrame(
+    at now: Double, applied: (@MainActor @Sendable () -> Void)? = nil
+  ) -> (ops: Int, decorationsChanged: Bool) {
     let shown = model.shown(at: now)
     let ops = committer.ops(for: shown, in: model, at: now)
     let decorations = decorations(shown: shown, at: now)
     let decorationsChanged = decorations != sentDecorations
-    if !ops.isEmpty || decorationsChanged {
-      commit?(Frame(hideMethod: hideMethod, ops: ops, decorations: decorations))
+    if let commit, !ops.isEmpty || decorationsChanged {
+      commit(Frame(hideMethod: hideMethod, ops: ops, decorations: decorations), applied)
       sentDecorations = decorations
+    } else {
+      applied?()
     }
     return (ops.count, decorationsChanged)
   }
