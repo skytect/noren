@@ -99,14 +99,11 @@ final class Windows: Part {
     guard apps[pid] == nil, pid != getpid(), !app.isTerminated,
       app.activationPolicy == .regular || activated && app.activationPolicy == .accessory
     else { return }
-    let sink: @Sendable (Event) -> Void = { [weak self] event in
+    apps[pid] = AppWindows(app, rules: rules) { [weak self] event in
       DispatchQueue.main.async {
         MainActor.assumeIsolated { self?.received(event, from: pid) }
       }
     }
-    let windows = AppWindows(app, rules: rules, sink: sink)
-    apps[pid] = windows
-    windows.whenScanned { sink(.appScanned(pid: pid)) }
   }
 
   private func forget(_ pid: pid_t) {

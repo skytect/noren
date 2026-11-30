@@ -13,8 +13,6 @@ public enum Event: Equatable, Sendable {
   case appFocused(WindowID)
   /// The app quit: every window of its pid is gone
   case appTerminated(pid: Int32)
-  /// The app has reported every window it had open when noren began following it
-  case appScanned(pid: Int32)
   /// The app would not take a size smaller than this
   case sizeRefused(WindowID, minimum: CGSize)
 
