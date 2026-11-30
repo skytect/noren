@@ -51,6 +51,8 @@ typedef void (*NORNotifyProc)(uint32_t event, void *data, size_t length, void *c
   X(SLSCopyAssociatedWindows, CFArrayRef, (int, uint32_t), NORPartWindows)                         \
   X(SLSGetWindowBounds, CGError, (int, uint32_t, CGRect *), NORPartDrawn | NORPartEngine)          \
   X(SLSGetWindowLevel, CGError, (int, uint32_t, int *), NORPartDrawn)                              \
+  X(SLSGetWindowAlpha, CGError, (int, uint32_t, float *), NORPartDrawn)                            \
+  X(SLSCopySpacesForWindows, CFArrayRef, (int, int, CFArrayRef), NORPartDrawn)                     \
   X(SLSGetWindowSubLevel, int, (int, uint32_t), NORPartDrawn)                                      \
   X(SLSHWCaptureWindowList, CFArrayRef, (int, uint32_t *, int, uint32_t), NORPartDrawn)            \
   X(CGSNewRegionWithRect, CGError, (const CGRect *, CFTypeRef *), NORPartDrawn)                    \
