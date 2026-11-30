@@ -109,21 +109,25 @@ final class HotKeys: Part {
     repeating?.invalidate()
     repeating = nil
     run(binding)
-    guard binding.repeats else { return }
+    guard binding.repeats, case .key(let code) = binding.chord.trigger else { return }
     // Carbon tells of the press only, so the key's own state says when it is let go
-    let key = CGKeyCode(binding.chord.keyCode)
-    let timer = Timer(timeInterval: NSEvent.keyRepeatInterval, repeats: true) { [weak self] timer in
-      MainActor.assumeIsolated {
-        guard let self, CGEventSource.keyState(.combinedSessionState, key: key) else {
-          timer.invalidate()
-          return
-        }
-        self.run(binding)
-      }
+    let key = CGKeyCode(code)
+    let timer = Timer(timeInterval: NSEvent.keyRepeatInterval, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.repeated(binding, while: key) }
     }
     timer.fireDate = Date(timeIntervalSinceNow: NSEvent.keyRepeatDelay)
     RunLoop.main.add(timer, forMode: .common)
     repeating = timer
+  }
+
+  /// Runs a held binding again, or stops repeating it once `key` is up.
+  private func repeated(_ binding: KeyBinding, while key: CGKeyCode) {
+    guard CGEventSource.keyState(.combinedSessionState, key: key) else {
+      repeating?.invalidate()
+      repeating = nil
+      return
+    }
+    run(binding)
   }
 
   /// Runs a wheel step's bindings; false to take the step from the app, and the axes it takes are

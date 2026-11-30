@@ -188,7 +188,8 @@ struct SeededGenerator: RandomNumberGenerator {
 
   /// A layout at rest reads back as itself.
   func checkSaved(_ layout: Layout) {
-    let restored = try? JSONDecoder().decode(Layout.self, from: JSONEncoder().encode(layout))
+    let restored = try? Layout(
+      saved: JSONEncoder().encode(layout), options: layout.options, isGone: { _ in false })
     #expect(restored == layout)
   }
 

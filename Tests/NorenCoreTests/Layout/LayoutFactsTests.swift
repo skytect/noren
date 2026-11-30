@@ -13,7 +13,7 @@ import Testing
     for _ in 0..<3 { layout.apply(.focus(.left), at: rest) }
 
     let data = try JSONEncoder().encode(layout)
-    let restored = try JSONDecoder().decode(Layout.self, from: data)
+    let restored = try Layout(saved: data, options: layout.options, isGone: { _ in false })
 
     #expect(restored.isSettled(at: 0))
     for placement in layout.placements(at: rest + 0.01) {
@@ -24,7 +24,8 @@ import Testing
 
   @Test func `workspaces made after a restart get ids not used before it`() throws {
     let layout = layout([.open(1), .focus(.down), .open(2)])
-    var restored = try JSONDecoder().decode(Layout.self, from: JSONEncoder().encode(layout))
+    var restored = try Layout(
+      saved: JSONEncoder().encode(layout), options: layout.options, isGone: { _ in false })
 
     restored.apply(.focus(.down), at: 0)
     restored.apply(.open(3), at: 0)
