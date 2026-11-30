@@ -14,6 +14,7 @@ public enum MenuExtra: Equatable, Sendable {
   public static let wiFi = MenuExtra.system(identifier: "com.apple.menuextra.wifi")
   public static let sound = MenuExtra.system(identifier: "com.apple.menuextra.sound")
   public static let battery = MenuExtra.system(identifier: "com.apple.menuextra.battery")
+  public static let focus = MenuExtra.system(identifier: "com.apple.menuextra.focusmode")
   /// Control Center, which also lists the apps using the microphone and the camera.
   public static let controlCenter = MenuExtra.system(
     identifier: "com.apple.menuextra.controlcenter")

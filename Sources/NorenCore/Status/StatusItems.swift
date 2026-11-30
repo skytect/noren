@@ -1,6 +1,6 @@
 // The bar's status items, worked out from what macOS last said: the microphone and the camera
-// while something uses them, Tailscale, Ethernet, Wi-Fi, the output volume and the battery, left
-// to right. Each is an SF Symbol, with a level and text when it has them. A click opens the
+// while something uses them, Tailscale, Ethernet, Wi-Fi, the output volume, the battery and
+// Focus, which is always there, left to right. Each is an SF Symbol, with a level and text when it has them. A click opens the
 // popup of the macOS menu bar item each stands for, as the menu bar would; else, or for one with
 // none, it does the item's action.
 
@@ -95,6 +95,7 @@ public struct StatusReadings: Equatable, Sendable {
   public static let wiFiSettings = "x-apple.systempreferences:com.apple.wifi-settings-extension"
   public static let networkSettings =
     "x-apple.systempreferences:com.apple.Network-Settings.extension"
+  public static let focusSettings = "x-apple.systempreferences:com.apple.Focus-Settings.extension"
 
   /// The default output device.
   public struct Output: Equatable, Sendable {
@@ -195,6 +196,9 @@ public struct StatusReadings: Equatable, Sendable {
           text: "\(battery.percent)%", menuExtra: .battery,
           action: .open(url: Self.batterySettings)))
     }
+    // Always there, so Do Not Disturb and the other Focus modes are a click away
+    items.append(
+      StatusItem(symbol: "moon.fill", menuExtra: .focus, action: .open(url: Self.focusSettings)))
     return items
   }
 

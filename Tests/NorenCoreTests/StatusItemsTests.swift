@@ -2,7 +2,7 @@ import NorenCore
 import Testing
 
 @Suite struct StatusItemsTests {
-  @Test func `items run left to right from microphone to battery`() {
+  @Test func `items run left to right from microphone to Focus`() {
     var readings = StatusReadings()
     readings.microphone = true
     readings.camera = true
@@ -14,7 +14,7 @@ import Testing
     #expect(
       readings.items.map(\.symbol) == [
         "mic.fill", "video.fill", "circle.grid.3x3", "wifi", "speaker.wave.3.fill",
-        "battery.75percent",
+        "battery.75percent", "moon.fill",
       ])
   }
 
@@ -23,7 +23,7 @@ import Testing
     readings.wired = true
     readings.wiFi = .disconnected
 
-    #expect(readings.items.map(\.symbol) == ["cable.connector"])
+    #expect(readings.items.map(\.symbol) == ["cable.connector", "moon.fill"])
   }
 
   @Test func `without Ethernet, Wi-Fi without a network warns`() {
@@ -43,7 +43,10 @@ import Testing
       readings.items == [
         StatusItem(
           symbol: "circle.grid.3x3.fill", menuExtra: .app(bundleId: "io.tailscale.ipn.macsys"),
-          action: .launch(bundleId: "io.tailscale.ipn.macsys"))
+          action: .launch(bundleId: "io.tailscale.ipn.macsys")),
+        StatusItem(
+          symbol: "moon.fill", menuExtra: .system(identifier: "com.apple.menuextra.focusmode"),
+          action: .open(url: "x-apple.systempreferences:com.apple.Focus-Settings.extension")),
       ])
   }
 
@@ -56,7 +59,10 @@ import Testing
         StatusItem(
           symbol: "speaker.slash.fill", tone: .dim,
           menuExtra: .system(identifier: "com.apple.menuextra.sound"),
-          action: .open(url: "x-apple.systempreferences:com.apple.Sound-Settings.extension"))
+          action: .open(url: "x-apple.systempreferences:com.apple.Sound-Settings.extension")),
+        StatusItem(
+          symbol: "moon.fill", menuExtra: .system(identifier: "com.apple.menuextra.focusmode"),
+          action: .open(url: "x-apple.systempreferences:com.apple.Focus-Settings.extension")),
       ])
   }
 
@@ -77,10 +83,20 @@ import Testing
         .system(identifier: "com.apple.menuextra.wifi"),
         .system(identifier: "com.apple.menuextra.sound"),
         .system(identifier: "com.apple.menuextra.battery"),
+        .system(identifier: "com.apple.menuextra.focusmode"),
       ])
     #expect(
       readings.items[2].action
         == .open(url: "x-apple.systempreferences:com.apple.Network-Settings.extension"))
+  }
+
+  @Test func `with nothing read, Focus is still there and opens macOS's Focus menu`() {
+    #expect(
+      StatusReadings().items == [
+        StatusItem(
+          symbol: "moon.fill", menuExtra: .system(identifier: "com.apple.menuextra.focusmode"),
+          action: .open(url: "x-apple.systempreferences:com.apple.Focus-Settings.extension"))
+      ])
   }
 
   @Test func `a volume of zero is silent`() {
