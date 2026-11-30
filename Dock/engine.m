@@ -154,14 +154,34 @@ static CGRect Under(CGSize size, CGRect presented) {
                     MIN(size.width, presented.size.width), MIN(size.height, presented.size.height));
 }
 
+// `image` drawn at `size` pixels when it has more: a closing image fades and shrinks in 150 ms,
+// where a quarter of a Retina capture's pixels does not show and a Retina window's costs 16 MB
+static CGImageRef Reduced(CGImageRef image, CGSize size) CF_RETURNS_RETAINED {
+  size_t width = (size_t)size.width, height = (size_t)size.height;
+  if (CGImageGetWidth(image) <= width || width == 0 || height == 0) return CGImageRetain(image);
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, 0, space,
+                                               (CGBitmapInfo)kCGImageAlphaPremultipliedFirst |
+                                                   kCGBitmapByteOrder32Little);
+  CGColorSpaceRelease(space);
+  if (!context) return CGImageRetain(image);
+  CGContextSetInterpolationQuality(context, kCGInterpolationMedium);
+  CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+  CGImageRef reduced = CGBitmapContextCreateImage(context);
+  CGContextRelease(context);
+  return reduced ? reduced : CGImageRetain(image);
+}
+
 // Keeps a capture of `window` as it is now, if it stays so: where it is, uncovered and shown
 static void Keep(uint32_t window) {
   CGRect frame;
   if (!gCovers || SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) return;
   // Off the payload's queue, which applies frames: a large window takes tens of milliseconds
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    CGImageRef image = NORCapture(window);
-    if (!image) return;
+    CGImageRef captured = NORCapture(window);
+    if (!captured) return;
+    CGImageRef image = Reduced(captured, frame.size);
+    CGImageRelease(captured);
     dispatch_async(gQueue, ^{
       NSNumber *key = @(window);
       CGRect now;
