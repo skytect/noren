@@ -46,8 +46,9 @@ inputs ──► World (main actor) ──reduce──► Model' + [Effect] ─�
   `WindowFact`s.
 - **shown** is where it is seen at a time (`Placement.frame`). The Layout's springs produce it,
   and it is asked once per display frame. A window whose shown frame differs from its actual one
-  only in position is moved server-side (`WindowOp.origin`). One whose size differs is shown through
-  its cover while the AX size lands.
+  only in position is moved server-side (`WindowOp.origin`). One the Layout is resizing (shown size
+  not yet its target's) is shown through its cover, crossfading into the live window as the size
+  motion ends; at rest a window is seen as its app has it.
 
 ## Who owns what
 
@@ -84,8 +85,11 @@ On each display-link tick, the World:
 
 It steps at the fastest display's rate.
 
-A window that is placed and classified shows only once its actual size equals its target size.
-Until then it stays held or covered (the Dock rule, from flash's design). Hidden windows have their
+Motion waits on apps as niri's transactions do (NorenCore/Layout/Transaction.swift): a change that
+asks tiles for new sizes, or opens one, holds the motion it starts until those apps have the sizes
+or 300 ms pass, then the neighbours move, the sizes glide and a window just made grows in (niri's
+open animation) from the same frame. A window just made is not seen before that; a window closing
+shrinks and fades out from a capture the Dock keeps of each shown window. Hidden windows have their
 ignore-events tag re-asserted on each frame that touches them; alpha 0 alone already keeps clicks
 from them.
 

@@ -161,12 +161,16 @@ final class DockLink {
       order = 1
       relative = above
     }
+    if op.alpha != nil { changes.insert(.alpha) }
     if op.presented != nil { changes.insert(.present) }
     if let covered = op.covered { changes.insert(covered ? .cover : .uncover) }
+    if op.coverAlpha != nil { changes.insert(.coverAlpha) }
+    if op.keep { changes.insert(.keep) }
     let visible = op.visible ?? true
     return NOROp(
       window: op.window, changes: changes, order: order, relative: relative,
-      alpha: visible ? 1 : 0, passThrough: visible ? 0 : 1, origin: op.origin ?? .zero,
+      alpha: visible ? Float(op.alpha ?? 1) : 0, coverAlpha: Float(op.coverAlpha ?? 1),
+      passThrough: visible ? 0 : 1, origin: op.origin ?? .zero,
       presented: op.presented ?? .zero, reach: .zero)
   }
 

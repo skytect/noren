@@ -9,13 +9,23 @@ public struct Shown: Equatable, Sendable {
   public var frame: CGRect?
   public var visible: Bool
   /// Where it is seen when not at its frame, through a transform (scale down only), the window
-  /// staying where it is: the overview, open or on its way. nil: at its frame.
+  /// staying where it is: the overview, open or on its way, or a window growing in. nil: at its
+  /// frame.
   public var presented: CGRect?
+  /// Where it comes to rest; a size that differs from its frame's is a resize under way
+  public var target: CGRect?
+  /// How opaque it is seen while shown: less while it fades in
+  public var alpha: Double
 
-  public init(frame: CGRect?, visible: Bool, presented: CGRect? = nil) {
+  public init(
+    frame: CGRect?, visible: Bool, presented: CGRect? = nil, target: CGRect? = nil,
+    alpha: Double = 1
+  ) {
     self.frame = frame
     self.visible = visible
     self.presented = presented
+    self.target = target
+    self.alpha = alpha
   }
 }
 
@@ -29,14 +39,38 @@ extension Model {
   public func shown(at now: Double) -> [WindowID: Shown] {
     if layout.overviewZoom(at: now) < 1 { return overview(at: now) }
     var result: [WindowID: Shown] = [:]
+    let resizing = layout.resizing
     for placement in layout.placements(at: now) {
+      let window = placement.window
       // A window the window server drags by its title bar is where the press has it: a move
       // from the Dock now would end that drag
-      if windows[placement.window]?.sticky == true || press?.follows == placement.window {
-        result[placement.window] = Shown(frame: nil, visible: true)
-      } else {
-        result[placement.window] = Shown(frame: placement.frame, visible: placement.isVisible)
+      if windows[window]?.sticky == true || press?.follows == window {
+        result[window] = Shown(frame: nil, visible: true)
+        continue
       }
+      var shown = Shown(
+        frame: placement.frame, visible: placement.isVisible, target: placement.target)
+      let size = windows[window]?.actual?.size
+      if let opening = placement.opening {
+        // niri's open animation (Transaction.swift) on the window at its app's size, so one its
+        // app has not sized yet is scaled about its own centre, never stretched; held hidden
+        // until it starts
+        let own = CGRect(origin: placement.frame.origin, size: size ?? placement.frame.size)
+        let scale = 0.5 + opening / 2
+        shown.visible = shown.visible && opening > 0
+        shown.alpha = opening
+        shown.presented = own.insetBy(
+          dx: own.width * (1 - scale) / 2, dy: own.height * (1 - scale) / 2)
+      } else if let resizing, resizing.window == window, !placement.isFloating, let size {
+        // An edge dragged with the mouse: the tile is shown at the size its app has drawn, its
+        // other edges where the drag keeps them, so it follows the app with no cover
+        var frame = CGRect(origin: placement.frame.origin, size: size)
+        if resizing.edges.contains(.left) { frame.origin.x = placement.frame.maxX - size.width }
+        if resizing.edges.contains(.top) { frame.origin.y = placement.frame.maxY - size.height }
+        shown.frame = frame
+        shown.target = frame
+      }
+      result[window] = shown
     }
     let specialArea = layout.displays.first { specialShown.contains($0.id) }?.spec.workArea
     for window in windows.values where result[window.id] == nil {
@@ -49,7 +83,8 @@ extension Model {
         continue
       }
       let origin = CGPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2)
-      result[window.id] = Shown(frame: CGRect(origin: origin, size: size), visible: true)
+      let frame = CGRect(origin: origin, size: size)
+      result[window.id] = Shown(frame: frame, visible: true, target: frame)
     }
     return result
   }
@@ -84,13 +119,13 @@ public struct Committer: Equatable, Sendable {
     public var visible: Bool?
     public var covered = false
     public var presented: CGRect?
+    public var alpha = 1.0
+    /// How much of its cover shows, while one is up
+    public var coverAlpha: Double?
+    /// Where it was when the Dock was last asked to keep a capture of it
+    public var kept: CGRect?
   }
 
-  /// A new window shows once its app has it at the size asked, or this long after it appeared
-  public static let revealLimit = 0.3
-  /// A cover comes down this long after it went up for a size, sized or not: an app may keep
-  /// another size for good (a minimum it does not report)
-  public static let coverLimit = 1.0
   /// Sizes this close count as equal: apps round to whole points, terminals to cells
   public static let sizeSlack = 2.0
 
@@ -99,21 +134,10 @@ public struct Committer: Equatable, Sendable {
   /// two after the Dock made it, by when the next one may have gone
   private var sent: [WindowID: [CGPoint]] = [:]
   private static let sentKept = 4
-  /// When each window not yet shown was first seen
-  private var waiting: [WindowID: Double] = [:]
-  /// Each window's cover for the size it went up for: up until the app has that size, or for
-  /// `coverLimit`
-  private var covering: [WindowID: Cover] = [:]
-  private struct Cover: Equatable {
-    var since: Double
-    var size: CGSize
-    var up: Bool
-  }
+  /// The size each covered window was shown at as its cover went up
+  private var covering: [WindowID: CGSize] = [:]
 
   public init() {}
-
-  /// Nothing waits on time: no window held back for its size
-  public var isIdle: Bool { waiting.isEmpty && !covering.values.contains(where: \.up) }
 
   /// Forgets everything applied, as when the payload comes back into a new Dock: the next frame
   /// sends it all again.
@@ -150,6 +174,14 @@ public struct Committer: Equatable, Sendable {
 
   /// The ops that bring the Dock from what it applied to `shown`, given each window's `actual`
   /// frame in `model`.
+  ///
+  /// A window whose shown size differs from the one it comes to rest at is being resized by the
+  /// Layout, which set the motion off once its app had the new size (Transaction.swift). It is
+  /// seen through a cover, a still of how it looked as the resize began, taken before its app was
+  /// asked: whole while the app has not yet taken another size, then crossfading into the live
+  /// window as the shown size nears the app's, as niri's resize crossfades its snapshot into the
+  /// window (`ResizeRenderElement`, tile.rs:1125-1180). At rest a window is seen as its app has
+  /// it, never through a still.
   public mutating func ops(for shown: [WindowID: Shown], in model: Model, at now: Double)
     -> [WindowOp]
   {
@@ -163,20 +195,13 @@ public struct Committer: Equatable, Sendable {
         // A zoom comes off a window hidden too (the overview closing on a column scrolled away,
         // or another workspace's), or it shows zoomed when it is next seen
         if had.presented != nil && !had.covered { op.presented = WindowOp.unpresented }
-        had.presented = nil
-        had.visible = false
-        had.covered = false
+        had = Applied(origin: had.origin, visible: false)
         covering[id] = nil
-        // A window hidden before it was revealed waits for nothing: it shows when next wanted
-        waiting[id] = nil
       } else {
-        let actual = model.windows[id]?.actual
-        let sized = want.frame.map { frame in
-          actual.map { Self.sameSize($0.size, frame.size) } ?? false
-        }
+        let actual = model.windows[id]?.actual?.size
         // The live window itself is zoomed (a presented frame with no cover up), and is no longer
         let unzooms = had.presented != nil && !had.covered && want.presented == nil
-        var covers = false
+        var coverAlpha: Double?
         if let frame = want.frame {
           if had.origin != frame.origin {
             op.origin = frame.origin
@@ -184,37 +209,53 @@ public struct Committer: Equatable, Sendable {
             sent[id, default: []].append(frame.origin)
             if sent[id]!.count > Self.sentKept { sent[id]!.removeFirst() }
           }
-          // Shown through a cover while its app resizes it, but only once it has been shown, and
-          // not while its zoom comes off: the cover would go up over the window still zoomed, and
-          // the zoom stay on once it came down
-          if sized == false && had.visible == true && !unzooms {
-            let since = covering[id].flatMap { $0.size == frame.size ? $0.since : nil } ?? now
-            covers = now - since < Self.coverLimit
-            covering[id] = Cover(since: since, size: frame.size, up: covers)
+          // Only for a window already shown, whose still is of it, and not while its zoom comes
+          // off: the cover would go up over the window still zoomed
+          if let target = want.target, !Self.sameSize(frame.size, target.size),
+            had.visible == true, !unzooms
+          {
+            let from = covering[id] ?? frame.size
+            covering[id] = from
+            coverAlpha = Self.coverAlpha(shown: frame.size, from: from, actual: actual)
           } else {
             covering[id] = nil
           }
         }
+        let covers = coverAlpha != nil
         if covers != had.covered { op.covered = covers }
+        if let coverAlpha, coverAlpha != had.coverAlpha { op.coverAlpha = coverAlpha }
         had.covered = covers
-        // Seen elsewhere than where it is (zoomed, or its cover's frame). A zoom comes off by
-        // clearing the transform (WindowOp.unpresented), whatever size its app gave the window; a
-        // cover's frame goes with the cover
+        had.coverAlpha = coverAlpha
+        // Seen elsewhere than where it is (zoomed, growing in, or its cover's frame). A zoom comes
+        // off by clearing the transform (WindowOp.unpresented), whatever size its app gave the
+        // window; a cover's frame goes with the cover
         let seen = want.presented ?? (covers ? want.frame : nil)
         if unzooms {
           op.presented = WindowOp.unpresented
         } else if let at = seen, at != had.presented {
           op.presented = at
         }
+        // The Dock shows the window through a partial cover where the cover is presented
+        if op.coverAlpha != nil, op.presented == nil, let at = seen { op.presented = at }
         had.presented = seen
         if had.visible != true {
-          let since = waiting[id] ?? now
-          waiting[id] = since
-          if sized != false || now - since >= Self.revealLimit {
-            op.visible = true
-            had.visible = true
-            waiting[id] = nil
-          }
+          op.visible = true
+          had.visible = true
+        }
+        if want.alpha != had.alpha {
+          op.alpha = want.alpha
+          had.alpha = want.alpha
+        }
+        // A capture to close with, of the window at rest as it is seen: the Dock keeps one per
+        // shown window and drops it when the window moves, is covered or hidden
+        if let frame = want.frame, frame == (want.target ?? frame), seen == nil, !covers,
+          want.alpha == 1, actual.map({ Self.sameSize($0, frame.size) }) == true,
+          had.kept != frame
+        {
+          op.keep = true
+          had.kept = frame
+        } else if covers || had.kept != want.frame {
+          had.kept = nil
         }
       }
       applied[id] = had
@@ -222,14 +263,24 @@ public struct Committer: Equatable, Sendable {
     }
     for id in applied.keys where shown[id] == nil {
       applied[id] = nil
-      waiting[id] = nil
       covering[id] = nil
       sent[id] = nil
     }
     return ops
   }
 
-  private static func sameSize(_ a: CGSize, _ b: CGSize) -> Bool {
+  /// How much of a cover shows over its window shown at `shown`: all of it until the app has a
+  /// size other than `from`, the one shown as the cover went up, then the share of the way from
+  /// `from` to the app's size still to go, so the cover is gone as the shown size reaches it.
+  static func coverAlpha(shown: CGSize, from: CGSize, actual: CGSize?) -> Double {
+    guard let actual, !sameSize(actual, from) else { return 1 }
+    func distance(_ a: CGSize, _ b: CGSize) -> Double {
+      max(abs(a.width - b.width), abs(a.height - b.height))
+    }
+    return min(distance(shown, actual) / distance(from, actual), 1)
+  }
+
+  static func sameSize(_ a: CGSize, _ b: CGSize) -> Bool {
     abs(a.width - b.width) <= sizeSlack && abs(a.height - b.height) <= sizeSlack
   }
 }

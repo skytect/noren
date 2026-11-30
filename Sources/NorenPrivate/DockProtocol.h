@@ -80,6 +80,9 @@ typedef CF_OPTIONS(uint16_t, NOROpChange) {
   NOROpCover = 1 << 5,    // a still capture of it as it is now covers it, and it goes to alpha 0;
                           // presented up to `reach` without stretching
   NOROpUncover = 1 << 6,  // its cover comes down, the window taking the cover's alpha
+  NOROpCoverAlpha = 1 << 7,  // its cover shows `coverAlpha` of itself over the window: under 1,
+                             // the window shows through, at `presented` scaled down only
+  NOROpKeep = 1 << 8,        // a capture of it as it is now is kept, to show it closing
 };
 
 // A change to one window in a NORMessageCommit, in the same coordinates as NORMove's. Every op of
@@ -92,6 +95,7 @@ typedef struct {
   int16_t order;      // 1 above `relative`, -1 below it, 0 out of the screen
   uint32_t relative;  // 0: the top or bottom of the window's level
   float alpha;
+  float coverAlpha;
   uint32_t passThrough;
   CGPoint origin;
   CGRect presented;

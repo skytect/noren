@@ -110,7 +110,7 @@ struct SeededGenerator: RandomNumberGenerator {
       let before = layout.placements(at: now)
       layout.apply(command, at: now)
       switch command {
-      case .open(let window, _, _):
+      case .open(let window, _, _, _):
         open.append(window)
         next += 1
       case .close(let window): open.removeAll { $0 == window }

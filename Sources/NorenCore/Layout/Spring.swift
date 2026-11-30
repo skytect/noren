@@ -91,6 +91,17 @@ public struct Spring: Equatable, Sendable {
     target = newTarget
   }
 
+  /// Holds a motion begun at `now` or later where it starts until `deadline`, when it sets off as
+  /// it would have at `now`; one already under way runs on.
+  public mutating func hold(from now: Double, until deadline: Double) {
+    if start >= now { start = max(start, deadline) }
+  }
+
+  /// Sets a held motion off at `now` rather than at its deadline.
+  public mutating func release(at now: Double) {
+    start = min(start, now)
+  }
+
   /// Moves the whole motion by `delta`, as when the frame it is measured in moves under it.
   public mutating func shift(by delta: Double) {
     from += delta

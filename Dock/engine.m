@@ -11,7 +11,14 @@
 // clicks go through it. Where a window changes size, which only its app can do, noren covers it:
 // a still capture of it, drawn by the Dock (NORCover, glide.h), shown unstretched and clipped to
 // the size noren presents, while the real window, at alpha 0, is resized under it. A covered
-// window's alpha and presented frame are its cover's.
+// window's alpha and presented frame are its cover's. As the resize ends noren lets the window
+// show through its cover (`coverAlpha`), at the presented frame, scaled down where the window is
+// larger and at its own size where it is smaller, never stretched up.
+//
+// A window closing shrinks a little and fades out where it was, as niri's do. The window server
+// says a window is gone (notification 1326) only once it is, with nothing left to capture, so a
+// capture of each window shown is kept, taken when noren says it has come to rest (NOROpKeep),
+// and dropped as it moves, is covered or hidden.
 //
 // A commit carries the decorations shown with its windows too, the focus rings, tab indicators and
 // insert hint (decoration.m), put in place in the same transaction.
@@ -55,6 +62,29 @@ static NSMutableDictionary<NSNumber *, NORCover *> *gCovered;
 // The system alpha the engine gave each window it did not leave at 1, by window id: the cover's
 // while the window is covered, the window's own otherwise
 static NSMutableDictionary<NSNumber *, NSNumber *> *gAlpha;
+// How much of each cover shows over its window, where not all of it, by window id
+static NSMutableDictionary<NSNumber *, NSNumber *> *gCoverAlpha;
+
+// A capture of a shown window at rest, kept to show it closing, and the frame it was taken at
+@interface NORKept : NSObject {
+ @public
+  CGImageRef image;
+  CGRect frame;
+}
+@end
+
+@implementation NORKept
+- (void)dealloc {
+  CGImageRelease(image);
+}
+@end
+
+// The latest capture of each window shown, by window id
+static NSMutableDictionary<NSNumber *, NORKept *> *gKept;
+// niri's close animation: 150 ms, eased out quadratically, to 0.8 of the size (niri-config
+// src/animations.rs:240-250, src/layout/closing_window.rs:273-289)
+static const double kCloseDuration = 0.15;
+static const double kCloseScale = 0.8;
 
 // Facts heard and not yet sent, on gQueue
 static NSMutableData *gFacts;
@@ -99,6 +129,87 @@ void NOREngineShow(uint32_t window) {
 // The alpha `window` is seen at, as the engine left it
 static float Alpha(NSNumber *window) { return gAlpha[window] ? gAlpha[window].floatValue : 1; }
 
+// How much of `window`'s cover shows over it
+static float CoverAlpha(NSNumber *window) {
+  return gCoverAlpha[window] ? gCoverAlpha[window].floatValue : 1;
+}
+
+// Gives `window` and its `cover`, if it has one, the system alphas it is seen at: a whole cover
+// hides the window under it, a partial one lets the window show through
+static void SetSeen(CFTypeRef transaction, NSNumber *window, NORCover *cover) {
+  float alpha = Alpha(window);
+  if (!cover) {
+    SLSTransactionSetWindowSystemAlpha(transaction, window.unsignedIntValue, alpha);
+    return;
+  }
+  float over = CoverAlpha(window);
+  SLSTransactionSetWindowSystemAlpha(transaction, cover.drawn, alpha * over);
+  SLSTransactionSetWindowSystemAlpha(transaction, window.unsignedIntValue, over < 1 ? alpha : 0);
+}
+
+// Where a window of `size` is seen under its cover presented at `presented`: there, scaled down
+// where it is larger, at its own size where it is smaller (a transform only scales down)
+static CGRect Under(CGSize size, CGRect presented) {
+  return CGRectMake(presented.origin.x, presented.origin.y,
+                    MIN(size.width, presented.size.width), MIN(size.height, presented.size.height));
+}
+
+// Keeps a capture of `window` as it is now, if it stays so: where it is, uncovered and shown
+static void Keep(uint32_t window) {
+  CGRect frame;
+  if (!gCovers || SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) return;
+  // Off the payload's queue, which applies frames: a large window takes tens of milliseconds
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    CGImageRef image = NORCapture(window);
+    if (!image) return;
+    dispatch_async(gQueue, ^{
+      NSNumber *key = @(window);
+      CGRect now;
+      if (gNoren && !gCovered[key] && !gAlpha[key] &&
+          SLSGetWindowBounds(gConnection, window, &now) == kCGErrorSuccess &&
+          CGRectEqualToRect(now, frame)) {
+        NORKept *kept = [NORKept new];
+        kept->image = CGImageRetain(image);
+        kept->frame = frame;
+        gKept[key] = kept;
+      }
+      CGImageRelease(image);
+    });
+  });
+}
+
+// `kept`, of `window` just gone, over where it was, shrinks about its centre and fades out
+static void Close(uint32_t window, NORKept *kept) {
+  CGRect frame = kept->frame;
+  NORCover *cover = NORCoverCreate(window, frame, kept->image, frame.size);
+  if (!cover) return;
+  // In front of its level: the window it stands for, mostly the focused one, is gone
+  SLSOrderWindow(gConnection, cover.drawn, 1, 0);
+  NSDate *began = [NSDate date];
+  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gQueue);
+  dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 120, 0);
+  dispatch_source_set_event_handler(timer, ^{
+    double linear = MIN(-began.timeIntervalSinceNow / kCloseDuration, 1);
+    double progress = 1 - (1 - linear) * (1 - linear);
+    double scale = 1 - (1 - kCloseScale) * progress;
+    CGRect shown = CGRectInset(frame, frame.size.width * (1 - scale) / 2,
+                               frame.size.height * (1 - scale) / 2);
+    CFTypeRef transaction = SLSTransactionCreate(gConnection);
+    if (transaction) {
+      SLSTransactionSetWindowTransform(transaction, cover.drawn, 0, 0,
+                                       NORCoverCropping(cover, frame.size, shown));
+      SLSTransactionSetWindowSystemAlpha(transaction, cover.drawn, (float)(1 - progress));
+      SLSTransactionCommit(transaction, 0);
+      CFRelease(transaction);
+    }
+    if (linear < 1) return;
+    // Cancelling lets go of this handler, and with it the timer
+    dispatch_source_cancel(timer);
+    NORCoverRelease(cover);
+  });
+  dispatch_resume(timer);
+}
+
 // Where a window left off every display goes back to: the main display's top-left, as far in
 // as its size allows. Its workspace's place was off the screens (another workspace, a column
 // scrolled away), and nothing would bring it back once noren is gone.
@@ -140,6 +251,8 @@ static void Restore(void) {
   CFRelease(transaction);
   for (NORCover *cover in gCovered.objectEnumerator) NORCoverRelease(cover);
   [gCovered removeAllObjects];
+  [gCoverAlpha removeAllObjects];
+  [gKept removeAllObjects];
   [gChanged removeAllObjects];
   [gOrderedOut removeAllObjects];
   [gMoved removeAllObjects];
@@ -186,8 +299,6 @@ static NORCover *Cover(uint32_t window, CGSize reach, CFTypeRef transaction) {
   CGImageRelease(image);
   if (!cover) return nil;
   SLSTransactionOrderWindowGroup(transaction, cover.drawn, 1, window);
-  SLSTransactionSetWindowSystemAlpha(transaction, cover.drawn, Alpha(@(window)));
-  SLSTransactionSetWindowSystemAlpha(transaction, window, 0);
   return cover;
 }
 
@@ -213,15 +324,25 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
     // its app may have cleared it (AppKit's setIgnoresMouseEvents does).
     BOOL hidden = op.changes & NOROpEvents ? op.passThrough : [gAlpha[key] isEqual:@0];
     if (hidden) SetTagged(op.window, YES);
+    // Its frame once this op applies: a transform is from the screen, so it goes with the move
+    CGRect frame = CGRectNull;
+    BOOL bounded = op.changes & (NOROpPresent | NOROpUncover) &&
+                   SLSGetWindowBounds(gConnection, op.window, &frame) == kCGErrorSuccess;
     // In an op: move, then cover, then alpha
     if (op.changes & NOROpMove) {
       SLSTransactionMoveWindowWithGroup(transaction, op.window, op.origin);
       [gMoved addObject:key];
+      frame.origin = op.origin;
+      NORKept *kept = gKept[key];
+      if (kept && !CGPointEqualToPoint(kept->frame.origin, op.origin)) {
+        [gKept removeObjectForKey:key];
+      }
     }
     NORCover *cover = gCovered[key];
     if (op.changes & NOROpCover && !cover && gCovers) {
       cover = Cover(op.window, op.reach, transaction);
       if (cover) gCovered[key] = cover;
+      [gKept removeObjectForKey:key];
     }
     if (op.changes & NOROpOrder) {
       SLSTransactionOrderWindowGroup(transaction, op.window, op.order, op.relative);
@@ -234,36 +355,35 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
     if (op.changes & NOROpAlpha) {
       gAlpha[key] = op.alpha < 1 ? @(op.alpha) : nil;
       [alphaSet addObject:key];
+      if (op.alpha == 0) [gKept removeObjectForKey:key];
     }
+    if (op.changes & NOROpCoverAlpha) gCoverAlpha[key] = op.coverAlpha < 1 ? @(op.coverAlpha) : nil;
     if (op.changes & NOROpUncover && cover) {
-      // The window takes back the alpha its cover had
+      // The window takes back the alpha its cover had, seen where it is
       [gCovered removeObjectForKey:key];
+      [gCoverAlpha removeObjectForKey:key];
       [uncovered addObject:cover];
       cover = nil;
-      SLSTransactionSetWindowSystemAlpha(transaction, op.window, Alpha(key));
-    } else if (op.changes & NOROpAlpha) {
-      SLSTransactionSetWindowSystemAlpha(transaction, cover ? cover.drawn : op.window, op.alpha);
+      if (bounded) SLSTransactionSetWindowTransform(transaction, op.window, 0, 0, NORShowing(frame, frame));
+    }
+    if (op.changes & (NOROpAlpha | NOROpCover | NOROpCoverAlpha | NOROpUncover)) {
+      SetSeen(transaction, key, cover);
     }
     if (op.changes & NOROpPresent && (op.presented.size.width <= 0 || op.presented.size.height <= 0)) {
       // Back as it is: shown at its own bounds, as Restore does (a window transform is from the
       // screen, so the identity would put it at the screen's corner). Its cover, if it still has
       // one, comes down on its own
-      CGRect frame;
-      if (!cover && SLSGetWindowBounds(gConnection, op.window, &frame) == kCGErrorSuccess) {
-        if (op.changes & NOROpMove) frame.origin = op.origin;
+      if (!cover && bounded) {
         SLSTransactionSetWindowTransform(transaction, op.window, 0, 0, NORShowing(frame, frame));
       }
     } else if (op.changes & NOROpPresent) {
       if (cover) {
         SLSTransactionSetWindowTransform(transaction, cover.drawn, 0, 0,
                                          NORCoverCropping(cover, op.presented.size, op.presented));
-      } else {
-        CGRect frame;
-        if (SLSGetWindowBounds(gConnection, op.window, &frame) == kCGErrorSuccess) {
-          if (op.changes & NOROpMove) frame.origin = op.origin;
-          SLSTransactionSetWindowTransform(transaction, op.window, 0, 0,
-                                           NORShowing(frame, op.presented));
-        }
+      }
+      if (bounded && (!cover || CoverAlpha(key) < 1)) {
+        CGRect seen = cover ? Under(frame.size, op.presented) : op.presented;
+        SLSTransactionSetWindowTransform(transaction, op.window, 0, 0, NORShowing(frame, seen));
       }
     }
     [gChanged addObject:key];
@@ -276,6 +396,7 @@ NSArray<NSNumber *> *NOREngineCommit(NSData *data) {
   if (gCovers) NORDecorationsCommitted();
   for (NSUInteger i = 0; i < count; i++) {
     if (ops[i].changes & NOROpEvents && !ops[i].passThrough) SetTagged(ops[i].window, NO);
+    if (ops[i].changes & NOROpKeep && NORGlideMoves()) Keep(ops[i].window);
   }
   if (uncovered.count) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NORCoverLinger * NSEC_PER_SEC)),
@@ -302,13 +423,23 @@ void NOREngineTell(NORFact fact) {
   dispatch_async(gQueue, ^{
     if (!gNoren) return;
     if (fact.kind == NORFactDestroyed) {
+      NSNumber *key = @(fact.window);
       // Its cover would stay on screen with nothing under it
-      NORCoverRelease(gCovered[@(fact.window)]);
-      [gCovered removeObjectForKey:@(fact.window)];
-      [gChanged removeObject:@(fact.window)];
-      [gOrderedOut removeObject:@(fact.window)];
-      [gMoved removeObject:@(fact.window)];
-      [gAlpha removeObjectForKey:@(fact.window)];
+      NORCoverRelease(gCovered[key]);
+      [gCovered removeObjectForKey:key];
+      [gCoverAlpha removeObjectForKey:key];
+      [gChanged removeObject:key];
+      [gOrderedOut removeObject:key];
+      [gMoved removeObject:key];
+      [gAlpha removeObjectForKey:key];
+      // Gone, not only gone to another space (a move onto another display), which keeps bounds
+      NORKept *kept = gKept[key];
+      [gKept removeObjectForKey:key];
+      CGRect frame;
+      if (kept && NORGlideMoves() &&
+          SLSGetWindowBounds(gConnection, fact.window, &frame) != kCGErrorSuccess) {
+        Close(fact.window, kept);
+      }
     }
     BOOL due = gFacts.length == 0;
     [gFacts appendBytes:&fact length:sizeof fact];
@@ -330,6 +461,8 @@ void NOREngineStart(int connection, dispatch_queue_t queue, BOOL covers) {
   gMoved = [NSMutableSet set];
   gCovered = [NSMutableDictionary dictionary];
   gAlpha = [NSMutableDictionary dictionary];
+  gCoverAlpha = [NSMutableDictionary dictionary];
+  gKept = [NSMutableDictionary dictionary];
   gFacts = [NSMutableData data];
   if (covers) NORDecorationsStart(connection);
 }

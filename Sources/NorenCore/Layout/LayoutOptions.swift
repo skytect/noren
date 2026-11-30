@@ -122,4 +122,19 @@ struct FrameMotion: Equatable, Sendable {
     x.isSettled(at: time) && y.isSettled(at: time) && width.isSettled(at: time)
       && height.isSettled(at: time)
   }
+
+  /// Holds the motion where it starts until `deadline`, if it began at `now` (Spring.hold).
+  mutating func hold(from now: Double, until deadline: Double) {
+    x.hold(from: now, until: deadline)
+    y.hold(from: now, until: deadline)
+    width.hold(from: now, until: deadline)
+    height.hold(from: now, until: deadline)
+  }
+
+  mutating func release(at now: Double) {
+    x.release(at: now)
+    y.release(at: now)
+    width.release(at: now)
+    height.release(at: now)
+  }
 }

@@ -34,6 +34,9 @@ void NORGlideClose(uint32_t window);
 // moving it later shifts that wrong place along. Run as the payload starts, and on its sweep.
 void NORGlideRepair(void);
 
+// Whether windows move with motion: noren's setting (NOR_MOTION_KEY) is on and Reduce Motion off
+BOOL NORGlideMoves(void);
+
 // Whether at least half of `window` is on a screen: not hidden in a corner.
 BOOL NORWindowShown(uint32_t window);
 

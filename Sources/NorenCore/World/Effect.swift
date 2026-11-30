@@ -43,21 +43,33 @@ public struct WindowOp: Equatable, Sendable {
   /// the Dock reads the window's real size, which its app may have kept from the size asked, and a
   /// transform onto the frame asked would scale it.
   public static let unpresented = CGRect.zero
-  /// Put a still capture over the window, at its presented frame, while its app resizes it; false
+  /// How opaque it is seen while shown (1 once shown, unless said otherwise)
+  public var alpha: Double?
+  /// Put a still capture over the window, at its presented frame, while it is resized; false
   /// takes the cover away
   public var covered: Bool?
+  /// How much of the cover shows over the window while one is up: 1 (as it goes up, unless said
+  /// otherwise) hides the window under it, less shows the window through it at its presented
+  /// frame, never scaled up
+  public var coverAlpha: Double?
+  /// Keep a capture of the window as it is now, to show it closing
+  public var keep = false
   /// Ordered just above this window (0: to the top of its level)
   public var above: WindowID?
 
   public init(
     window: WindowID, origin: CGPoint? = nil, visible: Bool? = nil, presented: CGRect? = nil,
-    covered: Bool? = nil, above: WindowID? = nil
+    alpha: Double? = nil, covered: Bool? = nil, coverAlpha: Double? = nil, keep: Bool = false,
+    above: WindowID? = nil
   ) {
     self.window = window
     self.origin = origin
     self.visible = visible
     self.presented = presented
+    self.alpha = alpha
     self.covered = covered
+    self.coverAlpha = coverAlpha
+    self.keep = keep
     self.above = above
   }
 }

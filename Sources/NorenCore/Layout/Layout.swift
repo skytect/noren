@@ -30,12 +30,14 @@ public enum LayoutCommand: Equatable, Sendable {
   /// A new window on the focused display, focused: a tile as a column right of focus, or, given
   /// `float`, a floating window of that size centred over the columns. Given `on`, a workspace
   /// other than the focused one (the app's usual one, `usualWorkspace(of:)`), it opens there
-  /// quietly, and focus stays where it is.
-  case open(WindowID, float: CGSize? = nil, on: WorkspaceID? = nil)
+  /// quietly, and focus stays where it is. Given `opening`, a window its app just made, it plays
+  /// the open animation once it is shown (Transaction.swift).
+  case open(WindowID, float: CGSize? = nil, on: WorkspaceID? = nil, opening: Bool = false)
   case close(WindowID)
   /// What the window server reports about a window after it moved or resized: a floating window
-  /// is now there; a tile shown larger than laid out has an app that will not go smaller, and is
-  /// never laid out smaller again until its size is set afresh.
+  /// is now there, and a tile moves on from where it is; a tile shown larger than laid out has an
+  /// app that will not go smaller, and is never laid out smaller again until its size is set
+  /// afresh. A tile waiting for its app to take a size (`transaction`) is not yet anywhere new.
   case observe(WindowID, frame: CGRect)
   /// Focus `window` wherever it is, as when an app is activated.
   case activate(WindowID)
@@ -154,6 +156,9 @@ public struct Placement: Equatable, Sendable {
   public let isFloating: Bool
   /// Whether it is being dragged out of its place; it comes last, over everything.
   public let isMoving: Bool
+  /// How far its open animation is, from 0 (held, not yet shown) towards 1; nil when it plays
+  /// none.
+  public let opening: Double?
 }
 
 /// The whole layout. It saves at rest (`Codable`): a layout read back shows every window where it
@@ -171,6 +176,8 @@ public struct Layout: Equatable, Sendable, Codable {
   /// The overview is open, or opening (Overview.swift). Not saved.
   public internal(set) var overviewOpen = false
   var overviewMotion = OverviewMotion.still
+  /// The tiles waiting for their apps to take new sizes, and the motion held for them. Not saved.
+  public internal(set) var transaction: Transaction?
 
   private enum CodingKeys: String, CodingKey {
     case displays, focusedDisplay, options, lastWorkspaceID, shownWhenGone
@@ -223,6 +230,14 @@ public struct Layout: Equatable, Sendable, Codable {
     displays.first { $0.spec.frame.contains(point) }.map { $0.workspaces[$0.activeWorkspace].id }
   }
 
+  /// The tile being resized with the mouse, and the edges dragged.
+  public var resizing: (window: WindowID, edges: ResizeEdges)? {
+    for workspace in displays.flatMap(\.workspaces) {
+      if let resize = workspace.resize { return (resize.window, resize.edges) }
+    }
+    return nil
+  }
+
   /// The windows in fullscreen columns.
   public var fullscreenWindows: Set<WindowID> {
     Set(
@@ -240,16 +255,34 @@ public struct Layout: Equatable, Sendable, Codable {
   public mutating func apply(_ command: LayoutCommand, at now: Double) {
     // An observed frame is where the window really is, so it starts from there.
     var observed: (WindowID, CGRect)?
-    if case .observe(let window, let frame) = command { observed = (window, frame) }
+    if case .observe(let window, let frame) = command {
+      expireTransaction(at: now)
+      if transaction?.sizes[window] != nil { return }
+      observed = (window, frame)
+    }
     changing(at: now, observed: observed) { $0.perform(command, now: now) }
   }
 
-  /// Makes a change and keeps every window shown where it was: the one rule of motion.
+  /// Makes a change and keeps every window shown where it was: the one rule of motion. Motion
+  /// waits while tiles it gave new sizes have not taken them (`awaitSizes`).
   mutating func changing(
     at now: Double, observed: (WindowID, CGRect)? = nil, _ change: (inout Layout) -> Void
   ) {
-    var before = shownFrames(at: now)
-    if let (window, frame) = observed, before[window] != nil { before[window] = frame }
+    var before: [WindowID: CGRect] = [:]
+    var sizes: [WindowID: CGSize] = [:]
+    forEachWindow(at: now, settled: false) { _, _, placed in
+      before[placed.window] = placed.shown(at: now)
+      sizes[placed.window] = placed.frame.size
+    }
+    // An app that has the size laid out says nothing of how the tile is shown: the glide to that
+    // size goes on from where it is, and only the place comes from the report
+    if let (window, frame) = observed, let shown = before[window] {
+      // Within the points apps round sizes to
+      let asked = sizes[window].map {
+        abs($0.width - frame.width) <= 2 && abs($0.height - frame.height) <= 2
+      }
+      before[window] = asked == true ? CGRect(origin: frame.origin, size: shown.size) : frame
+    }
     change(&self)
     for index in displays.indices {
       if displays[index].needsTrailingEmpty {
@@ -259,6 +292,7 @@ public struct Layout: Equatable, Sendable, Codable {
       displays[index].removeEmptyWorkspaces()
     }
     keepContinuous(from: before, at: now)
+    awaitSizes(from: sizes, at: now)
   }
 
   /// Follows the fingers or pointer of a view swipe, in the unit it began with, positive moving
@@ -283,6 +317,7 @@ public struct Layout: Equatable, Sendable, Codable {
   /// Drops motion that has finished by `now` and the workspaces it left empty. Call once a frame;
   /// it changes nothing on screen.
   public mutating func advance(to now: Double) {
+    expireTransaction(at: now)
     for index in displays.indices {
       displays[index].settle(at: now)
       displays[index].removeEmptyWorkspaces()
@@ -336,7 +371,7 @@ public struct Layout: Equatable, Sendable, Codable {
   mutating func perform(_ command: LayoutCommand, now: Double) {
     switch command {
     case .setDisplays(let specs): setDisplays(specs)
-    case .open(let window, let size, let on):
+    case .open(let window, let size, let on, let opening):
       guard !displays.isEmpty, locate(window) == nil, interactiveMove?.window != window else {
         return
       }
@@ -355,6 +390,7 @@ public struct Layout: Equatable, Sendable, Codable {
       } else {
         displays[d].workspaces[w].insert(.tile(Tile(window: window), width), context)
       }
+      if opening { displays[d].workspaces[w].startOpening(window, at: now) }
     case .close(let window):
       if interactiveMove?.window == window { interactiveMove = nil }
       guard let (d, w) = locate(window) else { return }
@@ -679,11 +715,13 @@ public struct Layout: Equatable, Sendable, Codable {
   // MARK: Where windows are
 
   /// A window where the layout puts it, before its own motion.
-  private struct Placed {
+  struct Placed {
     var window: WindowID
     /// Global window-server coordinates.
     var frame: CGRect
     var motion: FrameMotion?
+    /// When its open animation starts
+    var opening: Double?
     var isBackgroundTab: Bool
     var isFloating: Bool
     var isMoving = false
@@ -696,7 +734,7 @@ public struct Layout: Equatable, Sendable, Codable {
   /// Calls `body` with each window's laid-out global frame at `time`, tiles then floating
   /// windows: with the view and workspace stack where they are at `time`, or where they settle
   /// when `settled`.
-  private func forEachWindow(
+  func forEachWindow(
     at time: Double, settled: Bool, _ body: (_ display: Int, _ workspace: Int, Placed) -> Void
   ) {
     for (d, display) in displays.enumerated() {
@@ -710,14 +748,14 @@ public struct Layout: Equatable, Sendable, Codable {
         for laidOut in workspace.laidOutTiles(area, viewOffset: offset) {
           let placed = Placed(
             window: laidOut.tile.window, frame: laidOut.frame.offsetBy(dx: dx, dy: dy),
-            motion: laidOut.tile.motion, isBackgroundTab: laidOut.isBackgroundTab,
-            isFloating: false)
+            motion: laidOut.tile.motion, opening: laidOut.tile.opening,
+            isBackgroundTab: laidOut.isBackgroundTab, isFloating: false)
           body(d, w, held(placed, at: time))
         }
         for float in workspace.floating {
           let placed = Placed(
             window: float.window, frame: float.frame.offsetBy(dx: dx, dy: dy),
-            motion: float.motion, isBackgroundTab: false, isFloating: true)
+            motion: float.motion, opening: float.opening, isBackgroundTab: false, isFloating: true)
           body(d, w, held(placed, at: time))
         }
       }
@@ -726,7 +764,7 @@ public struct Layout: Equatable, Sendable, Codable {
     let target = dropTarget(at: time)
     let placed = Placed(
       window: move.window, frame: move.frame(size: lifted.size, at: target.pointer), motion: nil,
-      isBackgroundTab: false, isFloating: move.floats, isMoving: true)
+      opening: nil, isBackgroundTab: false, isFloating: move.floats, isMoving: true)
     body(target.display, target.workspace, placed)
   }
 
@@ -741,14 +779,6 @@ public struct Layout: Equatable, Sendable, Codable {
     held.frame = placed.frame.offsetBy(
       dx: (move.pointer.x - move.start.x) / zoom, dy: (move.pointer.y - move.start.y) / zoom)
     return held
-  }
-
-  private func shownFrames(at time: Double) -> [WindowID: CGRect] {
-    var frames: [WindowID: CGRect] = [:]
-    forEachWindow(at: time, settled: false) { _, _, placed in
-      frames[placed.window] = placed.shown(at: time)
-    }
-    return frames
   }
 
   /// Gives each window that was already shown the motion that starts it where it was (niri
@@ -811,7 +841,10 @@ public struct Layout: Equatable, Sendable, Codable {
           window: placed.window, display: display.id, workspace: display.workspaces[w].id,
           frame: shown, target: target, isVisible: onScreen(shown),
           isTargetVisible: w == display.activeWorkspace && onScreen(target),
-          isFloating: placed.isFloating, isMoving: placed.isMoving))
+          isFloating: placed.isFloating, isMoving: placed.isMoving,
+          opening: placed.opening.flatMap {
+            Opening.progress(from: $0, at: time, instant: options.motion.response == 0)
+          }))
     }
     return result
   }

@@ -52,6 +52,8 @@ extension Model {
 
   /// Applies `event` at `now` (seconds, the clock the Layout's springs run on).
   public mutating func reduce(_ event: Event, at now: Double, config: WorldConfig) -> [Effect] {
+    // A transaction past its deadline is over whatever happens now: no change of this event's
+    layout.expireTransaction(at: now)
     let before = self
     var effects: [Effect] = []
     switch event {
@@ -122,6 +124,7 @@ extension Model {
       askedFocus = FocusHold(window: window, until: now + FocusHold.lasts)
     }
     effects += sizeRequests(at: now)
+    releaseSized(at: now)
     var compared = before
     if case .observed(let fact) = event, fact.kind == .moved || fact.kind == .resized {
       compared.windows[fact.window]?.actual = windows[fact.window]?.actual
@@ -164,9 +167,12 @@ extension Model {
     }
     // One found already open stays on the display it is on
     let on = usual ?? (window.opened ? nil : shownWorkspace(holding: facts.frame))
+    // A window its app just made grows in as niri's do; one found already open is just placed
     switch facts.kind {
-    case .tile: layout.apply(.open(facts.id, on: on), at: now)
-    case .float: layout.apply(.open(facts.id, float: facts.frame.size, on: on), at: now)
+    case .tile: layout.apply(.open(facts.id, on: on, opening: window.opened), at: now)
+    case .float:
+      layout.apply(
+        .open(facts.id, float: facts.frame.size, on: on, opening: window.opened), at: now)
     case .ignore: break
     }
   }
@@ -501,6 +507,17 @@ extension Model {
     return CGPoint(
       x: inside(target.minX, target.width, area.minX, area.maxX),
       y: inside(target.minY, target.height, area.minY, area.maxY))
+  }
+
+  /// Sets off the motion the Layout holds once every tile it waits on has the size asked, or has
+  /// gone (Transaction.swift).
+  private mutating func releaseSized(at now: Double) {
+    guard let pending = layout.transaction else { return }
+    let sized = pending.sizes.allSatisfy { id, size in
+      guard let window = windows[id] else { return true }
+      return window.actual.map { Committer.sameSize($0.size, size) } ?? false
+    }
+    if sized { layout.release(at: now) }
   }
 
   // MARK: Where things are

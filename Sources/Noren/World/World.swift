@@ -120,6 +120,10 @@ final class World {
     cause = event
     let due = model.due
     let effects = model.reduce(event, at: now, config: config)
+    // Before any app is asked a size: a cover for a resize goes up over the window as it was
+    if effects.contains(where: { if case .setSize = $0 { true } else { false } }) {
+      commitFrame(at: now)
+    }
     for effect in effects { perform?(effect) }
     if let next = model.due, next != due {
       Task { [weak self] in
@@ -158,26 +162,33 @@ final class World {
   @objc private func step(_ link: CADisplayLink) {
     let now = CACurrentMediaTime()
     model.layout.advance(to: now)
-    let shown = model.shown(at: now)
-    let ops = committer.ops(for: shown, in: model, at: now)
-    let decorations = decorations(shown: shown, at: now)
-    let decorationsChanged = decorations != sentDecorations
-    let changed = !ops.isEmpty || decorationsChanged
-    if changed {
-      commit?(Frame(hideMethod: hideMethod, ops: ops, decorations: decorations))
-      sentDecorations = decorations
-    }
+    let (ops, decorationsChanged) = commitFrame(at: now)
     let settled = model.layout.isSettled(at: now)
-    if !changed && committer.isIdle && settled {
+    if ops == 0 && !decorationsChanged && settled {
       link.isPaused = true
       saveLayout()
     } else if now - lastBusyLog > 2 {
       // Why the frames go on, every 2 s at most: a loop that never stops costs CPU and saves nothing
       lastBusyLog = now
       log.debug(
-        "busy: ops \(ops.count) decorations \(decorationsChanged) idle \(self.committer.isIdle) settled \(settled)"
+        "busy: ops \(ops) decorations \(decorationsChanged) settled \(settled)"
       )
     }
+  }
+
+  /// Sends the Dock what changed in how windows and their decorations are seen at `now`: how
+  /// many ops, and whether the decorations changed.
+  @discardableResult
+  private func commitFrame(at now: Double) -> (ops: Int, decorationsChanged: Bool) {
+    let shown = model.shown(at: now)
+    let ops = committer.ops(for: shown, in: model, at: now)
+    let decorations = decorations(shown: shown, at: now)
+    let decorationsChanged = decorations != sentDecorations
+    if !ops.isEmpty || decorationsChanged {
+      commit?(Frame(hideMethod: hideMethod, ops: ops, decorations: decorations))
+      sentDecorations = decorations
+    }
+    return (ops.count, decorationsChanged)
   }
 
   /// The decorations around the windows as `shown` has them, after the Dock applies this frame.

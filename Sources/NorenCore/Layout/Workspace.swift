@@ -841,22 +841,43 @@ public struct Workspace: Equatable, Sendable {
   // MARK: Settling
 
   func isSettled(at time: Double) -> Bool {
-    view.isSettled(at: time)
-      && columns.allSatisfy { $0.tiles.allSatisfy { $0.motion?.isSettled(at: time) ?? true } }
-      && floating.allSatisfy { $0.motion?.isSettled(at: time) ?? true }
+    func opened(_ start: Double?) -> Bool { start.map { time >= $0 + Opening.duration } ?? true }
+    return view.isSettled(at: time)
+      && columns.allSatisfy {
+        $0.tiles.allSatisfy { ($0.motion?.isSettled(at: time) ?? true) && opened($0.opening) }
+      }
+      && floating.allSatisfy { ($0.motion?.isSettled(at: time) ?? true) && opened($0.opening) }
   }
 
-  /// Ends motion that has come to rest by `time`, so a settled workspace holds no springs.
+  /// Ends motion and open animations that are over by `time`, so a settled workspace holds no
+  /// springs.
   mutating func settle(at time: Double) {
+    func over(_ start: Double?) -> Double? {
+      start.flatMap { time >= $0 + Opening.duration ? nil : $0 }
+    }
     if case .moving(let spring) = view, spring.isSettled(at: time) { view = .still(spring.target) }
     for c in columns.indices {
-      for t in columns[c].tiles.indices
-      where columns[c].tiles[t].motion?.isSettled(at: time) == true {
-        columns[c].tiles[t].motion = nil
+      for t in columns[c].tiles.indices {
+        if columns[c].tiles[t].motion?.isSettled(at: time) == true {
+          columns[c].tiles[t].motion = nil
+        }
+        columns[c].tiles[t].opening = over(columns[c].tiles[t].opening)
       }
     }
-    for f in floating.indices where floating[f].motion?.isSettled(at: time) == true {
-      floating[f].motion = nil
+    for f in floating.indices {
+      if floating[f].motion?.isSettled(at: time) == true { floating[f].motion = nil }
+      floating[f].opening = over(floating[f].opening)
+    }
+  }
+
+  /// Starts `window`'s open animation at `now`.
+  mutating func startOpening(_ window: WindowID, at now: Double) {
+    if let index = columnIndex(of: window),
+      let t = columns[index].tiles.firstIndex(where: { $0.window == window })
+    {
+      columns[index].tiles[t].opening = now
+    } else if let f = floatingIndex(of: window) {
+      floating[f].opening = now
     }
   }
 }

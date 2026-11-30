@@ -28,74 +28,25 @@ import Testing
       at: 1, config: config)
   }
 
-  @Test func `a new window shows once its app has it at the size asked, moved there first`() {
-    var model = world(size: CGSize(width: 10, height: 10))
-    var committer = Committer()
-
-    let early = committer.ops(for: model.shown(at: 1), in: model, at: 1)
-    resized(&model, to: target(model).size)
-    let sized = committer.ops(for: model.shown(at: 1.05), in: model, at: 1.05)
-    let after = committer.ops(for: model.shown(at: 1.1), in: model, at: 1.1)
-
-    #expect(early == [WindowOp(window: 1, origin: target(model).origin)])
-    #expect(sized == [WindowOp(window: 1, visible: true)])
-    #expect(after.isEmpty)
-  }
-
-  @Test func `a new window whose app keeps another size shows after the limit regardless`() {
+  @Test func `a window found open is shown at once, moved to its tile`() {
     let model = world(size: CGSize(width: 10, height: 10))
     var committer = Committer()
 
-    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
-    let before = committer.ops(for: model.shown(at: 1.2), in: model, at: 1.2)
-    let limit = committer.ops(
-      for: model.shown(at: 1 + Committer.revealLimit), in: model, at: 1 + Committer.revealLimit)
+    let first = committer.ops(for: model.shown(at: 1), in: model, at: 1)
 
-    #expect(before.isEmpty)
-    #expect(limit.contains { $0.visible == true })
+    #expect(first == [WindowOp(window: 1, origin: target(model).origin, visible: true)])
   }
 
-  @Test func `a new window hidden before it was revealed leaves the committer idle`() {
-    let model = world(size: CGSize(width: 10, height: 10))
-    var committer = Committer()
-    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
-
-    _ = committer.ops(for: [1: Shown(frame: nil, visible: false)], in: model, at: 1.1)
-
-    #expect(committer.isIdle)
-  }
-
-  @Test func `a shown window is covered while its app resizes it, uncovered once it has`() {
+  @Test func `a shown window at rest at its size is captured once, to close with`() {
     var model = world(size: .zero)
     var committer = Committer()
     resized(&model, to: target(model).size)
-    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
 
-    resized(&model, to: CGSize(width: 50, height: 50))
-    let resizing = committer.ops(for: model.shown(at: 2), in: model, at: 2)
-    resized(&model, to: target(model).size)
-    let done = committer.ops(for: model.shown(at: 3), in: model, at: 3)
+    let first = committer.ops(for: model.shown(at: 1), in: model, at: 1)
+    let second = committer.ops(for: model.shown(at: 2), in: model, at: 2)
 
-    #expect(resizing == [WindowOp(window: 1, presented: target(model), covered: true)])
-    #expect(done == [WindowOp(window: 1, covered: false)])
-  }
-
-  @Test func `a cover comes down after its limit when the app keeps another size, and stays down`()
-  {
-    var model = world(size: .zero)
-    var committer = Committer()
-    resized(&model, to: target(model).size)
-    _ = committer.ops(for: model.shown(at: 1), in: model, at: 1)
-    resized(&model, to: CGSize(width: 50, height: 50))
-    _ = committer.ops(for: model.shown(at: 2), in: model, at: 2)
-
-    let late = 2 + Committer.coverLimit
-    let limit = committer.ops(for: model.shown(at: late), in: model, at: late)
-    let after = committer.ops(for: model.shown(at: late + 1), in: model, at: late + 1)
-
-    #expect(limit.contains { $0.covered == false })
-    #expect(after.isEmpty)
-    #expect(committer.isIdle)
+    #expect(first.map(\.keep) == [true])
+    #expect(second.isEmpty)
   }
 
   @Test func `a window moved by someone else is moved back, one moved by the Dock is not`() {
@@ -192,7 +143,7 @@ import Testing
       x: 600 + (frame.minX - 600) / 2, y: 400 + (frame.minY - 400) / 2, width: frame.width / 2,
       height: frame.height / 2)
     #expect(opened == [WindowOp(window: 1, presented: zoomed)])
-    #expect(closed == [WindowOp(window: 1, presented: WindowOp.unpresented)])
+    #expect(closed == [WindowOp(window: 1, presented: WindowOp.unpresented, keep: true)])
   }
 
   @Test func `closing the overview clears the zoom of a window that is hidden once it closes`() {

@@ -48,6 +48,9 @@ public struct Tile: Equatable, Sendable, Codable {
   /// How far the shown frame is from the laid-out one, gliding back to nothing. Not saved: a
   /// restored layout is at rest.
   var motion: FrameMotion?
+  /// When its open animation starts (Opening); nil once played, or for a window that plays none.
+  /// Not saved.
+  var opening: Double?
 
   private enum CodingKeys: String, CodingKey {
     case window, height, minimumSize

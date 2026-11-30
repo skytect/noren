@@ -207,7 +207,7 @@ static BOOL OnScreen(CGRect frame) {
   return NO;
 }
 
-static BOOL Moves(void) {
+BOOL NORGlideMoves(void) {
   return gMotion && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
@@ -700,7 +700,7 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
 void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   const NORFrame *frames = data.bytes;
   NSUInteger count = data.length / sizeof(NORFrame);
-  BOOL moves = Moves();
+  BOOL moves = NORGlideMoves();
   NSMutableDictionary<NSNumber *, NSValue *> *targets =
       [NSMutableDictionary dictionaryWithCapacity:count];
   Move *planned = calloc(MAX(count, 1), sizeof(Move));
@@ -851,7 +851,7 @@ BOOL NORGlidePlaced(uint32_t window) {
 }
 
 void NORGlideKeep(uint32_t window) {
-  if (!gGlides || !Moves()) return;
+  if (!gGlides || !NORGlideMoves()) return;
   CGRect frame;
   if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess || !OnScreen(frame))
     return;
@@ -888,7 +888,7 @@ void NORGlideClose(uint32_t window) {
     return;
   }
   // Its capture, if that is of it where it was, on screen
-  if (!Moves() || !shot || !shot->current || !OnScreen(shot->frame)) return;
+  if (!NORGlideMoves() || !shot || !shot->current || !OnScreen(shot->frame)) return;
   glide = Cover(window, shot->frame, shot->image, shot->frame.size);
   if (!glide) return;
   gGlides[key] = glide;
@@ -937,7 +937,7 @@ void NORGlideGrow(uint32_t window, double progress) {
   CGRect frame;
   if (SLSGetWindowBounds(gConnection, window, &frame) != kCGErrorSuccess) return;
   CGRect shown = frame;
-  if (progress < 1 && Moves()) {
+  if (progress < 1 && NORGlideMoves()) {
     // The glide's spring, from kGrowFrom to 1 over the fade
     double omega = 2 * M_PI / NOR_GLIDE_RESPONSE;
     double t = progress * NOR_FADE;

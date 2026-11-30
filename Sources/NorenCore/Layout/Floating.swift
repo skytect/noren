@@ -15,6 +15,8 @@ public struct FloatingWindow: Equatable, Sendable, Codable {
   public internal(set) var frame: CGRect
   /// As for a tile: the shown frame's distance from `frame`, gliding back. Not saved.
   var motion: FrameMotion?
+  /// As for a tile: when its open animation starts. Not saved.
+  var opening: Double?
 
   private enum CodingKeys: String, CodingKey {
     case window, frame
@@ -172,12 +174,12 @@ extension Workspace {
     }
   }
 
-  /// Ends the drag and brings the active column into view.
+  /// Ends the drag and brings the active column into view, whichever column was dragged: the view
+  /// stopped as the drag began, maybe short of it (niri brings it in only for the active one,
+  /// scrolling.rs:3703-3720, and can leave focus off screen so).
   mutating func endResize(_ context: LayoutContext) {
-    guard let resize else { return }
-    self.resize = nil
-    if columnIndex(of: resize.window) == activeColumn {
-      animateView(toColumn: activeColumn, from: nil, context)
-    }
+    guard resize != nil else { return }
+    resize = nil
+    animateView(toColumn: activeColumn, from: nil, context)
   }
 }
