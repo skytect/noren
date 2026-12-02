@@ -22,6 +22,22 @@ nonisolated enum WindowElement {
     }
   }
 
+  /// The window server id of the focused window of the app with process id `pid`, as the app
+  /// itself says: also when AeroSpace has not followed the focus there (a window on a workspace
+  /// not shown)
+  static func focused(of pid: pid_t, timeout: Float? = nil) -> CGWindowID? {
+    let app = AXUIElementCreateApplication(pid)
+    if let timeout { AXUIElementSetMessagingTimeout(app, timeout) }
+    var value: CFTypeRef?
+    var window: CGWindowID = 0
+    guard
+      AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
+      let value, CFGetTypeID(value) == AXUIElementGetTypeID(),
+      _AXUIElementGetWindow(value as! AXUIElement, &window) == .success
+    else { return nil }
+    return window
+  }
+
   /// Moves `element` to `point`, its top-left in the window server's coordinates (y down)
   static func move(_ element: AXUIElement, to point: CGPoint) {
     var position = point

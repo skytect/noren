@@ -14,6 +14,8 @@
 //                               at the highest refresh rate), and keeps it across restarts
 //   noren special [send]        shows or hides the special workspace over the focused one; with
 //                               send, puts the focused window in it or takes it back out
+//   noren special open [--app APP] PATH...  opens the paths (with APP, a bundle id or an app's
+//                               path, else the default app) straight in the special workspace
 //   noren pin                   pins the focused window to every workspace, or unpins it
 //   noren hints                 a letter on each window on screen: typing one focuses its window
 //   noren overview              every workspace with windows: clicking one or typing its name goes
@@ -43,6 +45,7 @@ enum Commands {
            noren display-mode [WIDTH HEIGHT]
            noren resize left|right|up|down [POINTS]
            noren special [send]
+           noren special open [--app BUNDLE-ID|APP-PATH] PATH...
            noren pin
            noren hints
            noren overview
@@ -64,13 +67,14 @@ enum Commands {
     case "keys": Keys.run(arguments)
     case "close": Close.run(arguments)
     case "wallpaper": WallpaperCommand.run(arguments)
+    case "special" where arguments.first == "open": SpecialOpen.run(Array(arguments.dropFirst()))
     case "special", "pin", "hints", "overview", "workspace", "expect": post([name] + arguments)
     default: fail(usage, status: 2)
     }
   }
 
   /// Hands the request `words` make to the running app
-  private static func post(_ words: [String]) -> Int32 {
+  static func post(_ words: [String]) -> Int32 {
     guard Request(arguments: words) != nil else { return fail(usage, status: 2) }
     DistributedNotificationCenter.default().postNotificationName(
       .init(Request.notification), object: words.joined(separator: " "), userInfo: nil,

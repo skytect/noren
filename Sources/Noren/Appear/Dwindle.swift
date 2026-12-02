@@ -15,6 +15,8 @@
 // asked the app for it without bringing the app to the front, which would focus its old window,
 // on another workspace, as the new one appears.
 //
+// A window `noren special open` asked for is Special's to place and show, not nested.
+//
 // One new window at a time: windows that open together (an app restoring several) each see the
 // layout the one before left.
 //
@@ -54,14 +56,18 @@ final class Dwindle: Part {
   private let swallow: Swallow
   /// The apps a key just asked for a window
   private var expected = ExpectedWindows()
+  /// Whether the app's next window is the special workspace's (Special), left to it unnested
+  private let isSpecial: (String) -> Bool
 
   init(
     aeroSpace: AeroSpaceClient, places: Bool, terminals: Set<String>,
+    isSpecial: @escaping (String) -> Bool,
     show: @escaping (CGWindowID, Bool) -> Void, place: @escaping (CGWindowID) -> Void
   ) {
     self.aeroSpace = aeroSpace
     self.places = places
     self.terminals = terminals
+    self.isSpecial = isSpecial
     self.show = show
     self.place = place
     swallow = Swallow(
@@ -78,6 +84,8 @@ final class Dwindle: Part {
     default: break
     }
     guard case .windowDetected(let window, _, let app, _) = event else { return }
+    // Special floats it and shows it where it goes
+    if let app, isSpecial(app) { return }
     // Asked now: the window opened a moment ago, and the windows before it may take a while
     let asked = app.map { expected.take($0, at: Self.now()) } ?? false
     let appOpened = places && !asked && !Self.personActed()

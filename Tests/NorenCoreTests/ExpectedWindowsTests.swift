@@ -38,4 +38,26 @@ import Testing
 
     #expect(!asked)
   }
+
+  @Test func `looking at a request leaves it for the window`() {
+    var expected = ExpectedWindows()
+    expected.expect("dev.example.editor", at: 100)
+
+    let looked = expected.expects("dev.example.editor", at: 101)
+    let asked = expected.take("dev.example.editor", at: 101)
+
+    #expect(looked)
+    #expect(asked)
+  }
+
+  @Test func `a lapsed request is not looked at as one`() {
+    let expected = {
+      var made = ExpectedWindows()
+      made.expect("dev.example.editor", at: 100)
+      return made
+    }()
+
+    #expect(!expected.expects("dev.example.editor", at: 130))
+    #expect(!expected.expects("dev.example.chat", at: 101))
+  }
 }

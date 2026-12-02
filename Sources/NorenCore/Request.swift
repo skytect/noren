@@ -8,6 +8,10 @@ public enum Request: Equatable, Sendable {
   case toggleSpecial
   /// Puts the focused window in the special workspace, or takes it back out
   case sendToSpecial
+  /// The app (a bundle id) was just asked to open something (`noren special open`): its next
+  /// window, or the window of its own it focuses instead, shows in the special workspace, put
+  /// there before it is ever seen tiled
+  case expectSpecialWindow(app: String)
   /// Pins the focused window to every workspace, or unpins it
   case togglePin
   /// Puts a letter on each window on screen, to focus one by typing it; again, takes them away
@@ -30,6 +34,9 @@ public enum Request: Equatable, Sendable {
     switch arguments {
     case ["special"]: self = .toggleSpecial
     case ["special", "send"]: self = .sendToSpecial
+    case let words
+    where words.count == 3 && words[0...1] == ["special", "expect"] && !words[2].isEmpty:
+      self = .expectSpecialWindow(app: words[2])
     case ["pin"]: self = .togglePin
     case ["hints"]: self = .toggleHints
     case ["overview"]: self = .toggleOverview
@@ -48,6 +55,7 @@ public enum Request: Equatable, Sendable {
     switch self {
     case .toggleSpecial: ["special"]
     case .sendToSpecial: ["special", "send"]
+    case .expectSpecialWindow(let app): ["special", "expect", app]
     case .togglePin: ["pin"]
     case .toggleHints: ["hints"]
     case .toggleOverview: ["overview"]

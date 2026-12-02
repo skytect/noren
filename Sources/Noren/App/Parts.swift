@@ -26,6 +26,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   }
   let shade = focus.flatMap { config.dim.enable ? Shade(config: config.dim, focus: $0) : nil }
   let overview = config.overview.enable ? Overview(aeroSpace: aeroSpace) : nil
+  let special =
+    config.special.enable
+    ? Special(aeroSpace: aeroSpace, show: { appear?.show($0, fade: $1) }) : nil
 
   if config.bar.enable {
     parts.append(
@@ -56,6 +59,7 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
       Dwindle(
         aeroSpace: aeroSpace, places: config.placement.enable,
         terminals: Set(config.swallow.terminals),
+        isSpecial: { special?.expects($0) ?? false },
         show: { appear?.show($0, fade: $1) }, place: { appear?.place($0) }))
   }
   if config.overflow.enable {
@@ -88,8 +92,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   if let overview {
     parts.append(overview)
   }
-  if config.special.enable {
-    parts.append(Special(aeroSpace: aeroSpace))
+  // After Dwindle, which leaves it the windows it expects
+  if let special {
+    parts.append(special)
   }
   // Always made: turned off, it puts back the system's cursors it replaced
   parts.append(Cursors(config: config.cursors))

@@ -20,6 +20,11 @@ public struct ExpectedWindows: Sendable {
     asked[app] = time
   }
 
+  /// Whether a window of `app` opening at `time` would be the one asked for; the request stays.
+  public func expects(_ app: String, at time: Double) -> Bool {
+    asked[app].map { time - $0 <= Self.lapsesAfter } ?? false
+  }
+
   /// Whether a window of `app` opening at `time` is the one asked for; the request is used up.
   public mutating func take(_ app: String, at time: Double) -> Bool {
     guard let made = asked.removeValue(forKey: app) else { return false }

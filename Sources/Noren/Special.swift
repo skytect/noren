@@ -6,6 +6,13 @@
 // send` puts the focused window in it and shows the special workspace with it, or, for one of the
 // special windows showing, takes it back out, tiled where it is.
 //
+// `noren special open` (Commands/SpecialOpen.swift) says which app it asks to open something
+// first (expectSpecialWindow): that app's next window comes here, floated and placed while the Dock
+// payload still holds it hidden (Appear), so it is first seen where it goes, never tiled; Dwindle
+// leaves it alone. An app that shows the thing in a window it has instead focuses that window: one
+// in the hidden special workspace is taken at once, any other once no new window came within
+// reuseWait. Either shows over the workspace focused when asked, not the one the app's focus went to.
+//
 // The windows show at once: it is a key pressed many times a day. Only the dimming fades, briefly,
 // so the change reads as one; it sits at the normal level, one sublevel under the floating windows
 // and over the tiled ones Layers sinks (without the Dock payload the tiled windows are not sunk,
@@ -17,10 +24,25 @@ import os
 
 final class Special: Part {
   private static let shownKey = "special.shown"
+  /// How long an app asked to open something has to open a new window before the window of its own
+  /// it focused is taken as the one showing it
+  private static let reuseWait = Duration.milliseconds(1500)
+  /// How often after that the app's focused window is looked at
+  private static let reuseLook = Duration.milliseconds(250)
 
   private let log = Logger(subsystem: "local.noren", category: "special")
   private let aeroSpace: AeroSpaceClient
   private let dim = Dim()
+  /// Has the Dock payload show a new window it holds hidden (a window server id), faded in or at once
+  private let reveal: (CGWindowID, Bool) -> Void
+  /// The app `noren special open` asked, until its window comes or the request lapses
+  private var expected = ExpectedWindows()
+  /// That app, until its window comes or the request lapses
+  private var asked: String?
+  /// The workspace focused when it was asked, which its window shows over
+  private var askedOver: String?
+  /// Takes the app's focused window once reuseWait passes without a new one
+  private var reuse: Task<Void, Never>?
   /// The special windows showing (AeroSpace's ids) and the workspace they show on
   private var shown: (windows: [UInt32], workspace: String)? {
     didSet { save() }
@@ -28,8 +50,14 @@ final class Special: Part {
   /// The latest request or event worked on; each waits for the one before
   private var working: Task<Void, Never>?
 
-  init(aeroSpace: AeroSpaceClient) {
+  init(aeroSpace: AeroSpaceClient, show: @escaping (CGWindowID, Bool) -> Void) {
     self.aeroSpace = aeroSpace
+    reveal = show
+  }
+
+  /// Whether `app`'s next window is the special workspace's (Dwindle leaves it be)
+  func expects(_ app: String) -> Bool {
+    expected.expects(app, at: Self.now())
   }
 
   func start() {
@@ -44,11 +72,36 @@ final class Special: Part {
     switch request {
     case .toggleSpecial: next { [self] in shown == nil ? await show() : await hide() }
     case .sendToSpecial: next { [self] in await send() }
+    case .expectSpecialWindow(let app): expect(app)
     case .togglePin, .toggleHints, .toggleOverview, .stepWorkspace, .expectWindow: break
     }
   }
 
   func handle(_ event: AeroSpaceEvent) {
+    if let asked {
+      switch event {
+      case .windowDetected(let window, _, let app, _)
+      where app == asked && expected.take(asked, at: Self.now()):
+        settle()
+        next { [self] in
+          if let taken = await listed(matching: { $0.id == window }) {
+            await take(taken, new: true, over: askedOver)
+          }
+        }
+        return
+      case .focusChanged(let window?, let workspace)
+      where workspace == SpecialWorkspace.name && expected.take(asked, at: Self.now()):
+        // A hidden special window focused while the app is asked: it shows the thing there
+        settle()
+        next { [self] in
+          if let taken = await listed(matching: { $0.id == window }) {
+            await take(taken, new: false, over: askedOver)
+          }
+        }
+        return
+      default: break
+      }
+    }
     guard shown != nil else { return }
     switch event {
     case .focusedWorkspaceChanged(let workspace, _) where workspace != shown?.workspace:
@@ -61,6 +114,101 @@ final class Special: Part {
     }
   }
 
+  /// Notes that `app` was just asked to open something, and the workspace in use then
+  private func expect(_ app: String) {
+    expected.expect(app, at: Self.now())
+    asked = app
+    reuse?.cancel()
+    next { [self] in
+      // Asked before the app was, so read ahead of the work on any window it opens
+      askedOver = try? await focusedWorkspace()
+    }
+    reuse = Task { [self] in
+      try? await Task.sleep(for: Self.reuseWait)
+      // An app still starting has no window yet: looked at again until the request lapses
+      while !Task.isCancelled, let asked, expects(asked) {
+        if let window = await focusedWindow(of: asked) {
+          guard expected.take(asked, at: Self.now()) else { break }
+          settle()
+          next { [self] in await take(window, new: false, over: askedOver) }
+          return
+        }
+        try? await Task.sleep(for: Self.reuseLook)
+      }
+      if !Task.isCancelled { settle() }
+    }
+  }
+
+  /// Ends the request: its window came
+  private func settle() {
+    asked = nil
+    reuse?.cancel()
+    reuse = nil
+  }
+
+  /// `app`'s focused window as the app says, among AeroSpace's: AeroSpace does not follow focus to
+  /// a window on a workspace not shown
+  private func focusedWindow(of app: String) async -> ListedWindow? {
+    guard
+      let pid = NSRunningApplication.runningApplications(withBundleIdentifier: app).first?
+        .processIdentifier,
+      let native = await Self.focusedWindow(of: pid)
+    else { return nil }
+    return await listed { $0.nativeId == native }
+  }
+
+  /// Off the main thread: a call into the app
+  @concurrent
+  private nonisolated static func focusedWindow(of pid: pid_t) async -> CGWindowID? {
+    WindowElement.focused(of: pid, timeout: 0.5)
+  }
+
+  /// The window AeroSpace lists that `matching` picks
+  private func listed(matching: (ListedWindow) -> Bool) async -> ListedWindow? {
+    do {
+      return try await aeroSpace.run(
+        ["list-windows", "--all", "--json", "--format", ListedWindow.format],
+        as: [ListedWindow].self
+      ).first(where: matching)
+    } catch {
+      log.error("could not list the windows: \(error, privacy: .public)")
+      return nil
+    }
+  }
+
+  /// Puts `taken` among the special windows showing, focused, showing them over `workspace` (the
+  /// focused one when nil) if they are hidden. A `new` window the Dock payload holds hidden is
+  /// shown once there.
+  private func take(_ taken: ListedWindow, new: Bool, over workspace: String?) async {
+    let window = taken.id
+    defer { if new, let native = taken.nativeId { reveal(native, false) } }
+    guard var showing = shown else {
+      // Hidden in the special workspace, it shows with the others; anywhere else, it joins them
+      await show(
+        adding: taken.workspace == SpecialWorkspace.name ? nil : taken, focusing: window,
+        over: workspace)
+      return
+    }
+    do {
+      if !showing.windows.contains(window) {
+        if taken.workspace != showing.workspace { try await move(window, to: showing.workspace) }
+        _ = try await aeroSpace.run(["layout", "--window-id", String(window), "floating"])
+        showing.windows.append(window)
+        shown = showing
+        await place([taken], from: showing.windows.count - 1)
+      }
+      _ = try await aeroSpace.run(["focus", "--window-id", String(window)])
+    } catch {
+      log.error(
+        "could not show window \(window) in the special workspace: \(error, privacy: .public)")
+    }
+  }
+
+  /// Seconds since boot, for ExpectedWindows
+  private static func now() -> Double {
+    ProcessInfo.processInfo.systemUptime
+  }
+
   private func next(_ work: @escaping () async -> Void) {
     working = Task { [previous = working] in
       await previous?.value
@@ -68,9 +216,13 @@ final class Special: Part {
     }
   }
 
-  /// Brings the special windows over the focused workspace, with `adding` (already on it) joining
-  /// them last and focused
-  private func show(adding: ListedWindow? = nil) async {
+  /// Brings the special windows over `target` (the focused workspace when nil), with `adding`
+  /// joining them last, and `focusing` (else `adding`, else the first) focused
+  private func show(
+    adding: ListedWindow? = nil, focusing: UInt32? = nil, over target: String? = nil
+  )
+    async
+  {
     do {
       let special = try await aeroSpace.run(
         [
@@ -78,9 +230,11 @@ final class Special: Part {
           ListedWindow.format,
         ], as: [ListedWindow].self)
       let windows = special + (adding.map { [$0] } ?? [])
-      guard let focus = adding ?? windows.first else { return }
-      let workspace = try await focusedWorkspace()
-      for window in special {
+      guard let focus = focusing ?? adding?.id ?? windows.first?.id else { return }
+      // The app's focus may have gone to the hidden special workspace meanwhile
+      let workspace: String
+      if let target { workspace = target } else { workspace = try await focusedWorkspace() }
+      for window in windows where window.workspace != workspace {
         try await move(window.id, to: workspace)
       }
       for window in windows {
@@ -88,7 +242,7 @@ final class Special: Part {
       }
       shown = (windows.map(\.id), workspace)
       await place(windows)
-      _ = try await aeroSpace.run(["focus", "--window-id", String(focus.id)])
+      _ = try await aeroSpace.run(["focus", "--window-id", String(focus)])
       dim.show(on: Self.screenUnderPointer())
     } catch {
       log.error("could not show the special workspace: \(error, privacy: .public)")
