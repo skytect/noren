@@ -16,8 +16,9 @@
 //                               at the highest refresh rate), and keeps it across restarts
 //   noren special [send]        shows or hides the special workspace over the focused one; with
 //                               send, puts the focused window in it or takes it back out
-//   noren special open [--app APP] PATH...  opens the paths (with APP, a bundle id or an app's
-//                               path, else the default app) straight in the special workspace
+//   noren special open [--app APP] PATH|URL...  opens the files or web links (with APP, a bundle
+//                               id or an app's path, else the [links] browser for a link, else the
+//                               default app) straight in the special workspace
 //   noren pin                   pins the focused window to every workspace, or unpins it
 //   noren hints                 a letter on each window on screen: typing one focuses its window
 //   noren overview              every workspace with windows: clicking one or typing its name goes
@@ -48,7 +49,7 @@ enum Commands {
            noren display-mode [WIDTH HEIGHT]
            noren resize left|right|up|down [POINTS]
            noren special [send]
-           noren special open [--app BUNDLE-ID|APP-PATH] PATH...
+           noren special open [--app BUNDLE-ID|APP-PATH] PATH|URL...
            noren pin
            noren hints
            noren overview

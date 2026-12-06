@@ -101,8 +101,8 @@ once), `noren lock` (lock the screen), `noren displays-off` (put the
 displays to sleep), `noren display-mode` (list or change the built-in screen's size),
 `noren resize` (move the edge an arrow points at), `noren close` (close the focused window,
 quitting the apps `[close]` names with their last window), `noren special` and `noren pin` (the
-special workspace and pinned windows), `noren special open` (open files straight in the special
-workspace), `noren hints` (a letter on each window, typed to focus
+special workspace and pinned windows), `noren special open` (open files or web links straight in the
+special workspace), `noren hints` (a letter on each window, typed to focus
 it), `noren overview` (every workspace with windows, to go to one), `noren workspace next|prev`
 (the next workspace with windows), `noren keys` (the running AeroSpace's bindings as a cheat
 sheet) and `noren wallpaper make` (a dynamic wallpaper that changes with the time of day). Any
