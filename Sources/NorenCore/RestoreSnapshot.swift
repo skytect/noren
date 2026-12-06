@@ -19,10 +19,14 @@ public struct RestoreSnapshot: Codable, Equatable, Sendable {
     /// The AeroSpace workspace the window was on.
     public var workspace: String
     public var title: String
+    /// Its window server id, by which the tiling trees (WorkspacePlacements.trees) name it; nil
+    /// when AeroSpace had lost it, and in snapshots from before noren kept it
+    public var id: UInt32?
 
-    public init(workspace: String, title: String) {
+    public init(workspace: String, title: String, id: UInt32? = nil) {
       self.workspace = workspace
       self.title = title
+      self.id = id
     }
   }
 

@@ -19,6 +19,9 @@ public struct ListedWindow: Decodable, Equatable, Sendable {
   /// What AeroSpace prints for `%{window-size-asked}` and `%{window-size-taken}` before it set
   /// the window's size
   static let noSize = "NULL-SIZE"
+  /// The layout AeroSpace names for a window of a hidden app (AeroSpace's
+  /// Sources/AppBundle/command/format.swift)
+  public static let hiddenAppLayout = "macos_native_window_of_hidden_app"
 
   enum CodingKeys: String, CodingKey {
     case id = "window-id"

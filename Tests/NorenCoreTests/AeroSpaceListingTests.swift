@@ -31,13 +31,16 @@ import Testing
         "monitor-appkit-nsscreen-screens-id" : 1,
         "workspace" : "1",
         "workspace-is-focused" : true,
-        "workspace-is-visible" : true
+        "workspace-is-visible" : true,
+        "workspace-tiling-tree" : "{\\"children\\":[{\\"weight\\":2,\\"window\\":208}],\
+    \\"layout\\":\\"h_tiles\\",\\"weight\\":1}"
       },
       {
         "monitor-appkit-nsscreen-screens-id" : 2,
         "workspace" : "2",
         "workspace-is-focused" : false,
-        "workspace-is-visible" : true
+        "workspace-is-visible" : true,
+        "workspace-tiling-tree" : "{\\"children\\":[],\\"layout\\":\\"v_tiles\\",\\"weight\\":1}"
       }
     ]
     """
@@ -67,10 +70,10 @@ import Testing
   }
 
   @Test func `the workspace format asks for exactly the fields AeroSpace's listing gives`() throws {
-    let first = try #require(workspaces.firstRange(of: "{")).lowerBound
-    let end = try #require(workspaces.firstRange(of: "}")).upperBound
+    let listed = try JSONSerialization.jsonObject(with: Data(workspaces.utf8))
+    let first = try #require((listed as? [[String: Any]])?.first)
 
-    #expect(variables(ListedWorkspace.format) == (try keys(String(workspaces[first..<end]))))
+    #expect(variables(ListedWorkspace.format) == Set(first.keys))
   }
 
   @Test func `a window listing decodes`() throws {
@@ -142,8 +145,12 @@ import Testing
   @Test func `a workspace listing decodes`() throws {
     #expect(
       try JSONDecoder().decode([ListedWorkspace].self, from: Data(workspaces.utf8)) == [
-        ListedWorkspace(name: "1", monitorId: 1, isVisible: true, isFocused: true),
-        ListedWorkspace(name: "2", monitorId: 2, isVisible: true, isFocused: false),
+        ListedWorkspace(
+          name: "1", monitorId: 1, isVisible: true, isFocused: true,
+          tilingTree: .container("h_tiles", [.window(208, weight: 2)])),
+        ListedWorkspace(
+          name: "2", monitorId: 2, isVisible: true, isFocused: false,
+          tilingTree: .container("v_tiles", [])),
       ])
   }
 }

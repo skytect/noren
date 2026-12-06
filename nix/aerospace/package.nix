@@ -69,6 +69,11 @@ let
   # agrees, as an app may still be on its way from its old size); a layout-changed event goes out
   # when a visible workspace's tiles change or an app keeps a window larger than asked. noren turns a
   # container whose windows cannot all fit into an accordion, and back (Overflow.swift).
+  # And workspace-trees (noren's own): `%{workspace-tiling-tree}` prints a workspace's tiling tree as
+  # JSON, its containers' layouts, children in order and weights, the windows by window server id,
+  # and `restore-tree` builds a workspace's tree from one in the one layout its refresh makes, so
+  # noren brings back each workspace's order, nesting and sizes after AeroSpace or the Mac restarts
+  # (TilingTree.swift, WorkspacePlacements.swift), with no window seen moving.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
@@ -80,6 +85,7 @@ let
     ./key-window.patch
     ./serve-after-startup.patch
     ./tile-sizes.patch
+    ./workspace-trees.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),
@@ -199,7 +205,7 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preCheck
     local flagsArray=(-j "$NIX_BUILD_CORES" -c debug --disable-xctest)
     concatTo flagsArray swiftpmFlags swiftpmFlagsArray
-    TERM=dumb swift test --disable-sandbox "''${flagsArray[@]}" --filter NorenSizeReadsTest
+    TERM=dumb swift test --disable-sandbox "''${flagsArray[@]}" --filter "NorenSizeReadsTest|NorenTreesTest"
     runHook postCheck
   '';
 

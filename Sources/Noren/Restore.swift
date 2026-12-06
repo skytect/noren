@@ -17,16 +17,19 @@
 // ones by title (TitleMatching) and moved to their workspaces; a window left over is closed with
 // its close button, through Accessibility. Then the app is shown again. Apps not in the snapshot,
 // or started before noren got to them, are never touched, nor is a window that opens after its
-// app has settled.
+// app has settled. Once every app is back and AeroSpace shows them, each workspace gets its tiling
+// tree back (TilingTree), the windows taken for the recorded ones in their places, nested and
+// sized as they were.
 //
 // AeroSpace restarting (an update) loses its workspaces too: the new process puts every window on
 // the visible workspaces, often as an accordion, and shows each screen's first workspace. Each
-// snapshot also records every window's workspace and layout by window server id, and the
-// workspace each screen showed and the focused window (WorkspacePlacements), with AeroSpace's
-// process. When noren connects to a new AeroSpace process, before any part follows it (prepare),
-// the windows go back to their workspaces and layouts, and the screens and focus to what they
-// were, all as one command: AeroSpace lays out once, so the screen changes in one step, and the
-// other parts first read AeroSpace with the windows back. Until then, snapshots under the new
+// snapshot also records every window's workspace and layout by window server id, each workspace's
+// tiling tree, and the workspace each screen showed and the focused window (WorkspacePlacements),
+// with AeroSpace's process. When noren connects to a new AeroSpace process, before any part
+// follows it (prepare), the windows go back to their workspaces, the tiled ones in their trees'
+// order, nesting and sizes, and the screens and focus to what they were, all as one command:
+// AeroSpace lays out once, so the screen changes in one step, and the other parts first read
+// AeroSpace with the windows back. Until then, snapshots under the new
 // process leave that record alone, except that a window AeroSpace has not found yet keeps its
 // place in it and goes back once found (none are found while the screen is locked). It is saved
 // with the snapshot, so a noren that started just before AeroSpace restarted (both updated at
@@ -77,6 +80,10 @@ final class Restore: Part {
   private var ending: Date?
   /// Every window's workspace and layout, and the AeroSpace process they were read from
   private var placements: WorkspacePlacements?
+  /// While the apps come back after a restart or a logout: the record of the session before, whose
+  /// tiling trees go back once every app is back, and the window server id of the window taken
+  /// for each recorded window, by the recorded one's
+  private var reopened: (record: WorkspacePlacements, ids: [UInt32: UInt32])?
 
   private static let snapshotURL = URL.applicationSupportDirectory
     .appending(components: "noren", "snapshot.json")
@@ -182,6 +189,7 @@ final class Restore: Part {
         log.error("could not list the windows: \(error, privacy: .public)")
         listing = nil
       }
+      if let found = listing, await rebuildTrees(found.windows) { listing = try? await list() }
       if let found = listing, let recorded = placements, recorded.aeroSpace == Self.aeroSpacePid() {
         // Windows the restarted AeroSpace has found since the rest went back go back too, and
         // the record is taken from where they are then
@@ -208,7 +216,10 @@ final class Restore: Part {
         last = RestoreSnapshot(
           boot: Self.bootSession(), apps: apps,
           windows: listing.windows.map {
-            (appId: $0.bundleId, window: .init(workspace: $0.workspace, title: $0.title))
+            (
+              appId: $0.bundleId,
+              window: .init(workspace: $0.workspace, title: $0.title, id: $0.nativeId)
+            )
           })
       }
       guard var snapshot = last, listing != nil || ending else { return }
@@ -219,6 +230,31 @@ final class Restore: Part {
         log.info("the session is ending: snapshot of \(snapshot.apps.count) apps kept")
       }
     }
+  }
+
+  /// Once every app is back after a restart or a logout, gives each workspace the tiling tree it
+  /// had, with the windows taken for the recorded ones, and says whether it ran any command. Not
+  /// while AeroSpace still lists a window of an app shown again as hidden (`windows`): it builds a
+  /// tree only of windows it lays out, and the next snapshot, after AeroSpace sees the app shown,
+  /// tries again.
+  private func rebuildTrees(_ windows: [ListedWindow]) async -> Bool {
+    guard let reopened, restoring.isEmpty else { return false }
+    let taken = Set(reopened.ids.values)
+    let stale = windows.contains { window in
+      window.nativeId.map(taken.contains) == true && window.layout == ListedWindow.hiddenAppLayout
+        && NSRunningApplication(processIdentifier: window.pid)?.isHidden == false
+    }
+    guard !stale else { return false }
+    self.reopened = nil
+    let commands = reopened.record.restoringTrees(renamed: reopened.ids)
+    guard !commands.isEmpty else { return false }
+    do {
+      try await aeroSpace.run(all: commands)
+      log.notice("gave \(commands.count) workspaces their tiling trees back")
+    } catch {
+      log.error("could not give the workspaces their trees back: \(error, privacy: .public)")
+    }
+    return true
   }
 
   /// The window server ids of every open window, which the window server reports whatever
@@ -277,9 +313,7 @@ final class Restore: Part {
       log.error("could not list the windows to put back: \(error, privacy: .public)")
       return
     }
-    let commands = recorded.putBack(
-      listing.windows,
-      focusedWorkspace: listing.workspaces.first(where: \.isFocused)?.name ?? "")
+    let commands = recorded.putBack(listing.windows, workspaces: listing.workspaces)
     let listed = ContinuousClock.now
     if !commands.isEmpty {
       do {
@@ -336,6 +370,7 @@ final class Restore: Part {
     if snapshot.boot == boot { placements = snapshot.placements }
     guard snapshot.isRestored(inBoot: boot) else { return }
     for app in snapshot.apps { restoring[app.bundleId] = RestoringApp(app) }
+    reopened = snapshot.placements.map { ($0, [:]) }
     let from = snapshot.ending ? "session's end" : "last boot"
     log.info("restoring \(self.restoring.count) apps from the \(from, privacy: .public)")
   }
@@ -412,6 +447,9 @@ final class Restore: Part {
       var moves: [[String]] = []
       for pair in matching.pairs {
         let window = windows[pair.window]
+        if let was = recorded[pair.recorded].id, let id = window.nativeId {
+          reopened?.ids[was] = id
+        }
         let workspace = recorded[pair.recorded].workspace
         if window.workspace == workspace {
           done.append("\"\(window.title)\" stays on \(workspace)")

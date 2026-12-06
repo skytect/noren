@@ -39,6 +39,20 @@ import Testing
     )
   }
 
+  @Test func `a window's server id is saved with it, for the trees to name it after a restart`()
+    throws
+  {
+    let snapshot = RestoreSnapshot(
+      boot: "B",
+      apps: [
+        .init(
+          bundleId: "com.example.mail", windows: [.init(workspace: "2", title: "Inbox", id: 208)])
+      ],
+      ending: true)
+
+    #expect(try RestoreSnapshot(json: try snapshot.json()).apps.first?.windows.first?.id == 208)
+  }
+
   @Test func `a snapshot holds the apps given that have windows, each with only its own`() {
     let snapshot = RestoreSnapshot(
       boot: "B", apps: ["com.example.mail", "com.example.notes"],

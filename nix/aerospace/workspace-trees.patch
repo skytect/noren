@@ -1,0 +1,413 @@
+diff --git a/Sources/AppBundle/command/cmdManifest.swift b/Sources/AppBundle/command/cmdManifest.swift
+index c611f75..0784d03 100644
+--- a/Sources/AppBundle/command/cmdManifest.swift
++++ b/Sources/AppBundle/command/cmdManifest.swift
+@@ -72,6 +72,8 @@ extension CmdArgs {
+                 command = ReloadConfigCommand(args: self as! ReloadConfigCmdArgs)
+             case .resize:
+                 command = ResizeCommand(args: self as! ResizeCmdArgs)
++            case .restoreTree:
++                command = RestoreTreeCommand(args: self as! RestoreTreeCmdArgs)
+             case .runCallback:
+                 command = RunCallbackCommand(args: self as! RunCallbackCmdArgs)
+             case .split:
+diff --git a/Sources/AppBundle/command/format.swift b/Sources/AppBundle/command/format.swift
+index 4a730c1..a533f38 100644
+--- a/Sources/AppBundle/command/format.swift
++++ b/Sources/AppBundle/command/format.swift
+@@ -172,6 +172,7 @@ extension FormatVar {
+                     case .workspaceVisible: .success(.bool(w.isVisible))
+                     case .workspaceFocused: .success(.bool(globalFocus.workspace == w))
+                     case .workspaceRootContainerLayout: .success(.string(toLayoutString(tc: w.rootTilingContainer)))
++                    case .workspaceTilingTree: .success(.string(NorenTrees.tree(of: w).text))
+                 }
+             case (.monitor(let m), .monitor(let f)):
+                 return switch f {
+diff --git a/Sources/AppBundle/command/impl/RestoreTreeCommand.swift b/Sources/AppBundle/command/impl/RestoreTreeCommand.swift
+new file mode 100644
+index 0000000..3d79489
+--- /dev/null
++++ b/Sources/AppBundle/command/impl/RestoreTreeCommand.swift
+@@ -0,0 +1,16 @@
++import AppKit
++import Common
++
++struct RestoreTreeCommand: Command {
++    let args: RestoreTreeCmdArgs
++    /*conforms*/ let shouldResetClosedWindowsCache: Bool = true
++
++    func run(_ env: CmdEnv, _ io: CmdIo) -> BinaryExitCode {
++        guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
++        guard let tree = NorenTree(text: args.tree.val), tree.children != nil else {
++            return .fail(io.err("restore-tree: not a tiling tree: \(args.tree.val)"))
++        }
++        NorenTrees.restore(tree, on: target.workspace)
++        return .succ
++    }
++}
+diff --git a/Sources/AppBundle/layout/norenTrees.swift b/Sources/AppBundle/layout/norenTrees.swift
+new file mode 100644
+index 0000000..fcadc55
+--- /dev/null
++++ b/Sources/AppBundle/layout/norenTrees.swift
+@@ -0,0 +1,148 @@
++import AppKit
++import Common
++
++/// A workspace's tiling tree as noren keeps it across AeroSpace's restarts and the Mac's: each
++/// container's layout and children in order, and every node's weight in its parent, the windows
++/// known by their window server ids, which outlive an AeroSpace process
++/// (`%{workspace-tiling-tree}`). `restore-tree` builds a workspace's tree from one, in the one
++/// layout the command's refresh makes.
++struct NorenTree: Codable, Equatable, Sendable {
++    /// A container's layout, as `layout` takes it (h_tiles, v_accordion...); nil for a window
++    var layout: String?
++    /// A window's window server id; nil for a container
++    var window: UInt32?
++    /// The node's weight along its parent's orientation
++    var weight: Double
++    /// A container's children, in order; nil for a window
++    var children: [NorenTree]?
++
++    static func container(_ layout: String, weight: Double, _ children: [NorenTree]) -> Self {
++        .init(layout: layout, window: nil, weight: weight, children: children)
++    }
++
++    static func window(_ id: UInt32, weight: Double) -> Self {
++        .init(layout: nil, window: id, weight: weight, children: nil)
++    }
++
++    /// The JSON `%{workspace-tiling-tree}` prints and `restore-tree` takes
++    var text: String {
++        let encoder = JSONEncoder()
++        encoder.outputFormatting = .sortedKeys
++        return String(decoding: (try? encoder.encode(self)) ?? Data(), as: UTF8.self)
++    }
++
++    /// The tree `text` describes, nil when it is not one: a container with no layout or one
++    /// `layout` does not take, or a node that is neither a window nor a container
++    init?(text: String) {
++        guard let tree = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)), tree.isWellFormed else {
++            return nil
++        }
++        self = tree
++    }
++
++    private init(layout: String?, window: UInt32?, weight: Double, children: [NorenTree]?) {
++        self.layout = layout
++        self.window = window
++        self.weight = weight
++        self.children = children
++    }
++
++    /// A container's layout and orientation, nil for a window or a layout `layout` does not take
++    var layoutAndOrientation: (layout: Layout, orientation: Orientation)? {
++        switch layout.flatMap(LayoutCmdArgs.LayoutDescription.init(rawValue:)) {
++            case .h_tiles: (.tiles, .h)
++            case .v_tiles: (.tiles, .v)
++            case .h_accordion: (.accordion, .h)
++            case .v_accordion: (.accordion, .v)
++            default: nil
++        }
++    }
++
++    private var isWellFormed: Bool {
++        if let children {
++            return window == nil && layoutAndOrientation != nil && children.allSatisfy(\.isWellFormed)
++        }
++        return window != nil && layout == nil
++    }
++}
++
++@MainActor
++enum NorenTrees {
++    /// `workspace`'s tiling tree; a window AeroSpace has lost the window server id of is left out
++    static func tree(of workspace: Workspace) -> NorenTree {
++        tree(of: workspace.rootTilingContainer, weight: 1)
++    }
++
++    /// A window's window server id, nil when AeroSpace has lost it
++    private static func serverId(of window: Window) -> UInt32? {
++        window.macAppUnsafe.nativeWindowId(of: window.windowId)
++    }
++
++    private static func tree(of container: TilingContainer, weight: Double) -> NorenTree {
++        let children: [NorenTree] = container.children.compactMap { child in
++            let weight = Double(child.getWeight(container.orientation))
++            switch child.nodeCases {
++                case .window(let window):
++                    return serverId(of: window).map { .window($0, weight: weight) }
++                case .tilingContainer(let inner):
++                    return tree(of: inner, weight: weight)
++                default:
++                    return nil
++            }
++        }
++        return .container(layoutText(of: container), weight: weight, children)
++    }
++
++    private static func layoutText(of container: TilingContainer) -> String {
++        let description: LayoutCmdArgs.LayoutDescription = switch (container.layout, container.orientation) {
++            case (.tiles, .h): .h_tiles
++            case (.tiles, .v): .v_tiles
++            case (.accordion, .h): .h_accordion
++            case (.accordion, .v): .v_accordion
++        }
++        return description.rawValue
++    }
++
++    /// Builds `workspace`'s tiling tree as `tree` (a container) has it. A window `tree` names
++    /// comes from wherever it is, tiled or floating, on any workspace; one minimized, fullscreen
++    /// or of a hidden app stays there, and one AeroSpace does not know is skipped, as is a
++    /// container left with no window. A window tiled on `workspace` that `tree` does not name
++    /// stays, after the rest.
++    static func restore(_ tree: NorenTree, on workspace: Workspace) {
++        guard let shape = tree.layoutAndOrientation else { return }
++        var windows: [UInt32: Window] = [:]
++        for window in MacWindow.allWindows {
++            if let id = serverId(of: window) { windows[id] = window }
++        }
++        let oldRoot = workspace.rootTilingContainer
++        let staying = oldRoot.allLeafWindowsRecursive
++        oldRoot.unbindFromParent()
++        let root = TilingContainer(parent: workspace, adaptiveWeight: 1, shape.orientation, shape.layout, index: INDEX_BIND_LAST)
++        build(tree.children ?? [], in: root, windows: windows)
++        for window in staying - root.allLeafWindowsRecursive {
++            window.bind(to: root, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
++        }
++    }
++
++    private static func build(_ nodes: [NorenTree], in container: TilingContainer, windows: [UInt32: Window]) {
++        for node in nodes {
++            if let id = node.window {
++                guard let window = windows[id], isMovable(window) else { continue }
++                window.bind(to: container, adaptiveWeight: CGFloat(node.weight), index: INDEX_BIND_LAST)
++            } else if let shape = node.layoutAndOrientation {
++                let inner = TilingContainer(
++                    parent: container, adaptiveWeight: CGFloat(node.weight), shape.orientation, shape.layout, index: INDEX_BIND_LAST)
++                build(node.children ?? [], in: inner, windows: windows)
++                if inner.children.isEmpty { inner.unbindFromParent() }
++            }
++        }
++    }
++
++    /// Whether `window` is tiled or floating, so the tree may take it
++    private static func isMovable(_ window: Window) -> Bool {
++        switch window.windowParentCases {
++            case .tilingContainer, .floatingWindowsContainer: true
++            default: false
++        }
++    }
++}
+diff --git a/Sources/AppBundleTests/layout/NorenTreesTest.swift b/Sources/AppBundleTests/layout/NorenTreesTest.swift
+new file mode 100644
+index 0000000..5af26dc
+--- /dev/null
++++ b/Sources/AppBundleTests/layout/NorenTreesTest.swift
+@@ -0,0 +1,30 @@
++@testable import AppBundle
++import Common
++import Testing
++
++struct NorenTreesTest {
++    @Test func testTreeReadsBackFromTheTextItPrints() {
++        let tree = NorenTree.container(
++            "h_tiles", weight: 1,
++            [.window(208, weight: 2), .container("v_accordion", weight: 1, [.window(209, weight: 1)])])
++
++        #expect(NorenTree(text: tree.text) == tree)
++    }
++
++    @Test func testEachLayoutNameGivesItsLayoutAndOrientation() {
++        let shapes = ["h_tiles", "v_tiles", "h_accordion", "v_accordion"].map {
++            NorenTree.container($0, weight: 1, []).layoutAndOrientation.map { "\($0.layout) \($0.orientation)" }
++        }
++
++        #expect(shapes == ["tiles h", "tiles v", "accordion h", "accordion v"])
++    }
++
++    @Test func testTextThatIsNotATreeIsRefused() {
++        #expect(NorenTree(text: "not json") == nil)
++        #expect(NorenTree(text: #"{"weight":1,"children":[]}"#) == nil) // a container with no layout
++        #expect(NorenTree(text: #"{"layout":"diagonal","weight":1,"children":[]}"#) == nil)
++        #expect(NorenTree(text: #"{"layout":"h_tiles","window":1,"weight":1,"children":[]}"#) == nil)
++        #expect(NorenTree(text: #"{"layout":"h_tiles","weight":1,"children":[{"weight":1}]}"#) == nil)
++        #expect(NorenTree(text: #"{"layout":"h_tiles","weight":1,"children":[{"window":1,"weight":1}]}"#) != nil)
++    }
++}
+diff --git a/Sources/Cli/subcommandDescriptionsGenerated.swift b/Sources/Cli/subcommandDescriptionsGenerated.swift
+index ff38955..08ad69e 100644
+--- a/Sources/Cli/subcommandDescriptionsGenerated.swift
++++ b/Sources/Cli/subcommandDescriptionsGenerated.swift
+@@ -34,6 +34,7 @@ let subcommandDescriptions = [
+     ["  move", "Move the focused window in the given direction"],
+     ["  reload-config", "Reload currently active config"],
+     ["  resize", "Resize the focused window"],
++    ["  restore-tree", "Build the tree of the focused workspace from a saved one"],
+     ["  run-callback", "Run AeroSpace config callbacks on demand"],
+     ["  split", "Split focused window"],
+     ["  subscribe", "Subscribe to AeroSpace events and receive notifications via socket"],
+diff --git a/Sources/Common/cmdArgs/cmdArgsManifest.swift b/Sources/Common/cmdArgs/cmdArgsManifest.swift
+index effe43e..f6a132a 100644
+--- a/Sources/Common/cmdArgs/cmdArgsManifest.swift
++++ b/Sources/Common/cmdArgs/cmdArgsManifest.swift
+@@ -36,6 +36,7 @@ public enum CmdKind: String, CaseIterable, Equatable, Sendable {
+     case moveWorkspaceToMonitor = "move-workspace-to-monitor"
+     case reloadConfig = "reload-config"
+     case resize
++    case restoreTree = "restore-tree"
+     case runCallback = "run-callback"
+     case split
+     case subscribe
+@@ -126,6 +127,8 @@ func initSubcommands() -> [String: any SubCommandParserProtocol] {
+                 result[kind.rawValue] = SubCommandParser(ReloadConfigCmdArgs.init)
+             case .resize:
+                 result[kind.rawValue] = SubCommandParser(parseResizeCmdArgs)
++            case .restoreTree:
++                result[kind.rawValue] = SubCommandParser(RestoreTreeCmdArgs.init)
+             case .runCallback:
+                 result[kind.rawValue] = SubCommandParser(parseRunCallbackCmdArgs)
+             case .split:
+diff --git a/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift b/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift
+index 8bbcde9..fda7048 100644
+--- a/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift
++++ b/Sources/Common/cmdArgs/impl/ListWindowsCmdArgs.swift
+@@ -193,6 +193,7 @@ public enum FormatVar: RawRepresentable, Equatable, CaseIterable, Sendable {
+         case workspaceFocused = "workspace-is-focused"
+         case workspaceVisible = "workspace-is-visible"
+         case workspaceRootContainerLayout = "workspace-root-container-layout"
++        case workspaceTilingTree = "workspace-tiling-tree"
+     }
+ 
+     public enum AppFormatVar: String, Equatable, CaseIterable, Sendable {
+diff --git a/Sources/Common/cmdArgs/impl/RestoreTreeCmdArgs.swift b/Sources/Common/cmdArgs/impl/RestoreTreeCmdArgs.swift
+new file mode 100644
+index 0000000..ca11408
+--- /dev/null
++++ b/Sources/Common/cmdArgs/impl/RestoreTreeCmdArgs.swift
+@@ -0,0 +1,17 @@
++public struct RestoreTreeCmdArgs: CmdArgs {
++    /*conforms*/ public var commonState: CmdArgsCommonState
++    public init(rawArgs: StrArrSlice) { self.commonState = .init(rawArgs) }
++    public static let parser: CmdParser<Self> = .init(
++        kind: .restoreTree,
++        help: restore_tree_help_generated,
++        flags: [
++            "--workspace": workspaceSubArgParser(),
++        ],
++        posArgs: [
++            doubleDashArg(mandatory: false),
++            newMandatoryPosArgParser(\.tree, consumeStrCliArg, placeholder: "<tree>"),
++        ],
++    )
++
++    public var tree: Lateinit<String> = .uninitialized
++}
+diff --git a/Sources/Common/cmdHelpGenerated.swift b/Sources/Common/cmdHelpGenerated.swift
+index 7a4c860..f4497a8 100644
+--- a/Sources/Common/cmdHelpGenerated.swift
++++ b/Sources/Common/cmdHelpGenerated.swift
+@@ -140,6 +140,9 @@ let reload_config_help_generated = """
+ let resize_help_generated = """
+     USAGE: resize [-h|--help] [--window-id <window-id>] (smart|smart-opposite|width|height) [+|-]<number>
+     """
++let restore_tree_help_generated = """
++    USAGE: restore-tree [-h|--help] [--workspace <workspace>] [--] <tree>
++    """
+ let run_callback_help_generated = """
+     USAGE: run-callback [-h|--help] [--for-every-window|--window-id <window-id>] on-window-detected
+        OR: run-callback [-h|--help] (on-focus-changed|on-focused-monitor-changed)
+diff --git a/docs/aerospace-restore-tree.adoc b/docs/aerospace-restore-tree.adoc
+new file mode 100644
+index 0000000..f83b342
+--- /dev/null
++++ b/docs/aerospace-restore-tree.adoc
+@@ -0,0 +1,40 @@
++= aerospace-restore-tree(1)
++include::util/man-attributes.adoc[]
++:manname: aerospace-restore-tree
++// tag::purpose[]
++:manpurpose: Build the tree of the focused workspace from a saved one
++// end::purpose[]
++
++// =========================================================== Synopsis
++== Synopsis
++[verse]
++// tag::synopsis[]
++aerospace restore-tree [-h|--help] [--workspace <workspace>] [--] <tree>
++
++// end::synopsis[]
++
++// =========================================================== Description
++== Description
++
++// tag::body[]
++{manpurpose}
++
++`<tree>` is a tiling tree as `%{workspace-tiling-tree}` prints it: JSON in which a container has a `layout` (`h_tiles`, `v_tiles`, `h_accordion`, `v_accordion`), a `weight` and its `children` in order, and a window has its window server id as `window` and a `weight`.
++The workspace's tiling tree becomes that tree in one layout, the order, nesting and sizes as they were.
++
++A window the tree names comes from wherever it is tiled or floating, on any workspace.
++A window that is minimized, fullscreen or of a hidden app stays where it is, and a window AeroSpace does not know is skipped.
++A window tiled on the workspace that the tree does not name stays, after the rest.
++
++// =========================================================== Options
++include::./util/conditional-options-header.adoc[]
++
++-h, --help:: Print help
++
++--workspace <workspace>::
++include::./util/workspace-flag-desc.adoc[]
++
++// end::body[]
++
++// =========================================================== Footer
++include::util/man-footer.adoc[]
+diff --git a/docs/commands.adoc b/docs/commands.adoc
+index 01bbcf5..25499c2 100644
+--- a/docs/commands.adoc
++++ b/docs/commands.adoc
+@@ -238,6 +238,13 @@ include::aerospace-resize.adoc[tags=synopsis]
+ include::aerospace-resize.adoc[tags=purpose]
+ include::aerospace-resize.adoc[tags=body]
+ 
++== restore-tree
++----
++include::aerospace-restore-tree.adoc[tags=synopsis]
++----
++include::aerospace-restore-tree.adoc[tags=purpose]
++include::aerospace-restore-tree.adoc[tags=body]
++
+ == run-callback
+ ----
+ include::aerospace-run-callback.adoc[tags=synopsis]
+diff --git a/docs/util/interpolation-vars-workspace.adoc b/docs/util/interpolation-vars-workspace.adoc
+index 585bf6c..6155c4e 100644
+--- a/docs/util/interpolation-vars-workspace.adoc
++++ b/docs/util/interpolation-vars-workspace.adoc
+@@ -2,3 +2,4 @@
+ %{workspace-is-focused}:: Boolean. `true` if the workspace has focus
+ %{workspace-is-visible}:: Boolean. `true` if the workspace is visible. A workspace can be visible but not focused in a multi-monitor setup
+ %{workspace-root-container-layout}:: String. The layout (`v_tiles`, `h_tiles`, `v_accordion`, `h_accordion`) of the workspace's root container
++%{workspace-tiling-tree}:: String. The workspace's tiling tree as JSON, the windows by their window server ids, as `restore-tree` takes it
+diff --git a/grammar/commands-bnf-grammar.txt b/grammar/commands-bnf-grammar.txt
+index dd65097..8d93957 100644
+--- a/grammar/commands-bnf-grammar.txt
++++ b/grammar/commands-bnf-grammar.txt
+@@ -76,6 +76,8 @@ aerospace -h;
+ 
+     | resize [--window-id <window_id>] (smart|smart-opposite|width|height) [+|-]<number> [--window-id <window_id>]
+ 
++    | restore-tree [--workspace <workspace>] <tree>
++
+     | run-callback [--for-every-window|--window-id <window_id>]... on-window-detected [--for-every-window|--window-id <window_id>]...
+     | run-callback (on-focus-changed|on-focused-monitor-changed)
+ 
+@@ -125,6 +127,7 @@ aerospace -h;
+ <workspace> ::= {{{ aerospace list-workspaces --monitor all --empty no }}};
+ <number> ::= {{{ true }}};
+ <monitor_pattern> ::= {{{ true }}};
++<tree> ::= {{{ true }}};
+ <layouts> ::= h_tiles|v_tiles|h_accordion|v_accordion|tiles|accordion|horizontal|vertical|tiling|floating;
+ 
+ <list_workspaces1_flag> ::= --visible [no] | --empty [no] | --format <output_format> | --format <output_format> | --count | --json;
