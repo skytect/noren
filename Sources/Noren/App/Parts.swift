@@ -103,6 +103,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   if config.battery.enable {
     parts.append(LowBattery(config: config.battery))
   }
+  if let browser = config.links.browser {
+    parts.append(Links(browser: browser, config: config.links))
+  }
   if config.duplicates.enable {
     parts.append(Duplicates())
   }

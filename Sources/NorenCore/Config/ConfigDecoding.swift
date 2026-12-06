@@ -38,7 +38,7 @@ extension Config: Decodable {
     case displays
     case restore, layers
     case cursors, motion, duplicates, dim, battery, hints, overview, special, sticky
-    case close
+    case close, links
     case focusRules = "focusRule"
   }
 
@@ -70,6 +70,7 @@ extension Config: Decodable {
     special = try container.value(.special, default: special)
     sticky = try container.value(.sticky, default: sticky)
     close = try container.value(.close, default: close)
+    links = try container.value(.links, default: links)
     focusRules = try container.value(.focusRules, default: focusRules)
   }
 }
@@ -213,6 +214,19 @@ extension SwallowConfig: Decodable {
     try rejectUnknownKeys(decoder, CodingKeys.self)
     let container = try decoder.container(keyedBy: CodingKeys.self)
     terminals = try container.value(.terminals, default: terminals)
+  }
+}
+
+extension LinksConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case browser, background
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    browser = try container.optional(String.self, .browser)
+    background = try container.value(.background, default: background)
   }
 }
 

@@ -86,6 +86,17 @@ focused window, as AeroSpace's `close` does.
 | --- | --- | --- |
 | `terminals` | `[]` | Bundle ids of the terminals, as `["com.mitchellh.ghostty"]` |
 
+## `[links]`
+
+With noren set as the Mac's browser (for web links, as `duti -s local.noren http`), each link goes
+on to `browser`. A link clicked in one of the `background` apps opens behind it, so that app keeps
+the focus, even with a browser that asks to come forward for every link.
+
+| Key | Default | |
+| --- | --- | --- |
+| `browser` | none: off | Bundle id of the browser, as `"com.apple.Safari"` |
+| `background` | `[]` | Bundle ids of the apps whose links open behind them, as `["net.whatsapp.WhatsApp"]` |
+
 ## `[battery]`
 
 | Key | Default | |

@@ -114,6 +114,11 @@ stdenv.mkDerivation (finalAttrs: {
       <key>CFBundleShortVersionString</key><string>${version}</string>
       <key>LSMinimumSystemVersion</key><string>${minMacos}</string>
       <key>LSUIElement</key><true/>
+      <key>CFBundleURLTypes</key>
+      <array><dict>
+        <key>CFBundleURLName</key><string>Web site URL</string>
+        <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+      </dict></array>
       <key>NSPrincipalClass</key><string>NSApplication</string>
     </dict>
     </plist>

@@ -30,6 +30,7 @@ public struct Config: Equatable, Sendable {
   public var special = PartConfig()
   public var sticky = StickyConfig()
   public var close = CloseConfig()
+  public var links = LinksConfig()
   public var focusRules: [FocusRule] = []
 
   public init() {}
@@ -92,6 +93,23 @@ public struct StickyConfig: Equatable, Sendable {
   public var apps: [String] = []
 
   public init() {}
+}
+
+/// Web links, with noren as the Mac's browser: each goes on to `browser`. Off until a browser is
+/// named.
+public struct LinksConfig: Equatable, Sendable {
+  /// Bundle id of the browser links go on to
+  public var browser: String?
+  /// Bundle ids of apps whose links open behind them, so they keep the focus
+  public var background: [String] = []
+
+  public init() {}
+
+  /// Whether a link brings the browser to the front: not when the app it was clicked in, by
+  /// bundle id (nil when not known), keeps the focus.
+  public func raisesBrowser(openedBy opener: String?) -> Bool {
+    !(opener.map(background.contains) ?? false)
+  }
 }
 
 /// `noren close`: what closing an app's last window does.
