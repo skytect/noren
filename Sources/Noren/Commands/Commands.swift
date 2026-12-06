@@ -4,6 +4,8 @@
 //   noren sidecar               disconnects if an iPad is connected, otherwise connects the first
 //                               one nearby as a second screen (Sidecar)
 //   noren sidecar list          the iPads Sidecar can use, marking connected ones
+//   noren mic [mute|unmute]     mutes every microphone in the device itself, so every app records
+//                               silence, or unmutes them; with no argument, flips them
 //   noren lock                  locks the screen at once, as Lock Screen in the Apple menu does
 //   noren lock check            only looks the lock function up (exit 0 when it is there)
 //   noren displays-off          puts every display to sleep, once hands are off the keys
@@ -40,6 +42,7 @@ enum Commands {
   static let usage = """
     usage: noren                                    (the app)
            noren sidecar [list]
+           noren mic [mute|unmute]
            noren lock [check]
            noren displays-off [check]
            noren display-mode [WIDTH HEIGHT]
@@ -60,6 +63,7 @@ enum Commands {
   static func run(_ name: String, _ arguments: [String]) -> Int32 {
     switch name {
     case "sidecar": Sidecar.run(arguments)
+    case "mic": Mic.run(arguments)
     case "lock": Lock.run(arguments)
     case "displays-off": DisplaysOff.run(arguments)
     case "display-mode": DisplayModeCommand.run(arguments)

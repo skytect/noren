@@ -6,7 +6,7 @@
 // Every one is read without a privacy permission, and each changes on a notification, not a poll:
 //   battery     IOKit's power sources (Battery)
 //   volume      CoreAudio: the default output device's volume and mute (Audio)
-//   microphone  CoreAudio: an input device running somewhere (Audio)
+//   microphone  CoreAudio: an input device running somewhere, and the microphones' mute (Audio)
 //   camera      CoreMediaIO: a camera running somewhere (Camera)
 //   network     SystemConfiguration's dynamic store: Wi-Fi, Ethernet and Tailscale (Network)
 import AppKit
@@ -36,9 +36,10 @@ final class Status {
       readings.battery = $0
       publish()
     }
-    audio = Audio { [unowned self] output, microphone in
+    audio = Audio { [unowned self] output, microphone, muted in
       readings.output = output
       readings.microphone = microphone
+      readings.microphoneMuted = muted
       publish()
     }
     camera = Camera { [unowned self] in

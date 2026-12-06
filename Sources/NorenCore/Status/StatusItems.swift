@@ -1,5 +1,5 @@
 // The bar's status items, worked out from what macOS last said: the microphone and the camera
-// while something uses them, Tailscale, Ethernet, Wi-Fi, the output volume, the battery and
+// while something uses them (the microphone always while muted), Tailscale, Ethernet, Wi-Fi, the output volume, the battery and
 // Focus, which is always there, left to right. Each is an SF Symbol, with a level and text when it has them. A click opens the
 // popup of the macOS menu bar item each stands for, as the menu bar would; else, or for one with
 // none, it does the item's action.
@@ -127,6 +127,8 @@ public struct StatusReadings: Equatable, Sendable {
   }
 
   public var microphone = false
+  /// Every microphone muted in the device (`noren mic`).
+  public var microphoneMuted = false
   public var camera = false
   /// The installed Tailscale app's bundle id; nil when it is not installed.
   public var tailscaleApp: String?
@@ -144,8 +146,14 @@ public struct StatusReadings: Equatable, Sendable {
   /// The items, left to right.
   public var items: [StatusItem] {
     var items: [StatusItem] = []
-    // Control Center lists the apps using them, as a click on macOS's own dots shows
-    if microphone {
+    // Control Center lists the apps using them, as a click on macOS's own dots shows. Muted
+    // microphones show whether in use or not, so a mute is never forgotten
+    if microphoneMuted {
+      items.append(
+        StatusItem(
+          symbol: "mic.slash.fill", tone: .warn, menuExtra: microphone ? .controlCenter : nil,
+          action: .open(url: Self.soundSettings)))
+    } else if microphone {
       items.append(StatusItem(symbol: "mic.fill", tone: .microphone, menuExtra: .controlCenter))
     }
     if camera {

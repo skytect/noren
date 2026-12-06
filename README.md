@@ -96,7 +96,8 @@ every part runs with its defaults.
 ## Commands
 
 The same binary runs a few one-shot commands instead of the app: `noren sidecar` (connect or
-disconnect an iPad as a screen), `noren lock` (lock the screen), `noren displays-off` (put the
+disconnect an iPad as a screen), `noren mic` (mute or unmute every microphone, for every app at
+once), `noren lock` (lock the screen), `noren displays-off` (put the
 displays to sleep), `noren display-mode` (list or change the built-in screen's size),
 `noren resize` (move the edge an arrow points at), `noren close` (close the focused window,
 quitting the apps `[close]` names with their last window), `noren special` and `noren pin` (the

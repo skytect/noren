@@ -20,7 +20,7 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[bat
 | Table | Part |
 | --- | --- |
 | `[bar]` | The bar over the menu bar: workspaces, the focused app, status items, the clock |
-| `[status]` | The bar's status items: microphone, camera, network, volume, battery. A click opens the macOS menu bar's own popup for the item, as its item there would, or Control Center when the menu bar hides the item (with Accessibility); else its settings |
+| `[status]` | The bar's status items: microphone (slashed while `noren mic` has it muted), camera, network, volume, battery. A click opens the macOS menu bar's own popup for the item, as its item there would, or Control Center when the menu bar hides the item (with Accessibility); else its settings |
 | `[strip]` | Three-finger swipes between workspaces, and the strip shown on a switch |
 | `[stay]` | Staying on a workspace whose last window closed |
 | `[pointer]` | The pointer following keyboard focus |

@@ -7,12 +7,13 @@
 //               its output alone, so it counts only while a process records from it
 //               (kAudioProcessPropertyIsRunningInput). Not that property alone: the system's
 //               speech recognition and virtual microphones record without the microphone running.
+//   muted       every microphone with a mute muted (Microphones), with a listener on each mute
 import AudioToolbox
 import CoreAudio
 import NorenCore
 
 final class Audio {
-  private let changed: (StatusReadings.Output?, Bool) -> Void
+  private let changed: (_ output: StatusReadings.Output?, _ microphone: Bool, _ muted: Bool) -> Void
   /// The properties already listened to, so each gets one listener.
   private var listening: Set<Listener> = []
 
@@ -23,10 +24,13 @@ final class Audio {
   }
 
   /// Reads the output and the microphones now, and again on every change; `changed` gets the
-  /// default output (nil when there is none) and whether a microphone is in use.
-  init(changed: @escaping (StatusReadings.Output?, Bool) -> Void) {
+  /// default output (nil when there is none), whether a microphone is in use, and whether the
+  /// microphones are muted.
+  init(
+    changed: @escaping (_ output: StatusReadings.Output?, _ microphone: Bool, _ muted: Bool) -> Void
+  ) {
     self.changed = changed
-    let system = AudioObjectID(kAudioObjectSystemObject)
+    let system = AudioObjects.system
     listen(system, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal)
     listen(system, kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal)
     listen(system, kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal)
@@ -34,13 +38,13 @@ final class Audio {
   }
 
   private func read() {
-    changed(output(), microphoneInUse())
+    changed(output(), microphoneInUse(), microphonesMuted())
   }
 
   private func output() -> StatusReadings.Output? {
     guard
-      let device: AudioObjectID = value(
-        AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice,
+      let device: AudioObjectID = AudioObjects.value(
+        AudioObjects.system, kAudioHardwarePropertyDefaultOutputDevice,
         kAudioObjectPropertyScopeGlobal),
       device != kAudioObjectUnknown
     else { return nil }
@@ -49,51 +53,53 @@ final class Audio {
     )
     listen(device, kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
     // A device without a volume control (HDMI, some interfaces) shows without a level
-    let volume: Float32? = value(
+    let volume: Float32? = AudioObjects.value(
       device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
       kAudioObjectPropertyScopeOutput)
-    let mute: UInt32? = value(device, kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
+    let mute: UInt32? = AudioObjects.value(
+      device, kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
     return StatusReadings.Output(
       volume: volume.map { Double(min(1, max(0, $0))) }, muted: (mute ?? 0) != 0)
   }
 
   private func microphoneInUse() -> Bool {
-    for device in list(
-      AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices,
-      kAudioObjectPropertyScopeGlobal)
-    where hasStreams(device, kAudioObjectPropertyScopeInput) {
+    for device in AudioObjects.devices
+    where AudioObjects.hasStreams(device, kAudioObjectPropertyScopeInput) {
       listen(device, kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal)
-      let running: UInt32? = value(
+      let running: UInt32? = AudioObjects.value(
         device, kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal)
       guard (running ?? 0) != 0 else { continue }
-      if !hasStreams(device, kAudioObjectPropertyScopeOutput) || isRecorded(device) {
+      if !AudioObjects.hasStreams(device, kAudioObjectPropertyScopeOutput) || isRecorded(device) {
         return true
       }
     }
     return false
   }
 
+  private func microphonesMuted() -> Bool {
+    for device in Microphones.mutable {
+      listen(device, kAudioDevicePropertyMute, kAudioObjectPropertyScopeInput)
+    }
+    return Microphones.muted
+  }
+
   /// Whether some process records from `device`.
   private func isRecorded(_ device: AudioObjectID) -> Bool {
-    for process in list(
-      AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList,
+    for process in AudioObjects.list(
+      AudioObjects.system, kAudioHardwarePropertyProcessObjectList,
       kAudioObjectPropertyScopeGlobal)
     {
       listen(process, kAudioProcessPropertyIsRunningInput, kAudioObjectPropertyScopeGlobal)
-      let running: UInt32? = value(
+      let running: UInt32? = AudioObjects.value(
         process, kAudioProcessPropertyIsRunningInput, kAudioObjectPropertyScopeGlobal)
       guard (running ?? 0) != 0 else { continue }
-      if list(process, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput)
+      if AudioObjects.list(process, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput)
         .contains(device)
       {
         return true
       }
     }
     return false
-  }
-
-  private func hasStreams(_ device: AudioObjectID, _ scope: AudioObjectPropertyScope) -> Bool {
-    !list(device, kAudioDevicePropertyStreams, scope).isEmpty
   }
 
   /// Reads everything again whenever `selector` changes on `object`; once per property.
@@ -103,50 +109,12 @@ final class Audio {
   ) {
     let listener = Listener(object: object, selector: selector, scope: scope)
     guard !listening.contains(listener) else { return }
-    var address = Self.address(selector, scope)
+    var address = AudioObjects.address(selector, scope)
     guard AudioObjectHasProperty(object, &address) else { return }
     let status = AudioObjectAddPropertyListenerBlock(object, &address, .main) {
       [weak self] _, _ in
       MainActor.assumeIsolated { self?.read() }
     }
     if status == noErr { listening.insert(listener) }
-  }
-
-  /// The value of a fixed-size property, or nil when `object` does not have it.
-  private func value<Value: BitwiseCopyable & ExpressibleByIntegerLiteral>(
-    _ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
-    _ scope: AudioObjectPropertyScope
-  ) -> Value? {
-    var address = Self.address(selector, scope)
-    guard AudioObjectHasProperty(object, &address) else { return nil }
-    var value: Value = 0
-    var size = UInt32(MemoryLayout<Value>.size)
-    guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else {
-      return nil
-    }
-    return value
-  }
-
-  /// The objects a list property holds: devices, processes, a process's devices.
-  private func list(
-    _ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
-    _ scope: AudioObjectPropertyScope
-  ) -> [AudioObjectID] {
-    var address = Self.address(selector, scope)
-    var size: UInt32 = 0
-    guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr, size > 0
-    else { return [] }
-    var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-    guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &ids) == noErr else {
-      return []
-    }
-    return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
-  }
-
-  private static func address(
-    _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope
-  ) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(
-      mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
   }
 }

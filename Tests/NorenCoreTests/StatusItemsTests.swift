@@ -18,6 +18,20 @@ import Testing
       ])
   }
 
+  @Test(arguments: [false, true])
+  func `muted microphones show slashed and warn, in use or not`(inUse: Bool) {
+    var readings = StatusReadings()
+    readings.microphone = inUse
+    readings.microphoneMuted = true
+
+    #expect(
+      readings.items.first
+        == StatusItem(
+          symbol: "mic.slash.fill", tone: .warn, menuExtra: inUse ? .controlCenter : nil,
+          action: .open(url: StatusReadings.soundSettings)))
+    #expect(!readings.items.contains { $0.symbol == "mic.fill" })
+  }
+
   @Test func `on Ethernet, Wi-Fi without a network is hidden`() {
     var readings = StatusReadings()
     readings.wired = true
