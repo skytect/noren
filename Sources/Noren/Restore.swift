@@ -6,7 +6,8 @@
 // While noren runs it keeps a snapshot (RestoreSnapshot) in
 // ~/Library/Application Support/noren/snapshot.json: the regular apps from an Applications
 // folder that have windows, and each window's AeroSpace workspace and title. It is taken again
-// shortly after any AeroSpace event and any app launch or quit. When macOS announces a logout,
+// shortly after any AeroSpace event, any app launch or quit, and any window moved or resized
+// (WindowEvents), so a resize or reorder within a workspace is in it too. When macOS announces a logout,
 // restart or shutdown, one last snapshot is marked as the session's end and kept from then on, so
 // the apps quitting one by one do not empty it.
 //
@@ -101,6 +102,11 @@ final class Restore: Part {
       _ = center.addObserver(forName: name, object: nil, queue: .main) { [unowned self] _ in
         MainActor.assumeIsolated { scheduleSnapshot() }
       }
+    }
+    // A resize or reorder within a workspace changes its tree with no AeroSpace event: the window
+    // server's notice that a window moved or resized is what says so
+    WindowEvents.observe { [unowned self] event in
+      if case .changed = event { scheduleSnapshot() }
     }
     _ = center.addObserver(
       forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
