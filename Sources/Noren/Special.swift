@@ -70,7 +70,12 @@ final class Special: Part {
 
   func handle(_ request: Request) {
     switch request {
-    case .toggleSpecial: next { [self] in shown == nil ? await show() : await hide() }
+    case .toggleSpecial:
+      let asked = ContinuousClock.now
+      next { [self] in
+        let waited = Self.ms(since: asked)
+        shown == nil ? await show(waited: waited) : await hide(waited: waited)
+      }
     case .sendToSpecial: next { [self] in await send() }
     case .expectSpecialWindow(let app): expect(app)
     case .togglePin, .toggleHints, .toggleOverview, .stepWorkspace, .expectWindow: break
@@ -219,10 +224,13 @@ final class Special: Part {
   /// Brings the special windows over `target` (the focused workspace when nil), with `adding`
   /// joining them last, and `focusing` (else `adding`, else the first) focused
   private func show(
-    adding: ListedWindow? = nil, focusing: UInt32? = nil, over target: String? = nil
+    adding: ListedWindow? = nil, focusing: UInt32? = nil, over target: String? = nil,
+    waited: Int = 0
   )
     async
   {
+    var steps = Steps(waited: waited)
+    defer { log.notice("showed the special workspace: \(steps.text, privacy: .public)") }
     do {
       let special = try await aeroSpace.run(
         [
@@ -230,19 +238,25 @@ final class Special: Part {
           ListedWindow.format,
         ], as: [ListedWindow].self)
       let windows = special + (adding.map { [$0] } ?? [])
+      steps.mark("list")
       guard let focus = focusing ?? adding?.id ?? windows.first?.id else { return }
       // The app's focus may have gone to the hidden special workspace meanwhile
       let workspace: String
       if let target { workspace = target } else { workspace = try await focusedWorkspace() }
+      steps.mark("workspace")
       for window in windows where window.workspace != workspace {
         try await move(window.id, to: workspace)
       }
+      steps.mark("move \(windows.count)")
       for window in windows {
         _ = try await aeroSpace.run(["layout", "--window-id", String(window.id), "floating"])
       }
+      steps.mark("float")
       shown = (windows.map(\.id), workspace)
       await place(windows)
+      steps.mark("place")
       _ = try await aeroSpace.run(["focus", "--window-id", String(focus)])
+      steps.mark("focus")
       dim.show(on: Self.screenUnderPointer())
     } catch {
       log.error("could not show the special workspace: \(error, privacy: .public)")
@@ -279,13 +293,34 @@ final class Special: Part {
     if shown == nil { dim.hide() }
   }
 
-  private func hide() async {
+  private func hide(waited: Int = 0) async {
     guard let showing = shown else { return }
+    var steps = Steps(waited: waited)
     shown = nil
     dim.hide()
     for window in showing.windows {
       // A window closed meanwhile is gone; the rest still go back
       try? await move(window, to: SpecialWorkspace.name)
+    }
+    steps.mark("move \(showing.windows.count)")
+    log.notice("hid the special workspace: \(steps.text, privacy: .public)")
+  }
+
+  /// Milliseconds since `start`
+  private static func ms(since start: ContinuousClock.Instant) -> Int {
+    Int((ContinuousClock.now - start) / .milliseconds(1))
+  }
+
+  /// How long each step of a showing or hiding took, for the log
+  private struct Steps {
+    private var last = ContinuousClock.now
+    private(set) var text: String
+
+    init(waited: Int) { text = "queued \(waited) ms" }
+
+    mutating func mark(_ step: String) {
+      text += ", \(step) \(Special.ms(since: last)) ms"
+      last = .now
     }
   }
 
