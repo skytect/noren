@@ -15,6 +15,10 @@
         default = pkgs.callPackage ./nix/package.nix { inherit (self.packages.${system}) aerospace; };
         # The AeroSpace noren carries, on its own
         aerospace = pkgs.callPackage ./nix/aerospace/package.nix { };
+        # The Vicinae extension that searches noren's notes (extensions/vicinae)
+        vicinae-notes = pkgs.callPackage ./nix/vicinae-notes.nix {
+          inherit (self.packages.${system}.default) version;
+        };
       };
       # noren in the login session, and its config (services.noren)
       homeManagerModules.default = import ./nix/home-manager.nix self;

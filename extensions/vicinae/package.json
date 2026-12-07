@@ -1,0 +1,41 @@
+{
+  "$schema": "https://raw.githubusercontent.com/vicinaehq/vicinae/refs/heads/main/extra/schemas/extension.json",
+  "name": "noren-notes",
+  "title": "noren Notes",
+  "description": "Search the notes in noren's notes panel and open one in it",
+  "categories": [
+    "Productivity"
+  ],
+  "license": "MIT",
+  "author": "noren",
+  "icon": "icon.png",
+  "commands": [
+    {
+      "name": "search-notes",
+      "title": "Search Notes",
+      "description": "Search noren's notes by title and first lines, and open one in the panel",
+      "mode": "view"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "noren",
+      "title": "noren command",
+      "description": "The noren command to run",
+      "type": "textfield",
+      "required": false,
+      "default": "/Applications/Noren.app/Contents/MacOS/noren"
+    }
+  ],
+  "scripts": {
+    "build": "vici build --out dist"
+  },
+  "dependencies": {
+    "@vicinae/api": "0.29.2"
+  },
+  "devDependencies": {
+    "@types/node": "24.9.2",
+    "@types/react": "19.2.2",
+    "typescript": "5.9.3"
+  }
+}
