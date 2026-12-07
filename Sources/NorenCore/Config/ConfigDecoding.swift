@@ -38,7 +38,7 @@ extension Config: Decodable {
     case displays
     case restore, layers
     case cursors, motion, duplicates, dim, battery, hints, overview, special, sticky
-    case close, links
+    case close, links, notes
     case focusRules = "focusRule"
   }
 
@@ -71,7 +71,27 @@ extension Config: Decodable {
     sticky = try container.value(.sticky, default: sticky)
     close = try container.value(.close, default: close)
     links = try container.value(.links, default: links)
+    notes = try container.value(.notes, default: notes)
     focusRules = try container.value(.focusRules, default: focusRules)
+  }
+}
+
+extension NotesConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case enable, width, maxHeight, hideFromCapture
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    enable = try container.value(.enable, default: enable)
+    width = try container.value(.width, default: width)
+    maxHeight = try container.value(.maxHeight, default: maxHeight)
+    hideFromCapture = try container.value(.hideFromCapture, default: hideFromCapture)
+    for (key, value) in [(CodingKeys.width, width), (.maxHeight, maxHeight)] where value < 120 {
+      throw DecodingError.dataCorruptedError(
+        forKey: key, in: container, debugDescription: "must be at least 120")
+    }
   }
 }
 

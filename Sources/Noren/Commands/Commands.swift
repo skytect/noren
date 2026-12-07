@@ -36,6 +36,10 @@
 //                               instead when that was its last window
 //   noren wallpaper make OUT.heic HH:MM=IMAGE...  a dynamic wallpaper, each image shown from its
 //                               time until the next
+//   noren notes                 shows the notes panel with the note last open, or hides it
+//   noren notes new|scratch     the panel with a new note, or the scratch note (emptied on hide)
+//   noren notes open ID         the panel with the note ID
+//   noren notes list [--json]   every note's id and title (as JSON: id, title, preview, modified)
 import Foundation
 import NorenCore
 
@@ -58,6 +62,7 @@ enum Commands {
            noren keys
            noren close
            noren wallpaper make OUT.heic HH:MM=IMAGE...
+           noren notes [new|scratch|open ID|list [--json]]
     """
 
   /// Runs the command `name` with `arguments`, and returns its exit status.
@@ -72,6 +77,7 @@ enum Commands {
     case "keys": Keys.run(arguments)
     case "close": Close.run(arguments)
     case "wallpaper": WallpaperCommand.run(arguments)
+    case "notes": NotesCommand.run(arguments)
     case "special" where arguments.first == "open": SpecialOpen.run(Array(arguments.dropFirst()))
     case "special", "pin", "hints", "overview", "workspace", "expect": post([name] + arguments)
     default: fail(usage, status: 2)

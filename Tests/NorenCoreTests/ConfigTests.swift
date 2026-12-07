@@ -112,6 +112,19 @@ import Testing
     #expect(dim.enable && dim.opacity == 0.3)
   }
 
+  @Test func `the notes panel is off unless turned on, and takes its size`() throws {
+    #expect(try Config(toml: "").notes.enable == false)
+    let notes = try Config(toml: "[notes]\nenable = true\nwidth = 520\nmax-height = 400").notes
+
+    #expect(notes.enable && notes.width == 520 && notes.maxHeight == 400)
+  }
+
+  @Test func `a notes panel too small to type in is refused`() {
+    #expect(throws: ConfigError("notes.max-height: must be at least 120")) {
+      try Config(toml: "[notes]\nmax-height = 40")
+    }
+  }
+
   @Test func `the overview runs unless turned off`() throws {
     #expect(try Config(toml: "").overview.enable)
     #expect(try Config(toml: "[overview]\nenable = false").overview.enable == false)

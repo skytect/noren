@@ -78,7 +78,7 @@ final class Special: Part {
       }
     case .sendToSpecial: next { [self] in await send() }
     case .expectSpecialWindow(let app): expect(app)
-    case .togglePin, .toggleHints, .toggleOverview, .stepWorkspace, .expectWindow: break
+    case .togglePin, .toggleHints, .toggleOverview, .stepWorkspace, .expectWindow, .notes: break
     }
   }
 

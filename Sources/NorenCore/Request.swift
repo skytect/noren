@@ -25,6 +25,8 @@ public enum Request: Equatable, Sendable {
   /// The app (a bundle id) was just asked for a new window, by a key that opens one: its next
   /// window is the person's, however long the app takes to open it (ExpectedWindows)
   case expectWindow(app: String)
+  /// Shows or hides the notes panel, or opens a note in it
+  case notes(NotesRequest)
 
   /// The distributed notification a request travels as, its words as the object
   public static let notification = "local.noren.request"
@@ -46,6 +48,12 @@ public enum Request: Equatable, Sendable {
     case ["workspace", "prev", "move"]: self = .stepWorkspace(forward: false, carrying: true)
     case let words where words.count == 2 && words[0] == "expect" && !words[1].isEmpty:
       self = .expectWindow(app: words[1])
+    case ["notes"]: self = .notes(.toggle)
+    case ["notes", "new"]: self = .notes(.new)
+    case ["notes", "scratch"]: self = .notes(.scratch)
+    case let words
+    where words.count == 3 && words[0...1] == ["notes", "open"] && NotesStore.isID(words[2]):
+      self = .notes(.open(id: words[2]))
     default: return nil
     }
   }
@@ -62,6 +70,22 @@ public enum Request: Equatable, Sendable {
     case .stepWorkspace(let forward, let carrying):
       ["workspace", forward ? "next" : "prev"] + (carrying ? ["move"] : [])
     case .expectWindow(let app): ["expect", app]
+    case .notes(.toggle): ["notes"]
+    case .notes(.new): ["notes", "new"]
+    case .notes(.scratch): ["notes", "scratch"]
+    case .notes(.open(let id)): ["notes", "open", id]
     }
   }
+}
+
+/// What `noren notes` asks of the notes panel.
+public enum NotesRequest: Equatable, Sendable {
+  /// Shows the panel with the note last open, or hides it
+  case toggle
+  /// Shows the panel with a new, empty note
+  case new
+  /// Shows the panel with the scratch note, which empties when the panel hides
+  case scratch
+  /// Shows the panel with the note `id`
+  case open(id: String)
 }

@@ -31,6 +31,7 @@ public struct Config: Equatable, Sendable {
   public var sticky = StickyConfig()
   public var close = CloseConfig()
   public var links = LinksConfig()
+  public var notes = NotesConfig()
   public var focusRules: [FocusRule] = []
 
   public init() {}
@@ -82,6 +83,21 @@ public struct DimConfig: Equatable, Sendable {
   public var enable = false
   /// How dark, from 0 (not at all) to 1 (black)
   public var opacity = 0.15
+
+  public init() {}
+}
+
+/// The notes panel (`noren notes`): a floating panel over every app for plain text notes, edited
+/// with vim keys. Off unless turned on.
+public struct NotesConfig: Equatable, Sendable {
+  public var enable = false
+  /// The panel's width, in points
+  public var width = 480.0
+  /// The tallest the panel grows to fit its note, in points; past it the note scrolls
+  public var maxHeight = 600.0
+  /// Asks macOS to leave the panel out of screen sharing and recordings. macOS 15 and later
+  /// still show it to apps that capture with ScreenCaptureKit (most meeting and recording apps)
+  public var hideFromCapture = true
 
   public init() {}
 }
