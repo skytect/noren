@@ -15,7 +15,7 @@ Colours are `"RRGGBB"` or `"#RRGGBB"`.
 
 ## Parts
 
-Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[battery]`'s).
+Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s, `[battery]`'s and `[notes]`'s).
 
 | Table | Part |
 | --- | --- |
@@ -40,6 +40,7 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[placement]`'s and `[bat
 | `[sticky]` | Windows pinned to every workspace, floating: `noren pin` pins the focused one or unpins it |
 | `[motion]` | Windows gliding to where AeroSpace puts them, the screen panning on a workspace switch, growing in as they appear, and fading out as they close (needs the [Dock payload](dock.md)). Turned off, or with Reduce Motion on, they move at once |
 | `[dim]` | The windows under the focused one shown darker (needs the [Dock payload](dock.md)). Off unless `enable = true` |
+| `[notes]` | A floating panel of plain text notes, edited with vim keys: `noren notes` shows the note last open or hides the panel, `noren notes new` a new note, `noren notes scratch` a note that empties when the panel hides, `noren notes open ID` one note, `noren notes list [--json]` lists them. Off unless `enable = true`; see [Notes](#notes) |
 | `[battery]` | Meows when the battery runs low: as it drops to `warn-at` on battery, and as the Mac goes to sleep that low. Off unless `enable = true` |
 | `[duplicates]` | A notice when an app starts while another copy of it, from another place, is running |
 | `[cursors]` | noren's cursors in every app: glass in the border's blue to purple. Turned off, the system's come back |
@@ -104,6 +105,15 @@ the focus, even with a browser that asks to come forward for every link.
 | `enable` | `false` | |
 | `warn-at` | `5` | The charge, in percent |
 | `sound` | noren's own meows | A sound file to play instead |
+
+## `[notes]`
+
+| Key | Default | |
+| --- | --- | --- |
+| `enable` | `false` | |
+| `width` | `480` | The panel's width, in points |
+| `max-height` | `600` | The tallest the panel grows to fit its note, in points; past it the note scrolls |
+| `hide-from-capture` | `true` | Asks macOS to leave the panel out of screen sharing and recordings. macOS 15 and later still show it to apps that capture with ScreenCaptureKit, which most meeting and recording apps use |
 
 ## `[dim]`
 
@@ -211,6 +221,26 @@ shell.
 When noren starts, and when AeroSpace comes back, noren cannot know what ran before. So every
 rule runs `enter` if the focused window matches it, and `leave` if not. Write `leave` commands
 that do no harm when nothing was entered.
+
+## Notes
+
+Each note is a plain text file in `~/Library/Application Support/noren/notes`, named by an id
+that never changes; its first line that is not blank is its title. The panel floats over every
+app without taking focus from it, keeps its top edge where it was left and grows to fit the note.
+
+The editor is vim: Escape leaves insert mode and never closes the panel. Notes save as you type,
+and also on `:w`. `:q` hides the panel, `:ls` lists the notes, `:new` starts one, `:scratch`
+opens the scratch note and `:rm` moves the note to the Trash. In the list, `j` and `k` move,
+`/` searches titles and text, Enter opens, `o` starts a note, `p` pins or unpins, `dd` then `y`
+moves a note to the Trash, and Escape goes back to the note. The scratch note is never written
+to disk and empties each time the panel hides.
+
+Bind `noren notes` to a key in AeroSpace to bring the panel up from anywhere:
+
+```toml
+[mode.main.binding]
+ctrl-n = 'exec-and-forget noren notes'
+```
 
 ## Trackpads
 

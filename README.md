@@ -18,7 +18,10 @@ manager, which comes inside it:
 - commands run as focus moves into and out of chosen windows;
 - its own cursors in every app, glass in the border's blue to purple;
 - windows that glide to their places, pan between workspaces, grow in as they open and fade out
-  as they close.
+  as they close;
+- a floating panel of plain text notes, edited with vim keys, that a key brings up over any app
+  without taking focus from it (off unless turned on), and a [Vicinae](https://vicinae.com)
+  extension that searches them ([extensions/vicinae](extensions/vicinae)).
 
 Every part can be turned off; see [docs/configuration.md](docs/configuration.md).
 
@@ -105,7 +108,8 @@ special workspace and pinned windows), `noren special open` (open files or web l
 special workspace), `noren hints` (a letter on each window, typed to focus
 it), `noren overview` (every workspace with windows, to go to one), `noren workspace next|prev`
 (the next workspace with windows), `noren keys` (the running AeroSpace's bindings as a cheat
-sheet) and `noren wallpaper make` (a dynamic wallpaper that changes with the time of day). Any
+sheet), `noren wallpaper make` (a dynamic wallpaper that changes with the time of day) and
+`noren notes` (the notes panel, or with `list --json` the notes for other tools). Any
 other argument prints the usage.
 
 ## The Dock payload
@@ -118,3 +122,7 @@ windows under the focused one. It needs System Integrity Protection partly off; 
 
 MIT; see [LICENSE](LICENSE). `Dock/inject.m` is adapted from
 [yabai](https://github.com/asmvik/yabai)'s loader, under yabai's MIT license, quoted in the file.
+The notes panel bundles [CodeMirror](https://codemirror.net) and
+[codemirror-vim](https://github.com/replit/codemirror-vim) with their dependencies, all MIT
+(the exact packages are in [notes/package-lock.json](notes/package-lock.json)); the build writes
+their licenses to `Noren.app/Contents/Resources/Notes/LICENSES.txt`.
