@@ -1,0 +1,265 @@
+// The notes panel (`noren notes`, [notes]): plain text notes kept by NotesStore, edited in a
+// floating panel (NotesPanel) with vim keys. `noren notes` brings it up with the note last open,
+// or hides it; `noren notes new`, `scratch` and `open ID` bring it up with that note. The scratch
+// note lives only here, never on disk, and empties each time the panel hides. A new note gets its
+// file once something is typed in it, so an untouched new note leaves nothing behind.
+//
+// The page tags every change with the `doc` number of the note it was typing in; a change for a
+// note no longer shown is dropped, so a late save never lands in the wrong note.
+import AppKit
+import NorenCore
+import os
+
+final class Notes: Part {
+  /// Where the panel first comes up: this far in from the right edge of the screen
+  private static let edgeInset: CGFloat = 24
+
+  /// What the editor holds
+  private enum Editing: Equatable {
+    case note(id: String)
+    /// A new note, not yet written to disk
+    case draft
+    case scratch
+  }
+
+  private let log = Logger(subsystem: "local.noren", category: "notes")
+  private let config: NotesConfig
+  private let store = NotesStore()
+  private var state: NotesState
+  private var panel: NotesPanel?
+  private var editing = Editing.draft
+  /// The number of the note the page shows, to drop changes typed into an earlier one
+  private var doc = 0
+  private var scratch = ""
+  /// Counts the times the panel came up, so a hide that finishes late leaves a newer one up
+  private var shows = 0
+
+  init(config: NotesConfig) {
+    self.config = config
+    state = store.state()
+  }
+
+  func handle(_ request: Request) {
+    guard case .notes(let request) = request else { return }
+    switch request {
+    case .toggle:
+      if panel?.isVisible == true { hide() } else { show(lastNote()) }
+    case .new: show(.draft)
+    case .scratch: show(.scratch)
+    case .open(let id): show(.note(id: id))
+    }
+  }
+
+  // MARK: Showing and hiding
+
+  private func show(_ target: Editing) {
+    guard let panel = panel ?? makePanel() else { return }
+    shows += 1
+    edit(target)
+    if panel.isVisible {
+      panel.makeKey()
+      panel.call("focus")
+    } else {
+      panel.present(topLeft: startingPoint(for: panel))
+    }
+  }
+
+  /// Saves what is typed, empties the scratch note and hides the panel.
+  private func hide() {
+    guard let panel else { return }
+    let shown = shows
+    panel.call("flush") { [self] in
+      guard shows == shown else { return }
+      if editing == .scratch {
+        scratch = ""
+        doc += 1
+        panel.send(["type": "note", "doc": doc, "text": "", "scratch": true])
+      }
+      if case .note(let id) = editing { state.last = id }
+      state.topLeft = [panel.frame.minX, panel.frame.maxY]
+      saveState()
+      panel.orderOut(nil)
+    }
+  }
+
+  private func makePanel() -> NotesPanel? {
+    guard NotesPanel.available else {
+      log.error("notes: the page is missing; noren notes needs noren's app bundle")
+      return nil
+    }
+    let panel = NotesPanel(
+      width: config.width, maxHeight: config.maxHeight, hideFromCapture: config.hideFromCapture
+    ) { [unowned self] in received($0) }
+    self.panel = panel
+    return panel
+  }
+
+  /// Where the panel was left, while that is still on a screen; else at the right edge of the
+  /// screen under the pointer, halfway down.
+  private func startingPoint(for panel: NotesPanel) -> NSPoint {
+    if let corner = state.topLeft, corner.count == 2 {
+      let point = NSPoint(x: corner[0], y: corner[1])
+      let frame = NSRect(
+        x: point.x, y: point.y - panel.frame.height, width: panel.frame.width,
+        height: panel.frame.height)
+      if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) { return point }
+    }
+    let mouse = NSEvent.mouseLocation
+    let screen =
+      NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    let area = screen?.visibleFrame ?? .zero
+    return NSPoint(
+      x: area.maxX - panel.frame.width - Self.edgeInset,
+      y: area.midY + panel.frame.height / 2)
+  }
+
+  // MARK: The editor and the list
+
+  /// The note last open, while it is still there; else a new one.
+  private func lastNote() -> Editing {
+    guard let id = state.last, (try? store.note(id)) != nil else { return .draft }
+    return .note(id: id)
+  }
+
+  /// Shows `target` in the editor.
+  private func edit(_ target: Editing) {
+    let text: String
+    switch target {
+    case .note(let id):
+      guard let note = try? store.note(id) else {
+        log.error("notes: no note \(id, privacy: .public)")
+        return showList()
+      }
+      text = note.text
+    case .draft: text = ""
+    case .scratch: text = scratch
+    }
+    editing = target
+    doc += 1
+    panel?.send(["type": "note", "doc": doc, "text": text, "scratch": target == .scratch])
+  }
+
+  private func showList() {
+    let notes: [Note]
+    do {
+      notes = try store.notes()
+    } catch {
+      log.error("notes: cannot list the notes: \(error, privacy: .public)")
+      notes = []
+    }
+    let iso = ISO8601DateFormatter()
+    let scratchNote = Note(id: "", text: scratch, modified: .now)
+    let rows: [[String: Any]] =
+      [
+        [
+          "id": "", "title": scratchNote.title.isEmpty ? "Scratch" : scratchNote.title,
+          "preview": scratchNote.preview, "text": scratch, "modified": iso.string(from: .now),
+          "pinned": false, "scratch": true,
+        ]
+      ]
+      + notes.map { note in
+        [
+          "id": note.id, "title": note.title, "preview": note.preview, "text": note.text,
+          "modified": iso.string(from: note.modified), "pinned": state.pinned.contains(note.id),
+          "scratch": false,
+        ]
+      }
+    var current: Any = NSNull()
+    if case .note(let id) = editing { current = id }
+    panel?.send(["type": "list", "notes": rows, "current": current])
+  }
+
+  // MARK: What the page asks
+
+  private func received(_ message: [String: Any]) {
+    switch message["type"] as? String {
+    case "changed":
+      guard message["doc"] as? Int == doc, let text = message["text"] as? String else { return }
+      changed(text)
+    case "height":
+      guard let height = message["px"] as? Double else { return }
+      panel?.fit(height: height)
+    case "hide": hide()
+    case "list": showList()
+    case "back": edit(editing)
+    case "new": edit(.draft)
+    case "scratch": edit(.scratch)
+    case "open":
+      guard let id = message["id"] as? String, NotesStore.isID(id) else { return }
+      edit(.note(id: id))
+    case "trash":
+      if let id = message["id"] as? String {
+        trash(id)
+        showList()
+      } else if message["doc"] as? Int == doc {
+        trashShown()
+      }
+    case "pin":
+      guard let id = message["id"] as? String, NotesStore.isID(id) else { return }
+      if state.pinned.contains(id) {
+        state.pinned.removeAll { $0 == id }
+      } else {
+        state.pinned.append(id)
+      }
+      saveState()
+      showList()
+    default:
+      log.error("notes: the page sent \(String(describing: message["type"]), privacy: .public)")
+    }
+  }
+
+  /// Keeps `text`, typed into the note shown.
+  private func changed(_ text: String) {
+    switch editing {
+    case .scratch:
+      scratch = text
+    case .draft:
+      guard !text.allSatisfy(\.isWhitespace) else { return }
+      var generator = SystemRandomNumberGenerator()
+      let id = NotesStore.id(at: .now, using: &generator)
+      if write(id, text) { editing = .note(id: id) }
+    case .note(let id):
+      _ = write(id, text)
+    }
+  }
+
+  private func write(_ id: String, _ text: String) -> Bool {
+    do {
+      try store.save(id, text: text)
+      return true
+    } catch {
+      log.error("notes: cannot save \(id, privacy: .public): \(error, privacy: .public)")
+      return false
+    }
+  }
+
+  /// Moves the note shown to the Trash, or empties the new or scratch note, and lists the rest.
+  private func trashShown() {
+    switch editing {
+    case .note(let id): trash(id)
+    case .scratch: scratch = ""
+    case .draft: break
+    }
+    editing = .draft
+    showList()
+  }
+
+  private func trash(_ id: String) {
+    guard NotesStore.isID(id) else { return }
+    do {
+      try store.discard(id)
+      state = store.state()
+      if editing == .note(id: id) { editing = .draft }
+    } catch {
+      log.error("notes: cannot trash \(id, privacy: .public): \(error, privacy: .public)")
+    }
+  }
+
+  private func saveState() {
+    do {
+      try store.save(state)
+    } catch {
+      log.error("notes: cannot save the panel's state: \(error, privacy: .public)")
+    }
+  }
+}

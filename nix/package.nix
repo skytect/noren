@@ -1,11 +1,13 @@
 # noren as an app bundle, $out/Applications/Noren.app: the Swift app, the Dock payload and its
-# loader (Dock/), the icon, the cursors (assets/cursors), and AeroSpace (nix/aerospace): its app
+# loader (Dock/), the icon, the cursors (assets/cursors), the notes panel's page (nix/notes.nix),
+# and AeroSpace (nix/aerospace): its app
 # in Contents/Helpers, its `aerospace` command beside noren's, and the login agent noren registers
 # to run it (Contents/Library/LaunchAgents, through SMAppService). $out/bin has both commands. The one build
 # of the bundle; the release workflow signs and ships it.
 {
   lib,
   aerospace,
+  callPackage,
   stdenv,
   swift,
   swiftpm,
@@ -18,6 +20,7 @@ let
   version = "0.1.0";
   # Package.swift's platforms
   minMacos = "26.0";
+  notes = callPackage ./notes.nix { inherit version; };
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "noren";
@@ -81,6 +84,7 @@ stdenv.mkDerivation (finalAttrs: {
     install -Dm644 dock-payload.dylib $app/Resources/dock-payload.dylib
     install -Dm644 noren.icns $app/Resources/noren.icns
     cp -R cursors $app/Resources/Cursors
+    cp -R ${notes} $app/Resources/Notes
     mkdir -p $app/Helpers
     cp -R ${aerospace}/Applications/AeroSpace.app $app/Helpers/
     install -Dm755 ${lib.getExe aerospace} $app/MacOS/aerospace

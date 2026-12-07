@@ -57,7 +57,7 @@ final class Bar: Part {
   private var reportedNoHeight = false
 
   init(
-    config: BarConfig, showsStatus: Bool, aeroSpace: AeroSpaceClient,
+    config: BarConfig, showsStatus: Bool, showsNotes: Bool, aeroSpace: AeroSpaceClient,
     stayPointer: @escaping (String) -> Void
   ) {
     self.config = config
@@ -65,7 +65,7 @@ final class Bar: Part {
     self.stayPointer = stayPointer
     colors = BarColors(config)
     clock = Clock(configuredKey: config.notificationCenterKey)
-    status = showsStatus ? Status() : nil
+    status = showsStatus ? Status(notes: showsNotes) : nil
   }
 
   func start() {

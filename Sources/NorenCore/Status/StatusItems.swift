@@ -23,6 +23,8 @@ public enum StatusAction: Equatable, Sendable {
   case open(url: String)
   /// Opens the app `bundleId`.
   case launch(bundleId: String)
+  /// Asks noren itself, as the `noren` command would.
+  case request(Request)
 }
 
 /// One of the bar's status items.
@@ -140,6 +142,8 @@ public struct StatusReadings: Equatable, Sendable {
   public var output: Output?
   /// nil when there is no internal battery.
   public var battery: Battery?
+  /// The notes panel is on (`[notes]`).
+  public var notes = false
 
   public init() {}
 
@@ -203,6 +207,9 @@ public struct StatusReadings: Equatable, Sendable {
           tone: !battery.onPower && battery.percent <= 20 ? .warn : .normal,
           text: "\(battery.percent)%", menuExtra: .battery,
           action: .open(url: Self.batterySettings)))
+    }
+    if notes {
+      items.append(StatusItem(symbol: "note.text", action: .request(.notes(.toggle))))
     }
     // Always there, so Do Not Disturb and the other Focus modes are a click away
     items.append(

@@ -1,0 +1,24 @@
+{
+  "name": "noren-notes",
+  "private": true,
+  "description": "The notes panel's page: CodeMirror with vim keys, bundled into notes.js",
+  "license": "MIT",
+  "scripts": {
+    "build": "esbuild main.js --bundle --minify --format=iife --target=safari18 --legal-comments=none --metafile=dist/meta.json --outfile=dist/notes.js && node licenses.mjs"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/search": "6.7.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.15",
+    "@replit/codemirror-vim": "6.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "overrides": {
+    "@lezer/common": "1.5.6",
+    "@lezer/lr": "1.4.12"
+  }
+}

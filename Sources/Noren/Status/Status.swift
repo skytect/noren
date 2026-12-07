@@ -26,6 +26,11 @@ final class Status {
   private var camera: Camera?
   private var network: Network?
 
+  /// Status items, with the notes panel's when it is on.
+  init(notes: Bool) {
+    readings.notes = notes
+  }
+
   /// Starts following the items; `changed` runs whenever they look different.
   func start(changed: @escaping () -> Void) {
     self.changed = changed
@@ -64,6 +69,8 @@ final class Status {
     case .launch(let bundleId):
       guard let url = workspace.urlForApplication(withBundleIdentifier: bundleId) else { return }
       workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    case .request(let request):
+      _ = Commands.post(request.arguments)
     }
   }
 

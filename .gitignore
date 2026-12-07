@@ -1,3 +1,7 @@
 .build/
 .swiftpm/
 result
+node_modules/
+notes/dist/
+extensions/vicinae/dist/
+extensions/vicinae/assets/

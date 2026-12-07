@@ -18,6 +18,18 @@ import Testing
       ])
   }
 
+  @Test func `with the notes panel on, a notes item before Focus toggles it`() {
+    var readings = StatusReadings()
+    readings.notes = true
+
+    #expect(
+      readings.items == [
+        StatusItem(symbol: "note.text", action: .request(.notes(.toggle))),
+        StatusItem(
+          symbol: "moon.fill", menuExtra: .focus, action: .open(url: StatusReadings.focusSettings)),
+      ])
+  }
+
   @Test(arguments: [false, true])
   func `muted microphones show slashed and warn, in use or not`(inUse: Bool) {
     var readings = StatusReadings()

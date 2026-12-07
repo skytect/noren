@@ -33,7 +33,8 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   if config.bar.enable {
     parts.append(
       Bar(
-        config: config.bar, showsStatus: config.status.enable, aeroSpace: aeroSpace,
+        config: config.bar, showsStatus: config.status.enable, showsNotes: config.notes.enable,
+        aeroSpace: aeroSpace,
         stayPointer: { pointer?.stay(forSwitchTo: $0) }))
   }
   if config.strip.enable {
@@ -111,6 +112,9 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   }
   if config.displays.enable {
     parts.append(Displays(config: config.displays))
+  }
+  if config.notes.enable {
+    parts.append(Notes(config: config.notes))
   }
   // After every part that opens windows: the payload hides none of noren's own while Appear's port
   // is not there yet
