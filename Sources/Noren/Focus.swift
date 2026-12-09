@@ -27,8 +27,14 @@ final class Focus: Part {
   private var observers: [(CGWindowID?) -> Void] = []
   /// The focused window last told, nil when none is or it fills its monitor
   private(set) var window: CGWindowID?
-  /// The latest reading; each waits for the one before, so the last one told is the latest
-  private var reading: Task<Void, Never>?
+  /// How many readings have started, and the number of the latest one told: a reading that ends
+  /// after a newer one was told is from before it, and is dropped
+  private var started = 0
+  private var told = 0
+  /// AeroSpace's windows by window server id, listed again after each of its events that may open
+  /// one or change whether one fills its monitor: a click's window is judged by it at once, not
+  /// after asking AeroSpace, which is busy with the same click then (measured 10 to 60 ms)
+  private var kept: [CGWindowID: ListedWindow] = [:]
   /// The window the latest reading from the window server is about, nil after AeroSpace is asked
   private var asked: CGWindowID?
   private var clicked = ClickedWindow()
@@ -52,25 +58,31 @@ final class Focus: Part {
     }
     WindowEvents.observe { [unowned self] event in
       guard case .frontChanged = event, let front = SkyLight.shared?.frontProcess() else { return }
-      consider(clicked.frontChanged(to: front, top: Self.topWindow(of: front)), of: front)
+      consider(clicked.frontChanged(to: front, top: Self.topWindow(of: front)))
     }
   }
 
   /// A press went to `window` of process `pid`, nil when to no app window
   func pressed(_ window: CGWindowID?, pid: pid_t?) {
-    let focused = clicked.pressed(window, owner: pid, front: SkyLight.shared?.frontProcess())
-    if let pid { consider(focused, of: pid) }
+    consider(clicked.pressed(window, owner: pid, front: SkyLight.shared?.frontProcess()))
   }
 
   func handle(_ event: AeroSpaceEvent) {
     switch event {
     // A binding may have made the window fill its monitor, or float it
     case .connected, .focusChanged, .focusedWorkspaceChanged, .bindingTriggered:
+      switch event {
       // A key moved focus after the click, or may have
-      if case .bindingTriggered = event { clicked.forget() }
+      case .bindingTriggered:
+        clicked.forget()
+        listKept()
+      case .connected: listKept()
+      default: break
+      }
       // Other windows may be on screen now
       WindowEvents.watchWindowsOnScreen()
       read()
+    case .windowDetected, .layoutChanged: listKept()
     default: break
     }
   }
@@ -95,39 +107,67 @@ final class Focus: Part {
     }
   }
 
-  /// Takes `window` of process `pid`, from the window server, as focused, if it is one AeroSpace
-  /// keeps. Nil says nothing of focus.
-  private func consider(_ window: CGWindowID?, of pid: pid_t) {
+  /// Takes `window`, from the window server, as focused, if it is one AeroSpace keeps. Nil says
+  /// nothing of focus.
+  private func consider(_ window: CGWindowID?) {
     guard let window, window != (asked ?? self.window) else { return }
     asked = window
-    enqueue { [self, aeroSpace, log] in
+    if let listed = kept[window] {
+      apply(judge(window, listed: [listed]), number: next())
+      return
+    }
+    // Not listed yet, or not one AeroSpace keeps
+    enqueue { [self] in
+      await listKept().value
+      return judge(window, listed: kept[window].map { [$0] } ?? [])
+    }
+  }
+
+  private func judge(_ window: CGWindowID, listed: [ListedWindow]) -> FrontWindow {
+    let judged = FrontWindow(window, listed: listed)
+    log.debug(
+      "window server front window \(window): \(String(describing: judged), privacy: .public)")
+    if judged == .unknown { clicked.forget(window) }
+    return judged
+  }
+
+  /// Lists AeroSpace's windows again into `kept`.
+  @discardableResult private func listKept() -> Task<Void, Never> {
+    Task { [self, aeroSpace, log] in
       do {
-        let listed = try await aeroSpace.run(
-          [
-            "list-windows", "--monitor", "all", "--pid", String(pid), "--json", "--format",
-            ListedWindow.format,
-          ], as: [ListedWindow].self)
-        let judged = FrontWindow(window, listed: listed)
-        log.debug(
-          "window server front window \(window): \(String(describing: judged), privacy: .public)")
-        if judged == .unknown { clicked.forget(window) }
-        return judged
+        let windows = try await aeroSpace.run(
+          ["list-windows", "--all", "--json", "--format", ListedWindow.format],
+          as: [ListedWindow].self)
+        kept = Dictionary(
+          windows.compactMap { window in window.nativeId.map { ($0, window) } },
+          uniquingKeysWith: { first, _ in first })
       } catch {
-        log.error("could not list the windows of process \(pid): \(error, privacy: .public)")
-        return .unknown
+        log.error("could not list the windows: \(error, privacy: .public)")
       }
     }
   }
 
-  /// Tells the observers what `reading` finds, after the readings before it.
+  /// Tells the observers what `reading` finds, unless a newer reading was told first.
   private func enqueue(_ reading: @escaping () async -> FrontWindow) {
-    self.reading = Task { [previous = self.reading] in
-      await previous?.value
-      switch await reading() {
-      case .focused(let window): tell(window)
-      case .unmarked: tell(nil)
-      case .unknown: break
-      }
+    let number = next()
+    Task { apply(await reading(), number: number) }
+  }
+
+  private func next() -> Int {
+    started += 1
+    return started
+  }
+
+  private func apply(_ reading: FrontWindow, number: Int) {
+    guard number > told else { return }
+    switch reading {
+    case .focused(let window):
+      told = number
+      tell(window)
+    case .unmarked:
+      told = number
+      tell(nil)
+    case .unknown: break
     }
   }
 
