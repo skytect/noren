@@ -32,7 +32,7 @@ index 7922b5e..862abf2 100644
      let result = await reloadConfig_nonCancellable(forceConfigUrl: defaultConfigUrl)
      let msg = """
 diff --git a/Sources/AppBundle/tree/MacApp.swift b/Sources/AppBundle/tree/MacApp.swift
-index 1dee7c1..38dab1f 100644
+index af4746a..7f1ca48 100644
 --- a/Sources/AppBundle/tree/MacApp.swift
 +++ b/Sources/AppBundle/tree/MacApp.swift
 @@ -1,5 +1,11 @@
@@ -47,7 +47,7 @@ index 1dee7c1..38dab1f 100644
  
  // Potential alternative implementation
  // https://github.com/swiftlang/swift-evolution/blob/main/proposals/0392-custom-actor-executors.md
-@@ -144,6 +150,40 @@ final class MacApp: AbstractApp {
+@@ -144,6 +150,43 @@ final class MacApp: AbstractApp {
      @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
          if serverArgs.isReadOnly { return }
          MacApp.focusJob?.cancel()
@@ -72,11 +72,14 @@ index 1dee7c1..38dab1f 100644
 +           aeroCanMakeKeyWindow(),
 +           let targetNativeId = nativeWindowId(of: windowId)
 +        {
-+            MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [pid] window, _ in
-+                UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
++            MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [pid] window, job in
 +                if previousWid != 0 {
 +                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
++                    // The raise waits for the app, which may be slow to answer: once another window
++                    // was focused meanwhile, keying this one late would take the focus back
++                    if job.isCancelled { return }
 +                }
++                UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
 +                aeroMakeKeyWindow(pid, targetNativeId, previousWid)
 +                UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
 +                if previousWid == 0 {
@@ -88,6 +91,15 @@ index 1dee7c1..38dab1f 100644
          // Performance optimization. If possible avoid doing AX requests
          // (important for apps which are slow at responding even such basic AX requests. E.g. Godot)
          // Beware of the macOS bug: https://github.com/nikitabobko/AeroSpace/issues/101
+@@ -161,6 +204,8 @@ final class MacApp: AbstractApp {
+                 // Raise firstly to make sure that by the time we activate the app, the window would be already on top
+                 window.set(Ax.isMainAttr, true)
+                 AXUIElementPerformAction(window, kAXRaiseAction as CFString)
++                // As above: no late activation once another window was focused meanwhile
++                if job.isCancelled { return }
+                 if #available(macOS 14, *) {
+                     nsApp.activate()
+                 } else {
 diff --git a/Sources/PrivateApi/include/private.h b/Sources/PrivateApi/include/private.h
 index 7c84de1..9d8aa6c 100644
 --- a/Sources/PrivateApi/include/private.h

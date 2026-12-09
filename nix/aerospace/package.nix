@@ -61,7 +61,8 @@ let
   # SkyLight calls looked up at run time instead of linked): activating an app keys the window
   # macOS last had key, not the one asked for, often one on the other monitor, and AeroSpace
   # followed it there; with more than one monitor the asked-for window is now keyed by its id, as
-  # yabai does.
+  # yabai does. The raise before it waits for the app; a window focused meanwhile is not undone by
+  # keying or activating the earlier one late.
   # And serve-after-startup (noren's own): the socket answered before AeroSpace had found the
   # windows at its start, so a client connecting then listed only some, and was told of the rest
   # as windows just opened; it now answers once every window is in the model.
@@ -90,7 +91,9 @@ let
   # second a request) made leaving a workspace with four of its windows take over 20 s, and held
   # up every command after it. A window the window server already shows at its frame is not asked
   # to take it, a tiled window's place is the frame the last layout gave it, and only the windows
-  # an app no longer lists are asked.
+  # an app no longer lists are asked. And each command began by asking the frontmost app for its
+  # focused window, behind whatever it had been asked before; it now takes the window the app last
+  # told by its focused-window notification, asking only for a window AeroSpace does not have.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch

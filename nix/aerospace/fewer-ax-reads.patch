@@ -1,8 +1,136 @@
+diff --git a/Sources/AppBundle/getNativeFocusedWindow.swift b/Sources/AppBundle/getNativeFocusedWindow.swift
+index 8e17793..c1044c7 100644
+--- a/Sources/AppBundle/getNativeFocusedWindow.swift
++++ b/Sources/AppBundle/getNativeFocusedWindow.swift
+@@ -20,6 +20,6 @@ private var focusedApp: (any AbstractApp)? {
+ }
+ 
+ @MainActor
+-func getNativeFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
+-    try await focusedApp?.getFocusedWindow(cm)
++func getNativeFocusedWindow(_ cm: CancellationMode, _ reading: FocusedWindowReading) async throws -> Window? {
++    try await focusedApp?.getFocusedWindow(cm, reading)
+ }
+diff --git a/Sources/AppBundle/layout/refresh.swift b/Sources/AppBundle/layout/refresh.swift
+index 6f276c4..eb018d8 100644
+--- a/Sources/AppBundle/layout/refresh.swift
++++ b/Sources/AppBundle/layout/refresh.swift
+@@ -32,7 +32,7 @@ func runHeavyCompleteRefreshSession(
+     if !TrayMenuModel.shared.isEnabled { return }
+     let res = await Result {
+         try await $refreshSessionEvent.withValue(event) {
+-            let nativeFocused = try await getNativeFocusedWindow(.cancellable)
++            let nativeFocused = try await getNativeFocusedWindow(.cancellable, .ask)
+             if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
+             try await updateFocusCache(nativeFocused, .cancellable)
+ 
+@@ -67,7 +67,7 @@ func runLightSession<T>(
+     activeRefreshTask?.cancel() // Give priority to runSession
+     activeRefreshTask = nil
+     return try await $refreshSessionEvent.withValue(event) {
+-        let nativeFocused = try await getNativeFocusedWindow(.cancellable)
++        let nativeFocused = try await getNativeFocusedWindow(.cancellable, .lastTold)
+         if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
+         try await updateFocusCache(nativeFocused, .cancellable)
+         let focusBefore = globalFocus.windowOrNil
+@@ -147,6 +147,16 @@ func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutable
+     }
+ }
+ 
++/// noren: keeps the window an app tells it focuses (FocusedWindowReading.lastTold), then refreshes
++func focusedWindowObs(_ obs: AXObserver, _ ax: AXUIElement, notif: CFString, _ data: UnsafeMutableRawPointer?) {
++    let nativeWindowId = ax.containingNativeWindowId()
++    let pid = ax.pid
++    Task.startUnstructured { @MainActor in
++        if let pid { MacApp.allAppsMap[pid]?.lastToldFocusedNativeWindowId = nativeWindowId }
++    }
++    refreshObs(obs, ax, notif: notif, data)
++}
++
+ enum OptimalHideCorner {
+     case bottomLeftCorner, bottomRightCorner
+ }
+diff --git a/Sources/AppBundle/mouse/mouse.swift b/Sources/AppBundle/mouse/mouse.swift
+index 040f542..5e4548c 100644
+--- a/Sources/AppBundle/mouse/mouse.swift
++++ b/Sources/AppBundle/mouse/mouse.swift
+@@ -32,7 +32,7 @@ func isManipulatedWithMouse(_ window: Window) async throws -> Bool {
+     try await (!window.isHiddenInCorner && // Don't allow to resize/move windows of hidden workspaces
+         isLeftMouseButtonDown &&
+         (currentlyManipulatedWithMouseWindowId == nil || window.windowId == currentlyManipulatedWithMouseWindowId))
+-        .andAsync { @Sendable @MainActor in try await getNativeFocusedWindow(.cancellable) == window }
++        .andAsync { @Sendable @MainActor in try await getNativeFocusedWindow(.cancellable, .lastTold) == window }
+ }
+ 
+ /// Same motivation as in monitorFrameNormalized
+diff --git a/Sources/AppBundle/tree/AbstractApp.swift b/Sources/AppBundle/tree/AbstractApp.swift
+index d1723e9..dcbb97e 100644
+--- a/Sources/AppBundle/tree/AbstractApp.swift
++++ b/Sources/AppBundle/tree/AbstractApp.swift
+@@ -1,10 +1,20 @@
+ import Common
+ 
++/// noren: how an app's focused window is read
++enum FocusedWindowReading {
++    /// The app is asked
++    case ask
++    /// The window the app last told, by its focused-window notification or when asked; the app is
++    /// asked only when that window is not one AeroSpace has. A command reads it this way, so it does
++    /// not wait for an app slow to answer Accessibility, whose focus cannot change while it is busy
++    case lastTold
++}
++
+ protocol AbstractApp: AnyObject, Hashable, AeroAny {
+     var pid: Int32 { get }
+     var rawAppBundleId: String? { get }
+ 
+-    @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window?
++    @MainActor func getFocusedWindow(_ cm: CancellationMode, _ reading: FocusedWindowReading) async throws -> Window?
+     var name: String? { get }
+     var execPath: String? { get }
+     var bundlePath: String? { get }
 diff --git a/Sources/AppBundle/tree/MacApp.swift b/Sources/AppBundle/tree/MacApp.swift
-index 9d36a73..7bb945d 100644
+index d8781a8..d9e8e90 100644
 --- a/Sources/AppBundle/tree/MacApp.swift
 +++ b/Sources/AppBundle/tree/MacApp.swift
-@@ -207,13 +207,23 @@ final class MacApp: AbstractApp {
+@@ -20,6 +20,8 @@ final class MacApp: AbstractApp {
+     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
+     private var windowsCount = 0
+     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
++    /// noren: the window the app last told it focuses (FocusedWindowReading.lastTold)
++    @MainActor var lastToldFocusedNativeWindowId: UInt32? = nil
+     private var thread: Thread?
+     private var setFrameJobs: [OpaqueWindowId: RunLoopJob] = [:]
+     // Never pruned: while the screen is locked, AX reports windows as gone, and closedWindowsCache matches
+@@ -74,7 +76,8 @@ final class MacApp: AbstractApp {
+             $axTaskLocalAppThreadToken.withValue(AxAppThreadToken(pid: pid, idForDebug: nsApp.idForDebug)) {
+                 let axApp = AXUIElementCreateApplication(nsApp.processIdentifier)
+                 let handlers: HandlerToNotifKeyMapping = unsafe [
+-                    (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification]),
++                    (refreshObs, [kAXWindowCreatedNotification, kAXMainWindowChangedNotification]),
++                    (focusedWindowObs, [kAXFocusedWindowChangedNotification]),
+                 ]
+                 let job = RunLoopJob(.cancellable)
+                 let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)) ?? []
+@@ -133,12 +136,16 @@ final class MacApp: AbstractApp {
+     }
+ 
+     // todo merge together with detectNewWindows
+-    func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
++    @MainActor func getFocusedWindow(_ cm: CancellationMode, _ reading: FocusedWindowReading) async throws -> Window? {
++        if reading == .lastTold, let told = lastToldFocusedNativeWindowId, let window = Window.get(byNativeId: told, pid: pid) {
++            return window
++        }
+         let nativeWindowId = try await thread?.runInLoop(cm) { [nsApp, axApp, windows] job in
+             try axApp.threadGuarded.get(Ax.focusedWindowAttr)
+                 .flatMap { try windows.threadGuarded.getOrRegisterAxWindow(windowId: $0.windowId, $0.ax.cast, nsApp, job) }?
+                 .windowId
+         }
++        lastToldFocusedNativeWindowId = nativeWindowId
+         guard let nativeWindowId else { return nil }
+         return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
+     }
+@@ -212,13 +219,23 @@ final class MacApp: AbstractApp {
          }
      }
  
@@ -27,7 +155,7 @@ index 9d36a73..7bb945d 100644
      }
  
      func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
-@@ -231,6 +241,15 @@ final class MacApp: AbstractApp {
+@@ -236,6 +253,15 @@ final class MacApp: AbstractApp {
          }
      }
  
@@ -43,7 +171,7 @@ index 9d36a73..7bb945d 100644
      /// noren: whether the app lists the window among its windows, as a refresh counts it alive
      func isAxWindowListed(_ nativeWindowId: UInt32, _ cm: CancellationMode) async throws -> Bool {
          try await thread?.runInLoop(cm) { [axApp] job in
-@@ -389,16 +408,21 @@ final class MacApp: AbstractApp {
+@@ -394,16 +420,21 @@ final class MacApp: AbstractApp {
              .runInLoop(.cancellable) { [nsApp, windows, axApp, bgTabsScheduledForPrune] (job) -> [UInt32: WindowLifeStatus] in
                  var aliveOrInvisible: [UInt32: AxWindow] = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
                  var aliveWindowIds: Set<UInt32> = []
@@ -100,3 +228,14 @@ index a28d74d..c8ee40b 100644
      }
  
      override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
+diff --git a/Sources/AppBundleTests/tree/TestApp.swift b/Sources/AppBundleTests/tree/TestApp.swift
+index 2a6d1f6..a59b102 100644
+--- a/Sources/AppBundleTests/tree/TestApp.swift
++++ b/Sources/AppBundleTests/tree/TestApp.swift
+@@ -37,5 +37,5 @@ final class TestApp: AbstractApp {
+             _focusedWindow = newValue
+         }
+     }
+-    @MainActor func getFocusedWindow(_ cm: CancellationMode) -> Window? { _focusedWindow }
++    @MainActor func getFocusedWindow(_ cm: CancellationMode, _ reading: FocusedWindowReading) -> Window? { _focusedWindow }
+ }
