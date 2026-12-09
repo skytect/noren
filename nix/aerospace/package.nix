@@ -34,9 +34,11 @@ let
   #   heuristic takes only a window still there for the background tab. An area selection overlay
   #   closing as the editor shows passed for a tab swap: the editor took the overlay's id, which was
   #   then dropped, as if the focused window had closed.
-  # - focus-after-close (https://github.com/nikitabobko/AeroSpace/discussions/2415): when a closed
-  #   window's focus goes to another app's window, macOS gets that window too, not the app macOS
-  #   picks, often one without windows.
+  # - focus-after-close (https://github.com/nikitabobko/AeroSpace/discussions/2351 and 2415): when
+  #   the key window leaves the screen (closed, minimized, its app hidden or quit), macOS picks the
+  #   next key window itself: another window of the same app, maybe on a hidden workspace, or the
+  #   app used before, maybe one with no window. AeroSpace followed that pick to its workspace; it
+  #   now keeps its focus on the workspace, the window it focuses next, and gives macOS that window.
   # And monitor-geometry (https://github.com/nikitabobko/AeroSpace/pull/2405 at e948c6a, as is): a
   # monitor's size was taken again only when the number of monitors changed, so a screen that took
   # another's place at the same corner (unplugging an external display) kept that display's size.
@@ -212,7 +214,7 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preCheck
     local flagsArray=(-j "$NIX_BUILD_CORES" -c debug --disable-xctest)
     concatTo flagsArray swiftpmFlags swiftpmFlagsArray
-    TERM=dumb swift test --disable-sandbox "''${flagsArray[@]}" --filter "NorenSizeReadsTest|NorenTreesTest"
+    TERM=dumb swift test --disable-sandbox "''${flagsArray[@]}" --filter "NorenSizeReadsTest|NorenTreesTest|NorenFocusCacheTest"
     runHook postCheck
   '';
 

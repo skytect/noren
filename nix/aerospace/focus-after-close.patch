@@ -1,17 +1,192 @@
+diff --git a/Sources/AppBundle/focusCache.swift b/Sources/AppBundle/focusCache.swift
+index 00b81b8..9897d18 100644
+--- a/Sources/AppBundle/focusCache.swift
++++ b/Sources/AppBundle/focusCache.swift
+@@ -1,17 +1,74 @@
+ import Common
+ 
+ @MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
++/// noren: macOS picked a key window AeroSpace did not follow, so it gets AeroSpace's focus once the
++/// model is current (syncNativeFocusIfPicked)
++@MainActor private var isNativeFocusPickedByMacos = false
+ 
+ /// The data should flow (from nativeFocused to focused) and
+ ///                      (from nativeFocused to lastKnownNativeFocusedWindowId)
+ /// Alternative names: takeFocusFromMacOs, syncFocusFromMacOs
+-@MainActor func updateFocusCache(_ nativeFocused: Window?) {
++@MainActor func updateFocusCache(_ nativeFocused: Window?, _ cm: CancellationMode) async throws {
+     if nativeFocused?.parent is MacosPopupWindowsContainer {
+         return
+     }
+     if nativeFocused?.windowId != lastKnownNativeFocusedWindowId {
+-        _ = nativeFocused?.focusWindow()
++        let keyWorkspace = nativeFocused?.nodeWorkspace?.name
++        let focusedWorkspace = globalFocus.workspace.name
++        // The previous key window is asked about only when it matters, as its app may be slow to answer
++        if keyWorkspace != focusedWorkspace, norenIsKeyWindowPickedByMacos(
++            previous: try await previousKeyWindow(lastKnownNativeFocusedWindowId, cm),
++            keyWorkspace: keyWorkspace,
++            focusedWorkspace: focusedWorkspace,
++        ) {
++            isNativeFocusPickedByMacos = true
++        } else {
++            _ = nativeFocused?.focusWindow()
++            isNativeFocusPickedByMacos = false
++        }
+         lastKnownNativeFocusedWindowId = nativeFocused?.windowId
+     }
+     nativeFocused?.macAppUnsafe.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
+ }
++
++/// noren: what became of macOS's key window before the one it has now
++enum NorenPreviousKeyWindow: Equatable {
++    case none
++    case onScreen
++    /// Closed (an app may keep it, ordered out), minimized, or its app hidden or quit
++    case left
++}
++
++/// noren: whether macOS made a window on `keyWorkspace` (nil: an app with no window) its key window
++/// by itself, because its key window before (`previous`) left the screen, and following it would take
++/// the focus off `focusedWorkspace`. AeroSpace keeps its focus then, the window its workspace focuses
++/// next, as when a window closes with focus elsewhere; macOS would otherwise pick another window of
++/// the same app, maybe on a hidden workspace, or the app used before, maybe one with no window
++/// (https://github.com/nikitabobko/AeroSpace/discussions/2351,
++/// https://github.com/nikitabobko/AeroSpace/discussions/2415)
++func norenIsKeyWindowPickedByMacos(previous: NorenPreviousKeyWindow, keyWorkspace: String?, focusedWorkspace: String) -> Bool {
++    previous == .left && keyWorkspace != focusedWorkspace
++}
++
++@MainActor private func previousKeyWindow(_ windowId: OpaqueWindowId?, _ cm: CancellationMode) async throws -> NorenPreviousKeyWindow {
++    guard let windowId else { return .none }
++    guard let window = Window.get(byId: windowId) else { return .left } // closed and collected
++    // A native fullscreen window is off screen while another space shows
++    if window.parent is MacosFullscreenWindowsContainer { return .onScreen }
++    return try await window.isShown(cm) ? .onScreen : .left
++}
++
++/// noren: gives macOS AeroSpace's focus when macOS picked a key window by itself, once the window
++/// that left is collected and the focus is the window its workspace focuses next. Until then (its
++/// app still lists it) the focus is that window, which focusing would bring back
++@MainActor func syncNativeFocusIfPicked(_ cm: CancellationMode) async throws {
++    guard isNativeFocusPickedByMacos else { return }
++    guard let window = globalFocus.windowOrNil else {
++        isNativeFocusPickedByMacos = false
++        return
++    }
++    if !(try await window.isShown(cm)) { return }
++    if globalFocus.windowOrNil != window { return } // the focus moved meanwhile
++    isNativeFocusPickedByMacos = false
++    window.nativeFocus()
++}
+diff --git a/Sources/AppBundle/layout/refresh.swift b/Sources/AppBundle/layout/refresh.swift
+index db57757..0f688e3 100644
+--- a/Sources/AppBundle/layout/refresh.swift
++++ b/Sources/AppBundle/layout/refresh.swift
+@@ -34,12 +34,13 @@ func runHeavyCompleteRefreshSession(
+         try await $refreshSessionEvent.withValue(event) {
+             let nativeFocused = try await getNativeFocusedWindow(.cancellable)
+             if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
+-            updateFocusCache(nativeFocused)
++            try await updateFocusCache(nativeFocused, .cancellable)
+ 
+             if shouldLayoutWorkspaces && optimisticallyPreLayoutWorkspaces { try await layoutWorkspaces() }
+ 
+             await refreshModel_nonCancellable()
+             try await refresh()
++            try await syncNativeFocusIfPicked(.cancellable)
+             gcMonitors()
+ 
+             updateTrayText()
+@@ -68,7 +69,7 @@ func runLightSession<T>(
+     return try await $refreshSessionEvent.withValue(event) {
+         let nativeFocused = try await getNativeFocusedWindow(.cancellable)
+         if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
+-        updateFocusCache(nativeFocused)
++        try await updateFocusCache(nativeFocused, .cancellable)
+         let focusBefore = globalFocus.windowOrNil
+ 
+         await refreshModel_nonCancellable()
+diff --git a/Sources/AppBundle/tree/MacApp.swift b/Sources/AppBundle/tree/MacApp.swift
+index 1dee7c1..af4746a 100644
+--- a/Sources/AppBundle/tree/MacApp.swift
++++ b/Sources/AppBundle/tree/MacApp.swift
+@@ -195,6 +195,13 @@ final class MacApp: AbstractApp {
+         }
+     }
+ 
++    /// noren: whether the app lists the window among its windows, as a refresh counts it alive
++    func isAxWindowListed(_ nativeWindowId: UInt32, _ cm: CancellationMode) async throws -> Bool {
++        try await thread?.runInLoop(cm) { [axApp] job in
++            axApp.threadGuarded.get(Ax.windowsAttr)?.contains { $0.0 == nativeWindowId } == true
++        } ?? false
++    }
++
+     func getAxWindowsCount(_ cm: CancellationMode) async throws -> Int? {
+         try await thread?.runInLoop(cm) { [axApp] job in
+             axApp.threadGuarded.get(Ax.windowsAttr)?.count
 diff --git a/Sources/AppBundle/tree/MacWindow.swift b/Sources/AppBundle/tree/MacWindow.swift
-index c37eee0..0353f1a 100644
+index c37eee0..c3483e2 100644
 --- a/Sources/AppBundle/tree/MacWindow.swift
 +++ b/Sources/AppBundle/tree/MacWindow.swift
-@@ -102,7 +102,11 @@ final class MacWindow: Window {
-                     let deadWindowFocus = deadWindowWorkspace.toLiveFocus()
-                     _ = setFocus(to: deadWindowFocus)
-                     // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
--                    if focus.windowOrNil?.app.pid != app.pid {
-+                    //  Forced only when macOS wouldn't move the focus itself: another app had it, or it
-+                    //  goes to another app's window. Closing the focused window, macOS keeps its app
-+                    //  in front, or (an app that hides when its window closes) picks the app used last,
-+                    //  maybe one without windows
-+                    if focus.windowOrNil?.app.pid != app.pid || deadWindowFocus.windowOrNil?.app.pid != app.pid {
-                         // Force focus to fix macOS annoyance with focused apps without windows.
-                         //   https://github.com/nikitabobko/AeroSpace/issues/65
-                         deadWindowFocus.windowOrNil?.nativeFocus()
+@@ -129,6 +129,15 @@ final class MacWindow: Window {
+         macApp.nativeFocus(windowId)
+     }
+ 
++    @MainActor override func isShown(_ cm: CancellationMode) async throws -> Bool {
++        guard let nativeWindowId = macApp.nativeWindowId(of: windowId),
++              let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, nativeWindowId) as? [[CFString: Any]])?.first,
++              info[kCGWindowIsOnscreen] as? Bool == true
++        else { return false }
++        // A closing window fades out on screen for a moment after its app let it go
++        return try await macApp.isAxWindowListed(nativeWindowId, cm)
++    }
++
+     override func closeAxWindow() {
+         garbageCollect(skipClosedWindowsCache: true)
+         macApp.closeAndUnregisterAxWindow(windowId)
+diff --git a/Sources/AppBundle/tree/Window.swift b/Sources/AppBundle/tree/Window.swift
+index b5ba8a7..e464174 100644
+--- a/Sources/AppBundle/tree/Window.swift
++++ b/Sources/AppBundle/tree/Window.swift
+@@ -48,6 +48,10 @@ open class Window: TreeNode, Hashable {
+ 
+     var isHiddenInCorner: Bool { die("Not implemented") }
+     @MainActor func nativeFocus() { die("Not implemented") }
++    /// noren: whether the window is still shown: its app lists it and the window server has it on
++    /// screen. One closed (an app may keep it, ordered out), minimized, or of a hidden or quit app is
++    /// not; one AeroSpace hides in a corner is
++    @MainActor func isShown(_ cm: CancellationMode) async throws -> Bool { die("Not implemented") }
+     func getAxRect(_ cm: CancellationMode) async throws -> Rect? { die("Not implemented") }
+     func getCenter(_ cm: CancellationMode) async throws -> Point? { try await getAxRect(cm)?.center }
+ 
+diff --git a/Sources/AppBundleTests/NorenFocusCacheTest.swift b/Sources/AppBundleTests/NorenFocusCacheTest.swift
+new file mode 100644
+index 0000000..675b116
+--- /dev/null
++++ b/Sources/AppBundleTests/NorenFocusCacheTest.swift
+@@ -0,0 +1,24 @@
++@testable import AppBundle
++import Testing
++
++struct NorenFocusCacheTest {
++    @Test func testKeyWindowOnAnotherWorkspaceAfterTheKeyWindowLeftIsMacosPick() {
++        #expect(norenIsKeyWindowPickedByMacos(previous: .left, keyWorkspace: "3", focusedWorkspace: "4"))
++    }
++
++    @Test func testNoKeyWindowAfterTheKeyWindowLeftIsMacosPick() {
++        #expect(norenIsKeyWindowPickedByMacos(previous: .left, keyWorkspace: nil, focusedWorkspace: "4"))
++    }
++
++    @Test func testKeyWindowOnTheFocusedWorkspaceAfterTheKeyWindowLeftIsFollowed() {
++        #expect(!norenIsKeyWindowPickedByMacos(previous: .left, keyWorkspace: "4", focusedWorkspace: "4"))
++    }
++
++    @Test func testKeyWindowOnAnotherWorkspaceWhileTheKeyWindowStaysIsFollowed() {
++        #expect(!norenIsKeyWindowPickedByMacos(previous: .onScreen, keyWorkspace: "3", focusedWorkspace: "4"))
++    }
++
++    @Test func testFirstKeyWindowIsFollowed() {
++        #expect(!norenIsKeyWindowPickedByMacos(previous: .none, keyWorkspace: "3", focusedWorkspace: "4"))
++    }
++}
