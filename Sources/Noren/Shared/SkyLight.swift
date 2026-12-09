@@ -2,7 +2,8 @@
 // corner radii of a window (the border's corners); its sublevel, its place among the windows of its
 // level (Layers' Dock payload puts tiled windows at the backstop sublevel; noren may set its own
 // windows'); leave to set the cursor over other apps' windows (GapResize); the window server's
-// notifications about windows and the frontmost process (WindowEvents).
+// notifications about windows and the frontmost process (WindowEvents); the window a click at a
+// point goes to (Drag's tap, off the main thread).
 import AppKit
 
 /// The SkyLight calls that read windows.
@@ -32,8 +33,13 @@ struct SkyLight {
   private typealias GetConnectionIDForPSN =
     @convention(c) (Int32, UnsafePointer<ProcessSerialNumber>, UnsafeMutablePointer<Int32>) -> Int32
   private typealias ConnectionGetPID = @convention(c) (Int32, UnsafeMutablePointer<pid_t>) -> Int32
+  private typealias FindWindowAndOwner =
+    @convention(c) (
+      Int32, Int32, Int32, Int32, UnsafePointer<CGPoint>, UnsafeMutablePointer<CGPoint>,
+      UnsafeMutablePointer<UInt32>, UnsafeMutablePointer<Int32>
+    ) -> Int32
 
-  private let mainConnection: MainConnectionID
+  nonisolated private let mainConnection: MainConnectionID
   private let queryWindows: QueryWindows
   private let copyWindows: QueryResultCopyWindows
   private let advance: IteratorAdvance
@@ -46,6 +52,7 @@ struct SkyLight {
   private let getFrontProcess: GetFrontProcess
   private let connectionForProcess: GetConnectionIDForPSN
   private let connectionPID: ConnectionGetPID
+  nonisolated private let findWindowAndOwner: FindWindowAndOwner
 
   /// The calls, or nil when SkyLight or one of them is missing, which is reported.
   static let shared = load()
@@ -78,7 +85,8 @@ struct SkyLight {
       let getFrontProcess = symbol("_SLPSGetFrontProcess", as: GetFrontProcess.self),
       let connectionForProcess = symbol(
         "SLSGetConnectionIDForPSN", as: GetConnectionIDForPSN.self),
-      let connectionPID = symbol("SLSConnectionGetPID", as: ConnectionGetPID.self)
+      let connectionPID = symbol("SLSConnectionGetPID", as: ConnectionGetPID.self),
+      let findWindowAndOwner = symbol("SLSFindWindowAndOwner", as: FindWindowAndOwner.self)
     else { return nil }
     return SkyLight(
       mainConnection: mainConnection, queryWindows: queryWindows, copyWindows: copyWindows,
@@ -86,7 +94,7 @@ struct SkyLight {
       setSubLevel: setSubLevel, setConnectionProperty: setConnectionProperty,
       registerNotifyProc: registerNotifyProc, requestNotifications: requestNotifications,
       getFrontProcess: getFrontProcess, connectionForProcess: connectionForProcess,
-      connectionPID: connectionPID)
+      connectionPID: connectionPID, findWindowAndOwner: findWindowAndOwner)
   }
 
   /// The window server's radius for `window` when it rounds all four corners alike, else 0.
@@ -146,5 +154,19 @@ struct SkyLight {
       connectionPID(connection, &pid) == 0, pid > 0
     else { return nil }
     return pid
+  }
+
+  /// The window a click at `point` (the window server's global coordinates) goes to: the window
+  /// server's own hit test, which passes windows that let clicks through. Safe off the main thread.
+  nonisolated func window(at point: CGPoint) -> CGWindowID? {
+    var location = point
+    var inWindow = CGPoint.zero
+    var window: UInt32 = 0
+    var connection: Int32 = 0
+    guard
+      findWindowAndOwner(mainConnection(), 0, 1, 0, &location, &inWindow, &window, &connection)
+        == 0, window != 0
+    else { return nil }
+    return window
   }
 }

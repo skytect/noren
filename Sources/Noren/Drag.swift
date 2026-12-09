@@ -36,27 +36,20 @@ import os
 final class Drag: Part {
   private static let grantCheckInterval: TimeInterval = 2
 
-  /// A window being dragged: where it and the pointer were at the press
-  private struct Dragged {
-    let mover: Mover
-    let origin: CGPoint
-    let start: CGPoint
-  }
-
   private let log = Logger(subsystem: "local.noren", category: "drag")
   /// The key held for a drag
   private let modifier: CGEventFlags
-  /// nil while there is no tap
-  private var tap: (port: CFMachPort, source: CFRunLoopSource)?
-  /// The drag under way, nil when there is none
-  private var dragged: Dragged?
   private let gaps: GapResize
-
   /// Called for each move of a dragged window or gap: the border follows
-  private let moved: () -> Void
+  private let moved: @MainActor @Sendable () -> Void
+  /// nil while there is no tap
+  private var tap: Tap?
 
   /// `moved` is called for each move of a window being dragged.
-  init(config: DragConfig, aeroSpace: AeroSpaceClient, moved: @escaping () -> Void) {
+  init(
+    config: DragConfig, aeroSpace: AeroSpaceClient,
+    moved: @escaping @MainActor @Sendable () -> Void
+  ) {
     self.moved = moved
     gaps = GapResize(aeroSpace: aeroSpace)
     modifier =
@@ -91,10 +84,60 @@ final class Drag: Part {
   private func grantMayHaveChanged() {
     let granted = AXIsProcessTrusted()
     if granted, tap == nil { startTap() }
-    if !granted, tap != nil { stopTap() }
+    if !granted, let tap {
+      tap.stop()
+      self.tap = nil
+      log.info("Accessibility permission gone: dragging windows off until it is back")
+    }
   }
 
   private func startTap() {
+    guard let skyLight = SkyLight.shared,
+      let tap = Tap(
+        modifier: modifier, gaps: gaps, skyLight: skyLight, moved: moved)
+    else {
+      log.error("could not create the event tap; dragging windows is off")
+      return
+    }
+    self.tap = tap
+    log.info("dragging windows on")
+  }
+}
+
+/// The event tap, on its own thread: every left-button press on the screen waits for its
+/// callback, so it runs where nothing else does, never behind the main thread's work. It decides
+/// at once whether a press starts a drag (the app then never sees it); the gap's resize, and the
+/// border following a dragged window, go on on the main thread. `gesture` is only touched on the
+/// tap's thread.
+nonisolated private final class Tap: @unchecked Sendable {
+  /// What the button held down is doing
+  private enum Gesture {
+    case none
+    /// Moving a window: where it and the pointer were at the press
+    case window(mover: Mover, origin: CGPoint, start: CGPoint)
+    /// Resizing the windows beside a gap
+    case gap
+  }
+
+  private let log = Logger(subsystem: "local.noren", category: "drag")
+  /// The key held for a drag
+  private let modifier: CGEventFlags
+  private let gaps: GapResize
+  private let skyLight: SkyLight
+  private let moved: @MainActor @Sendable () -> Void
+  private var port: CFMachPort?
+  private var runLoop: CFRunLoop?
+  private var gesture = Gesture.none
+
+  /// Starts the tap on its own thread; nil when the window server refuses one.
+  init?(
+    modifier: CGEventFlags, gaps: GapResize, skyLight: SkyLight,
+    moved: @escaping @MainActor @Sendable () -> Void
+  ) {
+    self.modifier = modifier
+    self.gaps = gaps
+    self.skyLight = skyLight
+    self.moved = moved
     let mask: CGEventMask =
       1 << CGEventType.leftMouseDown.rawValue | 1 << CGEventType.leftMouseDragged.rawValue
       | 1 << CGEventType.leftMouseUp.rawValue
@@ -102,39 +145,45 @@ final class Drag: Part {
       let port = CGEvent.tapCreate(
         tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
         eventsOfInterest: mask,
-        callback: { _, type, event, drag in
-          // The tap's source is on the main run loop
-          let passed = MainActor.assumeIsolated {
-            Unmanaged<Drag>.fromOpaque(drag!).takeUnretainedValue().handle(type, event)
-          }
+        callback: { _, type, event, tap in
+          let passed = Unmanaged<Tap>.fromOpaque(tap!).takeUnretainedValue().handle(type, event)
           return passed ? Unmanaged.passUnretained(event) : nil
         }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-    else {
-      log.error("could not create the event tap; dragging windows is off")
-      return
+    else { return nil }
+    self.port = port
+    let started = DispatchSemaphore(value: 0)
+    let thread = Thread { [self] in
+      runLoop = CFRunLoopGetCurrent()
+      CFRunLoopAddSource(runLoop, CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
+      CGEvent.tapEnable(tap: port, enable: true)
+      started.signal()
+      CFRunLoopRun()
     }
-    let source = CFMachPortCreateRunLoopSource(nil, port, 0)!
-    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-    CGEvent.tapEnable(tap: port, enable: true)
-    tap = (port, source)
-    log.info("dragging windows on")
+    thread.name = "local.noren.drag.tap"
+    thread.qualityOfService = .userInteractive
+    thread.start()
+    started.wait()
   }
 
-  private func stopTap() {
-    guard let tap else { return }
-    CGEvent.tapEnable(tap: tap.port, enable: false)
-    CFRunLoopRemoveSource(CFRunLoopGetMain(), tap.source, .commonModes)
-    CFMachPortInvalidate(tap.port)
-    self.tap = nil
-    endDrag()
-    log.info("Accessibility permission gone: dragging windows off until it is back")
+  /// Ends the drag going on, removes the tap and lets its thread end.
+  func stop() {
+    guard let runLoop else { return }
+    CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [self] in
+      end()
+      if let port {
+        CGEvent.tapEnable(tap: port, enable: false)
+        CFMachPortInvalidate(port)
+      }
+      CFRunLoopStop(CFRunLoopGetCurrent())
+    }
+    CFRunLoopWakeUp(runLoop)
   }
 
   /// Follows `event`; false to take it from the app under the pointer.
   private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
     switch type {
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
-      if let tap { CGEvent.tapEnable(tap: tap.port, enable: true) }
+      if let port { CGEvent.tapEnable(tap: port, enable: true) }
       return true
     case .leftMouseDown:
       // An event's timestamp is in mach_absolute_time ticks (24 MHz on Apple silicon), not ns
@@ -146,46 +195,58 @@ final class Drag: Part {
           "press waited \(waited, format: .fixed(precision: 1)) ms, took \(took, format: .fixed(precision: 1)) ms"
         )
       }
-      endDrag()
-      gaps.end()
+      end()
+      let point = event.location
       let held = event.flags.intersection([.maskControl, .maskAlternate, .maskCommand])
       // A gap first: most presses land in a tiled window, which rules a gap out without the hit
       // test; a floating window over the gap takes the press
-      if held.isEmpty, let hit = gaps.hit(at: event.location),
-        Self.window(at: event.location) == nil
-      {
-        gaps.begin(hit, at: event.location)
+      if held.isEmpty, let hit = gaps.hit(at: point), AppWindow.at(point, in: skyLight) == nil {
+        gesture = .gap
+        DispatchQueue.main.async { [gaps] in gaps.begin(hit, at: point) }
         return false
       }
-      guard held == modifier, let window = Self.window(at: event.location) else { return true }
-      let mover = Mover(window: window.id, pid: window.pid)
+      guard held == modifier, let window = AppWindow.at(point, in: skyLight) else { return true }
       NSRunningApplication(processIdentifier: window.pid)?.activate()
-      dragged = Dragged(mover: mover, origin: window.frame.origin, start: event.location)
+      gesture = .window(
+        mover: Mover(window: window.id, pid: window.pid), origin: window.frame.origin, start: point)
       Self.tellAeroSpace(began: true)
       return false
     case .leftMouseDragged:
-      if gaps.isResizing {
-        gaps.drag(to: event.location)
-        moved()
-        return false
-      }
-      guard let dragged else { return true }
       let pointer = event.location
-      var point = CGPoint(
-        x: dragged.origin.x + pointer.x - dragged.start.x,
-        y: dragged.origin.y + pointer.y - dragged.start.y)
-      // The title bar stays on the screen under the pointer, below its top edge
-      if let top = Self.screenTop(at: pointer) { point.y = max(point.y, top) }
-      dragged.mover.move(to: point)
-      moved()
+      switch gesture {
+      case .none:
+        return true
+      case .gap:
+        DispatchQueue.main.async { [gaps, moved] in
+          gaps.drag(to: pointer)
+          moved()
+        }
+      case .window(let mover, let origin, let start):
+        var point = CGPoint(x: origin.x + pointer.x - start.x, y: origin.y + pointer.y - start.y)
+        // The title bar stays on the screen under the pointer, below its top edge
+        if let top = Self.screenTop(at: pointer) { point.y = max(point.y, top) }
+        mover.move(to: point)
+        DispatchQueue.main.async { [moved] in moved() }
+      }
       return false
     case .leftMouseUp:
-      endDrag()
-      gaps.end()
+      end()
       return true
     default:
       return true
     }
+  }
+
+  /// Ends the drag or resize going on, if one is
+  private func end() {
+    switch gesture {
+    case .none: return
+    case .gap: DispatchQueue.main.async { [gaps] in gaps.end() }
+    case .window(let mover, _, _):
+      mover.finish()
+      Self.tellAeroSpace(began: false)
+    }
+    gesture = .none
   }
 
   private static let timebase = {
@@ -199,14 +260,6 @@ final class Drag: Part {
     Double(ticks) * Double(timebase.numer) / Double(timebase.denom) / 1e6
   }
 
-  /// Ends the drag going on, if one is
-  private func endDrag() {
-    guard let dragged else { return }
-    dragged.mover.finish()
-    self.dragged = nil
-    Self.tellAeroSpace(began: false)
-  }
-
   /// Tells AeroSpace a drag holds the button, or let it go: the press never reached macOS, so
   /// AeroSpace cannot see the button down, and would lay the window back in its tile at every
   /// move (nix/aerospace/external-drag.patch)
@@ -214,24 +267,6 @@ final class Drag: Part {
     DistributedNotificationCenter.default().postNotificationName(
       .init(began ? "local.noren.drag.began" : "local.noren.drag.ended"), object: nil,
       userInfo: nil, deliverImmediately: true)
-  }
-
-  /// The app window a click at `point` (the window server's global coordinates) goes to, if it is
-  /// another app's at the normal window level: not the menu bar, the Dock or an overlay. Asked of
-  /// the window server's own hit test, which passes windows that let clicks through (noren's
-  /// border, MenuBarAgent's screen-wide one) as a click does.
-  private static func window(at point: CGPoint) -> (id: CGWindowID, pid: pid_t, frame: CGRect)? {
-    let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
-    guard number > 0,
-      let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number))
-        as? [[String: Any]],
-      let window = info.first, window[kCGWindowLayer as String] as? Int == 0,
-      let pid = window[kCGWindowOwnerPID as String] as? pid_t,
-      pid != ProcessInfo.processInfo.processIdentifier,
-      let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-      let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point)
-    else { return nil }
-    return (CGWindowID(number), pid, frame)
   }
 
   /// The top edge of the screen at `point`, in the window server's global coordinates
