@@ -3,11 +3,15 @@ import Foundation
 import NorenCore
 
 enum Keys {
-  static func run(_ arguments: [String]) -> Int32 {
+  static func run(_ arguments: [String]) async -> Int32 {
     guard arguments.isEmpty else { return Commands.fail("usage: noren keys", status: 2) }
-    guard let json = AeroSpaceCommand.output(["config", "--get", "mode", "--json"]),
-      let modes = try? JSONDecoder().decode([String: Mode].self, from: Data(json.utf8))
-    else { return Commands.fail("noren keys: could not read AeroSpace's bindings") }
+    let modes: [String: Mode]
+    do {
+      modes = try await AeroSpaceClient().run(
+        ["config", "--get", "mode", "--json"], as: [String: Mode].self)
+    } catch {
+      return Commands.fail("noren keys: could not read AeroSpace's bindings: \(error)")
+    }
     print(KeySheet(modes: modes.mapValues(\.bindings)).text)
     return 0
   }

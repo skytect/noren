@@ -66,16 +66,16 @@ enum Commands {
     """
 
   /// Runs the command `name` with `arguments`, and returns its exit status.
-  static func run(_ name: String, _ arguments: [String]) -> Int32 {
+  static func run(_ name: String, _ arguments: [String]) async -> Int32 {
     switch name {
     case "sidecar": Sidecar.run(arguments)
     case "mic": Mic.run(arguments)
     case "lock": Lock.run(arguments)
     case "displays-off": DisplaysOff.run(arguments)
     case "display-mode": DisplayModeCommand.run(arguments)
-    case "resize": Resize.run(arguments)
-    case "keys": Keys.run(arguments)
-    case "close": Close.run(arguments)
+    case "resize": await Resize.run(arguments)
+    case "keys": await Keys.run(arguments)
+    case "close": await Close.run(arguments)
     case "wallpaper": WallpaperCommand.run(arguments)
     case "notes": NotesCommand.run(arguments)
     case "special" where arguments.first == "open": SpecialOpen.run(Array(arguments.dropFirst()))

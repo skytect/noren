@@ -5,6 +5,7 @@ import Foundation
 
 let arguments = CommandLine.arguments.dropFirst()
 if let command = arguments.first {
-  exit(Commands.run(command, Array(arguments.dropFirst())))
+  Task { exit(await Commands.run(command, Array(arguments.dropFirst()))) }
+  dispatchMain()
 }
 NorenApp().run()
