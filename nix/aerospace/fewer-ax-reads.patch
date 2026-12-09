@@ -1,0 +1,102 @@
+diff --git a/Sources/AppBundle/tree/MacApp.swift b/Sources/AppBundle/tree/MacApp.swift
+index 9d36a73..7bb945d 100644
+--- a/Sources/AppBundle/tree/MacApp.swift
++++ b/Sources/AppBundle/tree/MacApp.swift
+@@ -207,13 +207,23 @@ final class MacApp: AbstractApp {
+         }
+     }
+ 
+-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
++    /// Returns whether the app was asked
++    @discardableResult
++    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) -> Bool {
+         setFrameJobs.removeValue(forKey: windowId)?.cancel()
++        // noren: a window the window server already shows at that frame is not asked to take it again;
++        // every layout set every window's frame, mostly the one it had, and an app slow to answer
++        // Accessibility held up its other requests for a second or more a window
++        if let frame = windowServerFrame(windowId),
++           topLeft.map({ abs(frame.minX - $0.x) < 0.5 && abs(frame.minY - $0.y) < 0.5 }) ?? true,
++           size.map({ abs(frame.width - $0.width) < 0.5 && abs(frame.height - $0.height) < 0.5 }) ?? true
++        { return false }
+         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
+             try disableAnimations(app: axApp.threadGuarded, job) {
+                 try setFrame(window, topLeft, size, job)
+             }
+         }
++        return true
+     }
+ 
+     func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
+@@ -231,6 +241,15 @@ final class MacApp: AbstractApp {
+         }
+     }
+ 
++    /// noren: the window's frame as the window server has it, in the coordinates Accessibility uses
++    func windowServerFrame(_ windowId: OpaqueWindowId) -> CGRect? {
++        guard let nativeWindowId = windowIdMapping.forward[windowId],
++              let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, nativeWindowId) as? [[CFString: Any]])?.first,
++              let bounds = info[kCGWindowBounds]
++        else { return nil }
++        return CGRect(dictionaryRepresentation: bounds as! CFDictionary)
++    }
++
+     /// noren: whether the app lists the window among its windows, as a refresh counts it alive
+     func isAxWindowListed(_ nativeWindowId: UInt32, _ cm: CancellationMode) async throws -> Bool {
+         try await thread?.runInLoop(cm) { [axApp] job in
+@@ -389,16 +408,21 @@ final class MacApp: AbstractApp {
+             .runInLoop(.cancellable) { [nsApp, windows, axApp, bgTabsScheduledForPrune] (job) -> [UInt32: WindowLifeStatus] in
+                 var aliveOrInvisible: [UInt32: AxWindow] = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
+                 var aliveWindowIds: Set<UInt32> = []
++                // noren: the app's list first, so only the windows it no longer lists are each asked whether
++                // they are still there; asking every window on every refresh held up a slow app's other
++                // requests for a second or more a window
++                let listed = axApp.threadGuarded.get(Ax.windowsAttr) ?? []
++                let listedIds = Set(listed.map { $0.0 })
+                 // Second line of defence against lock screen. See the first line of defence: closedWindowsCache
+                 // Second and third lines of defence are technically needed only to avoid potential flickering
+                 if frontmostAppBundleId != lockScreenAppBundleId {
+                     aliveOrInvisible = try aliveOrInvisible.filter {
+                         try job.checkCancellation()
+-                        return $0.value.ax.containingNativeWindowId() != nil
++                        return listedIds.contains($0.key) || $0.value.ax.containingNativeWindowId() != nil
+                     }
+                 }
+ 
+-                for (id, window) in axApp.threadGuarded.get(Ax.windowsAttr) ?? [] {
++                for (id, window) in listed {
+                     try job.checkCancellation()
+                     try aliveOrInvisible.getOrRegisterAxWindow(windowId: id, window, nsApp, job)
+                     aliveWindowIds.insert(id)
+diff --git a/Sources/AppBundle/tree/MacWindow.swift b/Sources/AppBundle/tree/MacWindow.swift
+index a28d74d..c8ee40b 100644
+--- a/Sources/AppBundle/tree/MacWindow.swift
++++ b/Sources/AppBundle/tree/MacWindow.swift
+@@ -151,7 +151,16 @@ final class MacWindow: Window {
+         guard let nodeMonitorInfo else { return }
+         // Don't accidentally override prevUnhiddenEmulationPosition in case of subsequent `hideInCorner` calls
+         if !isHiddenInCorner {
+-            guard let windowRect = try await getAxRect(.cancellable) else { return }
++            // noren: a tiled window is where the last layout put it, and only a floating one comes back to
++            // where it was (unhideFromCorner), so only a floating one is asked where it is: an app slow
++            // to answer Accessibility held up every switch away from a workspace showing its windows
++            let windowRect: Rect
++            if !isFloating, let lastAppliedLayoutPhysicalRect {
++                windowRect = lastAppliedLayoutPhysicalRect
++            } else {
++                guard let axRect = try await getAxRect(.cancellable) else { return }
++                windowRect = axRect
++            }
+             // Check for isHiddenInCorner for the second time because of the suspension point above
+             if !isHiddenInCorner {
+                 let topLeftCorner = windowRect.topLeftCorner
+@@ -219,8 +228,8 @@ final class MacWindow: Window {
+     }
+ 
+     @MainActor override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+-        macApp.setAxFrame(windowId, topLeft, size)
+-        if let size { NorenTiles.read(self, asked: size) }
++        // A window already at the size took it when it was last asked for it
++        if macApp.setAxFrame(windowId, topLeft, size), let size { NorenTiles.read(self, asked: size) }
+     }
+ 
+     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {

@@ -82,6 +82,15 @@ let
   # had it found again as a new window, put on the focused workspace, its own left empty, and macOS
   # kept the focus on it there, so going back to that workspace bounced back. The window now stays
   # until it is gone, as when the app closes it itself.
+  # And fewer-ax-reads (noren's own): AeroSpace asked apps for what it knew already. Every layout
+  # set every window's frame, mostly the one it had, and noren's tile-sizes read each size back;
+  # hiding a workspace's windows asked each where it was, though only a floating window goes back
+  # there (a tiled one gets its tile); every refresh asked each window whether it was still there
+  # before reading the app's list of them. An app slow to answer Accessibility (a browser, about a
+  # second a request) made leaving a workspace with four of its windows take over 20 s, and held
+  # up every command after it. A window the window server already shows at its frame is not asked
+  # to take it, a tiled window's place is the frame the last layout gave it, and only the windows
+  # an app no longer lists are asked.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
@@ -95,6 +104,7 @@ let
     ./tile-sizes.patch
     ./workspace-trees.patch
     ./close-keeps-window.patch
+    ./fewer-ax-reads.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),
