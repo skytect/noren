@@ -74,6 +74,12 @@ let
   # and `restore-tree` builds a workspace's tree from one in the one layout its refresh makes, so
   # noren brings back each workspace's order, nesting and sizes after AeroSpace or the Mac restarts
   # (TilingTree.swift, WorkspacePlacements.swift), with no window seen moving.
+  # And close-keeps-window (noren's own): `close` dropped the window from the model as soon as it
+  # pressed the close button, and `close --quit-if-last-window` every window of the app once it
+  # asked it to quit, before either was gone. An app that kept it open (a prompt to save changes)
+  # had it found again as a new window, put on the focused workspace, its own left empty, and macOS
+  # kept the focus on it there, so going back to that workspace bounced back. The window now stays
+  # until it is gone, as when the app closes it itself.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
@@ -86,6 +92,7 @@ let
     ./serve-after-startup.patch
     ./tile-sizes.patch
     ./workspace-trees.patch
+    ./close-keeps-window.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),

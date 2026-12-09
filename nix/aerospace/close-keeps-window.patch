@@ -1,0 +1,59 @@
+diff --git a/Sources/AppBundle/command/impl/CloseCommand.swift b/Sources/AppBundle/command/impl/CloseCommand.swift
+index 2861d60..4d896d5 100644
+--- a/Sources/AppBundle/command/impl/CloseCommand.swift
++++ b/Sources/AppBundle/command/impl/CloseCommand.swift
+@@ -14,12 +14,9 @@ struct CloseCommand: Command {
+         // Access ax directly. Not cool :(
+         if await args.quitIfLastWindow.andAsync({ @MainActor @Sendable in (try? await window.macAppUnsafe.getAxWindowsCount(.nonCancellable)) == 1 }) {
+             let app = window.macAppUnsafe
++            // Only asks the app to quit: its windows stay until it is gone, as it may not (a prompt
++            // to save changes)
+             if app.nsApp.terminate() {
+-                for workspace in Workspace.all {
+-                    for window in workspace.allLeafWindowsRecursive where window.app.pid == app.pid {
+-                        (window as! MacWindow).garbageCollect(skipClosedWindowsCache: true)
+-                    }
+-                }
+                 return .succ
+             } else {
+                 return .fail(io.err("Failed to quit '\(window.app.name ?? "Unknown app")'"))
+diff --git a/Sources/AppBundle/tree/MacApp.swift b/Sources/AppBundle/tree/MacApp.swift
+index 38dab1f..b01bf72 100644
+--- a/Sources/AppBundle/tree/MacApp.swift
++++ b/Sources/AppBundle/tree/MacApp.swift
+@@ -118,15 +118,11 @@ final class MacApp: AbstractApp {
+         return windowId
+     }
+ 
+-    func closeAndUnregisterAxWindow(_ windowId: OpaqueWindowId) {
++    func pressCloseButton(_ windowId: OpaqueWindowId) {
+         if serverArgs.isReadOnly { return }
+-        setFrameJobs.removeValue(forKey: windowId)?.cancel()
+-        guard let nativeWindowId = windowIdMapping.forward[windowId] else { return }
+-        _ = withWindowAsync(windowId, .cancellable) { [windows] window, job in
++        _ = withWindowAsync(windowId, .cancellable) { window, job in
+             guard let closeButton = window.get(Ax.closeButtonAttr) else { return }
+-            if AXUIElementPerformAction(closeButton.cast, kAXPressAction as CFString) == .success {
+-                windows.threadGuarded.removeValue(forKey: nativeWindowId)
+-            }
++            _ = AXUIElementPerformAction(closeButton.cast, kAXPressAction as CFString)
+         }
+     }
+ 
+diff --git a/Sources/AppBundle/tree/MacWindow.swift b/Sources/AppBundle/tree/MacWindow.swift
+index 133fdc2..b1d0736 100644
+--- a/Sources/AppBundle/tree/MacWindow.swift
++++ b/Sources/AppBundle/tree/MacWindow.swift
+@@ -134,8 +134,10 @@ final class MacWindow: Window {
+     }
+ 
+     override func closeAxWindow() {
+-        garbageCollect(skipClosedWindowsCache: true)
+-        macApp.closeAndUnregisterAxWindow(windowId)
++        // Only asks the app. The window stays AeroSpace's until it is gone, as when the app closes it
++        // itself: the app may keep it open (a prompt to save changes), and a window unbound while
++        // still open came back as a new window on another workspace
++        macApp.pressCloseButton(windowId)
+     }
+ 
+     // todo it's part of the window layout and should be moved to layoutRecursive.swift
