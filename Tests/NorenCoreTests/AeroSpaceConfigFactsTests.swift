@@ -55,10 +55,32 @@ import Testing
     #expect(facts.innerGaps == (horizontal: 12, vertical: 8))
   }
 
+  @Test func `bindings whose move may leave the screen send the window that way, by mode`() throws {
+    let facts = try AeroSpaceConfigFacts(
+      toml: """
+        [mode.main.binding]
+        ctrl-shift-h = 'move --boundaries all-monitors-outer-frame left'
+        ctrl-shift-l = ['move --boundaries all-monitors-outer-frame right', 'mode main']
+        alt-h = 'move left'
+        alt-j = 'move --boundaries workspace down'
+        alt-k = 'move --window-id 42 --boundaries all-monitors-outer-frame up'
+        alt-l = 'move-node-to-monitor right'
+
+        [mode.service.binding]
+        k = 'move --boundaries all-monitors-outer-frame --boundaries-action fail up'
+        """)
+
+    #expect(
+      facts.screenMoves == [
+        "main": ["ctrl-shift-h": .left, "ctrl-shift-l": .right], "service": ["k": .up],
+      ])
+  }
+
   @Test func `a config without rules or modes has no facts`() throws {
     let facts = try AeroSpaceConfigFacts(toml: "start-at-login = true")
 
     #expect(facts.floatingApps.isEmpty)
     #expect(facts.closeBindings.isEmpty)
+    #expect(facts.screenMoves.isEmpty)
   }
 }

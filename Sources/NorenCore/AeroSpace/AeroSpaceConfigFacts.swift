@@ -1,5 +1,5 @@
 // What noren learns from AeroSpace's own config, so the same fact is not written twice: which apps
-// float, which keys close a window, and the gaps between tiles.
+// float, which keys close a window or move it to another screen, and the gaps between tiles.
 import TOMLDecoder
 
 /// The facts noren reads from AeroSpace's config file.
@@ -10,13 +10,17 @@ public struct AeroSpaceConfigFacts: Equatable, Sendable {
   public let floatingApps: Set<String>
   /// The bindings, in any mode, whose commands include `close`, or run `noren close`.
   public let closeBindings: Set<String>
+  /// The way each binding sends the focused window to another screen, by mode, then binding: its
+  /// first `move` that may leave the screen (`--boundaries all-monitors-outer-frame`) and is not of
+  /// a window named by id. A `move` within the workspace's bounds, AeroSpace's default, never does.
+  public let screenMoves: [String: [String: CardinalDirection]]
   /// The gap between tiles side by side (`gaps.inner.horizontal`) and one above the other
   /// (`gaps.inner.vertical`), in points. A per-monitor list counts by its default, its last entry.
   public let innerGaps: (horizontal: Double, vertical: Double)
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.floatingApps == rhs.floatingApps && lhs.closeBindings == rhs.closeBindings
-      && lhs.innerGaps == rhs.innerGaps
+      && lhs.screenMoves == rhs.screenMoves && lhs.innerGaps == rhs.innerGaps
   }
 
   /// The facts in AeroSpace's config `toml`.
@@ -38,6 +42,9 @@ public struct AeroSpaceConfigFacts: Equatable, Sendable {
       config.modes.values.flatMap { mode in
         mode.bindings.filter { $0.value.contains(where: closes) }.keys
       })
+    screenMoves = config.modes.mapValues { mode in
+      mode.bindings.compactMapValues { $0.lazy.compactMap(screenMove).first }
+    }
     let inner = config.gaps?.inner
     innerGaps = (inner?.horizontal?.value ?? 0, inner?.vertical?.value ?? 0)
   }
@@ -50,6 +57,17 @@ private func closes(_ command: String) -> Bool {
   return words.first == "close"
     || (words.count == 3 && words[0] == "exec-and-forget"
       && words[1].split(separator: "/").last == "noren" && words[2] == "close")
+}
+
+/// The way the AeroSpace command `command` sends the focused window to another screen, if it can.
+private func screenMove(_ command: String) -> CardinalDirection? {
+  let words = command.split(separator: " ")
+  guard words.first == "move", !words.contains("--window-id"),
+    let boundaries = words.firstIndex(of: "--boundaries"),
+    words.indices.contains(boundaries + 1), words[boundaries + 1] == "all-monitors-outer-frame",
+    let last = words.last
+  else { return nil }
+  return CardinalDirection(rawValue: String(last))
 }
 
 /// The parts of aerospace.toml read here; AeroSpace's other keys are left alone.

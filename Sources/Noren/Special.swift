@@ -1,10 +1,13 @@
 // The special workspace (NorenCore/SpecialWorkspace), Hyprland's scratchpad: `noren special`
 // brings the windows of the AeroSpace workspace "special" over the focused workspace, floating,
-// centred on the screen under the pointer, the first focused, with the rest of the screen dimmed;
-// again, the workspace they show on leaving its screen, or closing the last of them puts them
-// back; focusing another screen leaves them showing. `noren special
-// send` puts the focused window in it and shows the special workspace with it, or, for one of the
-// special windows showing, takes it back out, tiled where it is.
+// centred on its screen, the first focused, with the rest of the screen dimmed; again, the
+// workspace they show on leaving its screen, or closing the last of them puts them back; focusing
+// another screen leaves them showing. A key AeroSpace's config binds to move the focused window to
+// another screen (AeroSpaceConfigFacts.screenMoves), pressed on one of them, takes them all and
+// the dimming to the screen that way (CardinalDirection, as AeroSpace picks it), over its
+// workspace; AeroSpace's own `move` fails on a floating window, so the two never both move it.
+// `noren special send` puts the focused window in it and shows the special workspace with it, or,
+// for one of the special windows showing, takes it back out, tiled where it is.
 //
 // `noren special open` (Commands/SpecialOpen.swift) says which app it asks to open something
 // first (expectSpecialWindow): that app's next window comes here, floated and placed while the Dock
@@ -49,6 +52,8 @@ final class Special: Part {
   }
   /// The latest request or event worked on; each waits for the one before
   private var working: Task<Void, Never>?
+  /// The way each binding sends the focused window to another screen, by mode (AeroSpace's config)
+  private var screenMoves: [String: [String: CardinalDirection]] = [:]
 
   init(aeroSpace: AeroSpaceClient, show: @escaping (CGWindowID, Bool) -> Void) {
     self.aeroSpace = aeroSpace
@@ -83,6 +88,10 @@ final class Special: Part {
   }
 
   func handle(_ event: AeroSpaceEvent) {
+    if event == .connected {
+      // AeroSpace's config may have changed while it was away
+      next { [self] in await readScreenMoves() }
+    }
     if let asked {
       switch event {
       case .windowDetected(let window, _, let app, _)
@@ -115,7 +124,58 @@ final class Special: Part {
     case .focusChanged:
       // A window closing moves the focus: the last special window closed ends the showing
       next { [self] in await forgetClosed() }
+    case .bindingTriggered(let mode, let binding):
+      if let direction = screenMoves[mode]?[binding] {
+        next { [self] in await moveShowing(toward: direction) }
+      }
     default: break
+    }
+  }
+
+  private func readScreenMoves() async {
+    do {
+      screenMoves = try await aeroSpace.configFacts().screenMoves
+    } catch {
+      Problems.report("special could not read AeroSpace's move bindings: \(error)")
+    }
+  }
+
+  /// Takes the special windows showing and the dimming to the screen `direction` of theirs, over
+  /// its workspace, when one of them is focused; that one stays focused. With no screen that way
+  /// they stay.
+  private func moveShowing(toward direction: CardinalDirection) async {
+    guard let showing = shown else { return }
+    do {
+      guard
+        let focused = UInt32(
+          try await aeroSpace.run(["list-windows", "--focused", "--format", "%{window-id}"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)),
+        showing.windows.contains(focused)
+      else { return }
+      let workspaces = try await listedWorkspaces()
+      let screens = NSScreen.screens.map { Self.windowServerRect($0.frame) }
+      guard let here = workspaces.first(where: { $0.name == showing.workspace }),
+        screens.indices.contains(here.monitorId - 1)
+      else { return }
+      guard let there = direction.screen(from: screens[here.monitorId - 1], among: screens) else {
+        log.info("no screen \(direction.rawValue, privacy: .public) of the special workspace's")
+        return
+      }
+      guard let index = screens.firstIndex(of: there),
+        let workspace = workspaces.first(where: { $0.isVisible && $0.monitorId == index + 1 })
+      else { return }
+      for window in showing.windows { try await move(window, to: workspace.name) }
+      shown = (showing.windows, workspace.name)
+      let listed = try await aeroSpace.run(
+        ["list-windows", "--workspace", workspace.name, "--json", "--format", ListedWindow.format],
+        as: [ListedWindow].self)
+      let display = NSScreen.aeroSpaceMonitor(workspace.monitorId)
+      await place(showing.windows.compactMap { id in listed.first { $0.id == id } }, on: display)
+      _ = try await aeroSpace.run(["focus", "--window-id", String(focused)])
+      dim.show(on: display)
+      log.notice("moved the special workspace over \(workspace.name, privacy: .public)")
+    } catch {
+      log.error("could not move the special workspace: \(error, privacy: .public)")
     }
   }
 
@@ -200,7 +260,8 @@ final class Special: Part {
         _ = try await aeroSpace.run(["layout", "--window-id", String(window), "floating"])
         showing.windows.append(window)
         shown = showing
-        await place([taken], from: showing.windows.count - 1)
+        await place(
+          [taken], from: showing.windows.count - 1, on: await screen(of: showing.workspace))
       }
       _ = try await aeroSpace.run(["focus", "--window-id", String(window)])
     } catch {
@@ -253,11 +314,12 @@ final class Special: Part {
       }
       steps.mark("float")
       shown = (windows.map(\.id), workspace)
-      await place(windows)
+      let display = await screen(of: workspace)
+      await place(windows, on: display)
       steps.mark("place")
       _ = try await aeroSpace.run(["focus", "--window-id", String(focus)])
       steps.mark("focus")
-      dim.show(on: Self.screenUnderPointer())
+      dim.show(on: display)
     } catch {
       log.error("could not show the special workspace: \(error, privacy: .public)")
     }
@@ -347,7 +409,8 @@ final class Special: Part {
           _ = try await aeroSpace.run(["layout", "--window-id", id, "floating"])
           showing.windows.append(focused.id)
           shown = showing
-          await place([focused], from: showing.windows.count - 1)
+          await place(
+            [focused], from: showing.windows.count - 1, on: await screen(of: showing.workspace))
         }
       } else {
         // Into it, and the special workspace shows with it
@@ -369,9 +432,28 @@ final class Special: Part {
     ])
   }
 
-  /// Gives `windows` their frames on the screen under the pointer, the first as the `from`th
-  private func place(_ windows: [ListedWindow], from first: Int = 0) async {
-    let visible = Self.visibleArea(of: Self.screenUnderPointer())
+  /// The workspaces on the screens and those assigned to one
+  private func listedWorkspaces() async throws -> [ListedWorkspace] {
+    try await aeroSpace.run(
+      ["list-workspaces", "--monitor", "all", "--json", "--format", ListedWorkspace.format],
+      as: [ListedWorkspace].self)
+  }
+
+  /// The screen `workspace` is on, or is assigned to while hidden
+  private func screen(of workspace: String) async -> NSScreen? {
+    do {
+      return try await listedWorkspaces().first { $0.name == workspace }
+        .flatMap { NSScreen.aeroSpaceMonitor($0.monitorId) }
+    } catch {
+      log.error("could not read the workspaces' screens: \(error, privacy: .public)")
+      return nil
+    }
+  }
+
+  /// Gives `windows` their frames on `screen`, the first as the `from`th
+  private func place(_ windows: [ListedWindow], from first: Int = 0, on screen: NSScreen?) async {
+    guard let screen else { return }
+    let visible = Self.windowServerRect(screen.visibleFrame)
     let frames = windows.enumerated().map { offset, window in
       (window, SpecialWorkspace.frame(index: first + offset, in: visible))
     }
@@ -389,19 +471,12 @@ final class Special: Part {
     }
   }
 
-  private static func screenUnderPointer() -> NSScreen? {
-    let pointer = NSEvent.mouseLocation
-    return NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
-  }
-
-  /// `screen`'s free area in the window server's coordinates (y down from the primary screen's top)
-  private static func visibleArea(of screen: NSScreen?) -> CGRect {
-    guard let screen else { return .zero }
+  /// `rect`, in AppKit's screen coordinates, in the window server's (y down from the primary
+  /// screen's top)
+  private static func windowServerRect(_ rect: NSRect) -> CGRect {
     let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-    let visible = screen.visibleFrame
     return CGRect(
-      x: visible.minX, y: primaryHeight - visible.maxY, width: visible.width,
-      height: visible.height)
+      x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
   }
 
   private func save() {
