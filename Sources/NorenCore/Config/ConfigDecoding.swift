@@ -33,7 +33,7 @@ extension Config {
 
 extension Config: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
-    case bar, status, strip, stay, pointer, border, drag, dwindle, overflow, placement, swallow
+    case bar, status, strip, stay, pointer, border, drag, dwindle, overflow, swallow
     case appear
     case displays
     case restore, layers
@@ -54,7 +54,6 @@ extension Config: Decodable {
     drag = try container.value(.drag, default: drag)
     dwindle = try container.value(.dwindle, default: dwindle)
     overflow = try container.value(.overflow, default: overflow)
-    placement = try container.value(.placement, default: placement)
     swallow = try container.value(.swallow, default: swallow)
     appear = try container.value(.appear, default: appear)
     displays = try container.value(.displays, default: displays)
@@ -210,18 +209,6 @@ extension BorderConfig: Decodable {
       throw DecodingError.dataCorruptedError(
         forKey: .opacity, in: container, debugDescription: "must be from 0 to 1")
     }
-  }
-}
-
-extension PlacementConfig: Decodable {
-  enum CodingKeys: String, CodingKey, CaseIterable {
-    case enable
-  }
-
-  public init(from decoder: any Decoder) throws {
-    try rejectUnknownKeys(decoder, CodingKeys.self)
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    enable = try container.value(.enable, default: enable)
   }
 }
 

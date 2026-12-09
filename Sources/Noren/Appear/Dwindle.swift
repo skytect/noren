@@ -8,12 +8,10 @@
 // started takes that window's tile instead of nesting, the terminal window waiting out of sight
 // until it closes (Swallow).
 //
-// With placement on (UsualWorkspace), a window its app opened by itself, no key pressed or button
-// clicked just before, goes first to the workspace holding most of the app's other windows,
-// unnested, and the focused workspace stays. A window `noren expect` said a key asked for
-// (ExpectedWindows) is the person's however late it comes, and takes focus once nested: the key
-// asked the app for it without bringing the app to the front, which would focus its old window,
-// on another workspace, as the new one appears.
+// Every new window stays on the workspace AeroSpace opened it on, the focused one. A window `noren
+// expect` said a key asked for (ExpectedWindows) takes focus once nested, however late it comes:
+// the key asked the app for it without bringing the app to the front, which would focus its old
+// window, on another workspace, as the new one appears.
 //
 // A window `noren special open` asked for is Special's to place and show, not nested.
 //
@@ -49,8 +47,6 @@ final class Dwindle: Part {
   private var following: Task<Void, Never>?
   /// The window server ids of the app windows there when AeroSpace last connected
   private var existing: Set<CGWindowID> = []
-  /// Whether a window an app opens by itself goes to the app's usual workspace
-  private let places: Bool
   /// The terminals whose windows a window their process started swallows (bundle ids)
   private let terminals: Set<String>
   private let swallow: Swallow
@@ -60,12 +56,11 @@ final class Dwindle: Part {
   private let isSpecial: (String) -> Bool
 
   init(
-    aeroSpace: AeroSpaceClient, places: Bool, terminals: Set<String>,
+    aeroSpace: AeroSpaceClient, terminals: Set<String>,
     isSpecial: @escaping (String) -> Bool,
     show: @escaping (CGWindowID, Bool) -> Void, place: @escaping (CGWindowID) -> Void
   ) {
     self.aeroSpace = aeroSpace
-    self.places = places
     self.terminals = terminals
     self.isSpecial = isSpecial
     self.show = show
@@ -88,11 +83,10 @@ final class Dwindle: Part {
     if let app, isSpecial(app) { return }
     // Asked now: the window opened a moment ago, and the windows before it may take a while
     let asked = app.map { expected.take($0, at: Self.now()) } ?? false
-    let appOpened = places && !asked && !Self.personActed()
     let detected = ContinuousClock.now
     following = Task { [previous = following] in
       await previous?.value
-      await nest(window, appOpened: appOpened)
+      await nest(window)
       if asked { await focus(window) }
       log.notice(
         "window \(window) placed \(detected.duration(to: .now), privacy: .public) after detected")
@@ -125,19 +119,9 @@ final class Dwindle: Part {
     }
   }
 
-  /// Whether a key was pressed or a button clicked within UsualWorkspace.userOpenedWithin
-  private static func personActed() -> Bool {
-    let kinds: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-    return kinds.contains {
-      CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
-        < UsualWorkspace.userOpenedWithin
-    }
-  }
-
   /// Joins the new window `window` (an AeroSpace window id) with the one it opened next to, when
-  /// that nests it, then has the payload show it. One `appOpened` goes to its app's usual
-  /// workspace instead, if it has another.
-  private func nest(_ window: UInt32, appOpened: Bool) async {
+  /// that nests it, then has the payload show it.
+  private func nest(_ window: UInt32) async {
     let windows: [ListedWindow]
     let listing = ContinuousClock.now
     do {
@@ -156,18 +140,6 @@ final class Dwindle: Part {
     {
       await swallow.swallow(terminal, by: nativeId)
       show(nativeId, true)
-      return
-    }
-    if appOpened, let workspace = UsualWorkspace.of(window, among: windows),
-      let nativeId = windows.first(where: { $0.id == window })?.nativeId
-    {
-      do {
-        _ = try await aeroSpace.run(
-          ["move-node-to-workspace", "--window-id", String(window), workspace])
-      } catch {
-        log.error("could not move window \(window): \(error, privacy: .public)")
-      }
-      show(nativeId, false)
       return
     }
     switch DwindleNesting(of: window, among: windows, existing: existing) {

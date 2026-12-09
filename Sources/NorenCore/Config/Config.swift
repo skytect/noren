@@ -14,7 +14,6 @@ public struct Config: Equatable, Sendable {
   public var drag = DragConfig()
   public var dwindle = PartConfig()
   public var overflow = PartConfig()
-  public var placement = PlacementConfig()
   public var swallow = SwallowConfig()
   public var appear = AppearConfig()
   public var displays = DisplaysConfig()
@@ -46,14 +45,6 @@ public struct DragConfig: Equatable, Sendable {
 
   public var enable = true
   public var modifier = Modifier.alt
-
-  public init() {}
-}
-
-/// A window an app opens by itself going to the workspace holding most of the app's windows. Off
-/// unless turned on; needs dwindle, which places new windows.
-public struct PlacementConfig: Equatable, Sendable {
-  public var enable = false
 
   public init() {}
 }

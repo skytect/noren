@@ -58,8 +58,7 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   if config.dwindle.enable {
     parts.append(
       Dwindle(
-        aeroSpace: aeroSpace, places: config.placement.enable,
-        terminals: Set(config.swallow.terminals),
+        aeroSpace: aeroSpace, terminals: Set(config.swallow.terminals),
         isSpecial: { special?.expects($0) ?? false },
         show: { appear?.show($0, fade: $1) }, place: { appear?.place($0) }))
   }

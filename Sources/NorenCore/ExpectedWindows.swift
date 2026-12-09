@@ -1,8 +1,6 @@
-// The apps just asked for a new window by a key that opens one (`noren expect APP-ID`). A window
-// counts as the person's when a key or click came just before it (UsualWorkspace), but an app may
-// take longer than that to open it (a browser making a window over AppleScript, over a second): the
-// key's request says so instead, whatever the wait. Each request is taken by the app's next window,
-// or lapses unused.
+// The apps just asked for a new window by a key that opens one (`noren expect APP-ID`), however
+// long the app takes to open it (a browser making a window over AppleScript, over a second). Each
+// request is taken by the app's next window, or lapses unused.
 
 /// The apps whose next window the person asked for, each until it opens or the request lapses.
 public struct ExpectedWindows: Sendable {

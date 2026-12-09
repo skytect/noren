@@ -130,10 +130,8 @@ import Testing
     #expect(try Config(toml: "[overview]\nenable = false").overview.enable == false)
   }
 
-  @Test func `swallowing and placement are off unless asked for`() throws {
-    let config = try Config(toml: "")
-    #expect(config.swallow.terminals.isEmpty)
-    #expect(config.placement.enable == false)
+  @Test func `swallowing is off unless asked for`() throws {
+    #expect(try Config(toml: "").swallow.terminals.isEmpty)
   }
 
   @Test func `swallowing takes the terminals it is given`() throws {
