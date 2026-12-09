@@ -50,8 +50,8 @@ final class Special: Part {
   private var shown: (windows: [UInt32], workspace: String)? {
     didSet { save() }
   }
-  /// The latest request or event worked on; each waits for the one before
-  private var working: Task<Void, Never>?
+  /// The requests and events worked on, one at a time
+  private let work = SerialQueue()
   /// The way each binding sends the focused window to another screen, by mode (AeroSpace's config)
   private var screenMoves: [String: [String: CardinalDirection]] = [:]
 
@@ -77,27 +77,26 @@ final class Special: Part {
     switch request {
     case .toggleSpecial:
       let asked = ContinuousClock.now
-      next { [self] in
+      work.enqueue { [self] in
         let waited = Self.ms(since: asked)
         shown == nil ? await show(waited: waited) : await hide(waited: waited)
       }
-    case .sendToSpecial: next { [self] in await send() }
+    case .sendToSpecial: work.enqueue { [self] in await send() }
     case .expectSpecialWindow(let app): expect(app)
     case .togglePin, .toggleHints, .toggleOverview, .stepWorkspace, .expectWindow, .notes: break
     }
   }
 
   func handle(_ event: AeroSpaceEvent) {
-    if event == .connected {
-      // AeroSpace's config may have changed while it was away
-      next { [self] in await readScreenMoves() }
+    if event == .connected, let facts = aeroSpace.configFacts {
+      screenMoves = facts.screenMoves
     }
     if let asked {
       switch event {
       case .windowDetected(let window, _, let app, _)
       where app == asked && expected.take(asked, at: Self.now()):
         settle()
-        next { [self] in
+        work.enqueue { [self] in
           if let taken = await listed(matching: { $0.id == window }) {
             await take(taken, new: true, over: askedOver)
           }
@@ -107,7 +106,7 @@ final class Special: Part {
       where workspace == SpecialWorkspace.name && expected.take(asked, at: Self.now()):
         // A hidden special window focused while the app is asked: it shows the thing there
         settle()
-        next { [self] in
+        work.enqueue { [self] in
           if let taken = await listed(matching: { $0.id == window }) {
             await take(taken, new: false, over: askedOver)
           }
@@ -120,23 +119,15 @@ final class Special: Part {
     switch event {
     case .focusedWorkspaceChanged(let workspace, _) where workspace != shown?.workspace:
       // Another screen focused keeps them; their workspace gone from its screen puts them back
-      next { [self] in if await !isVisible(shown?.workspace) { await hide() } }
+      work.enqueue { [self] in if await !isVisible(shown?.workspace) { await hide() } }
     case .focusChanged:
       // A window closing moves the focus: the last special window closed ends the showing
-      next { [self] in await forgetClosed() }
+      work.enqueue { [self] in await forgetClosed() }
     case .bindingTriggered(let mode, let binding):
       if let direction = screenMoves[mode]?[binding] {
-        next { [self] in await moveShowing(toward: direction) }
+        work.enqueue { [self] in await moveShowing(toward: direction) }
       }
     default: break
-    }
-  }
-
-  private func readScreenMoves() async {
-    do {
-      screenMoves = try await aeroSpace.configFacts().screenMoves
-    } catch {
-      Problems.report("special could not read AeroSpace's move bindings: \(error)")
     }
   }
 
@@ -146,10 +137,7 @@ final class Special: Part {
   private func moveShowing(toward direction: CardinalDirection) async {
     guard let showing = shown else { return }
     do {
-      guard
-        let focused = UInt32(
-          try await aeroSpace.run(["list-windows", "--focused", "--format", "%{window-id}"])
-            .trimmingCharacters(in: .whitespacesAndNewlines)),
+      guard let focused = try await aeroSpace.focusedWindow()?.id,
         showing.windows.contains(focused)
       else { return }
       let workspaces = try await listedWorkspaces()
@@ -184,7 +172,7 @@ final class Special: Part {
     expected.expect(app, at: Self.now())
     asked = app
     reuse?.cancel()
-    next { [self] in
+    work.enqueue { [self] in
       // Asked before the app was, so read ahead of the work on any window it opens
       askedOver = try? await focusedWorkspace()
     }
@@ -195,7 +183,7 @@ final class Special: Part {
         if let window = await focusedWindow(of: asked) {
           guard expected.take(asked, at: Self.now()) else { break }
           settle()
-          next { [self] in await take(window, new: false, over: askedOver) }
+          work.enqueue { [self] in await take(window, new: false, over: askedOver) }
           return
         }
         try? await Task.sleep(for: Self.reuseLook)
@@ -273,13 +261,6 @@ final class Special: Part {
   /// Seconds since boot, for ExpectedWindows
   private static func now() -> Double {
     ProcessInfo.processInfo.systemUptime
-  }
-
-  private func next(_ work: @escaping () async -> Void) {
-    working = Task { [previous = working] in
-      await previous?.value
-      await work()
-    }
   }
 
   /// Brings the special windows over `target` (the focused workspace when nil), with `adding`
@@ -389,12 +370,7 @@ final class Special: Part {
   private func send() async {
     let focused: ListedWindow
     do {
-      guard
-        let window = try await aeroSpace.run(
-          ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self
-        ).first
-      else { return }
+      guard let window = try await aeroSpace.focusedWindow() else { return }
       focused = window
       let id = String(focused.id)
       if var showing = shown {

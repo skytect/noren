@@ -14,8 +14,9 @@
 // desktop here, unless the window server lets noren's connection set it in the background
 // (SkyLight's SetsCursorInBackground, the property other window managers set for the same).
 //
-// The tiled windows on the visible workspaces are listed again after each AeroSpace event; their
-// frames are read from the window server at each look, so they are never stale.
+// The tiled windows on the visible workspaces are listed again when AeroSpace says those tiles
+// changed (layout-changed, nix/aerospace/tile-sizes.patch) or another workspace shows; their frames
+// are read from the window server at each look, so they are never stale.
 import AppKit
 import NorenCore
 import Synchronization
@@ -32,8 +33,8 @@ final class GapResize {
   /// The tiled windows on the visible workspaces: AeroSpace's id and the window server's. Drag's
   /// tap reads them on its own thread for each press.
   private let tiledWindows = Mutex<[TiledWindow]>([])
-  /// The latest listing; each waits for the one before
-  private var listing: Task<Void, Never>?
+  /// The listings, one at a time
+  private let listings = SerialQueue()
   /// The resize under way: its gap, and where the pointer was grabbed from its edges
   private var resizing: (hit: GapHit, grab: CGVector)?
   /// The pointer now, which the gap follows
@@ -58,11 +59,13 @@ final class GapResize {
     }
   }
 
-  /// Lists the tiled windows again: AeroSpace may have moved, opened or closed some
+  /// Lists the tiled windows again when other workspaces show or the tiles on one showing changed
   func handle(_ event: AeroSpaceEvent) {
-    if case .modeChanged = event { return }
-    listing = Task { [previous = listing] in
-      await previous?.value
+    switch event {
+    case .connected, .layoutChanged, .focusedWorkspaceChanged: break
+    default: return
+    }
+    listings.enqueue { [self] in
       do {
         let windows = try await aeroSpace.run(
           ["list-windows", "--workspace", "visible", "--json", "--format", ListedWindow.format],

@@ -43,8 +43,8 @@ final class Dwindle: Part {
   private let show: (CGWindowID, Bool) -> Void
   /// Has the payload show a new window at once, as soon as it is where AeroSpace put it
   private let place: (CGWindowID) -> Void
-  /// The latest new window being nested; each waits for the one before
-  private var following: Task<Void, Never>?
+  /// The new windows being nested, one at a time, and the swallowed windows released between
+  private let windows = SerialQueue()
   /// The window server ids of the app windows there when AeroSpace last connected
   private var existing: Set<CGWindowID> = []
   /// The terminals whose windows a window their process started swallows (bundle ids)
@@ -84,8 +84,7 @@ final class Dwindle: Part {
     // Asked now: the window opened a moment ago, and the windows before it may take a while
     let asked = app.map { expected.take($0, at: Self.now()) } ?? false
     let detected = ContinuousClock.now
-    following = Task { [previous = following] in
-      await previous?.value
+    windows.enqueue { [self] in
       await nest(window)
       if asked { await focus(window) }
       log.notice(
@@ -113,10 +112,7 @@ final class Dwindle: Part {
   }
 
   private func releaseSwallowed() {
-    following = Task { [previous = following, swallow] in
-      await previous?.value
-      await swallow.release()
-    }
+    windows.enqueue { [swallow] in await swallow.release() }
   }
 
   /// Joins the new window `window` (an AeroSpace window id) with the one it opened next to, when

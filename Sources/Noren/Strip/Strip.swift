@@ -39,9 +39,8 @@ final class Strip: Part {
   /// Counts the touches the strip was asked for, so an answer for an older one is dropped
   private var prefetchGeneration = 0
   private var trackpads: Trackpads?
-  /// The latest AeroSpace call; each waits for the one before, so they run in order, as the
-  /// prefetch for a touch before the switch it ends in
-  private var following: Task<Void, Never>?
+  /// The AeroSpace calls, in order, as the prefetch for a touch before the switch it ends in
+  private let calls = SerialQueue()
 
   init(aeroSpace: AeroSpaceClient, swipedVertically: @escaping (Bool) -> Void) {
     self.aeroSpace = aeroSpace
@@ -65,8 +64,7 @@ final class Strip: Part {
 
   func handle(_ event: AeroSpaceEvent) {
     guard case .focusedWorkspaceChanged(_, let left) = event else { return }
-    following = Task { [previous = following] in
-      await previous?.value
+    calls.enqueue { [self] in
       // Focus moving to another screen changes the focused workspace too, but the one left is
       // still on screen
       do {
@@ -81,8 +79,7 @@ final class Strip: Part {
 
   func handle(_ request: Request) {
     guard case .stepWorkspace(let forward, let carrying) = request else { return }
-    following = Task { [previous = following] in
-      await previous?.value
+    calls.enqueue { [self] in
       await step(forward: forward, carrying: carrying)
     }
   }
@@ -111,8 +108,7 @@ final class Strip: Part {
         prefetchGeneration += 1
         let generation = prefetchGeneration
         prefetch = afterSwipe.map { .ready($0) } ?? .pending
-        following = Task { [previous = following] in
-          await previous?.value
+        calls.enqueue { [self] in
           let strip = await workspaces(withSpare: true)
           afterSwipe = nil
           guard generation == prefetchGeneration, !gesture.isTracking else { return }
@@ -135,8 +131,7 @@ final class Strip: Part {
             names: strip.names, focused: target, monitorId: strip.monitorId)
         }
         if let workspace {
-          following = Task { [previous = following] in
-            await previous?.value
+          calls.enqueue { [self] in
             do {
               _ = try await aeroSpace.run(["workspace", workspace])
             } catch {

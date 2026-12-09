@@ -10,8 +10,8 @@ final class Sticky: Part {
   private let apps: Set<String>
   /// AeroSpace's ids of the pinned windows
   private var pinned: Set<UInt32> = []
-  /// The latest request or event worked on; each waits for the one before
-  private var working: Task<Void, Never>?
+  /// The requests and events worked on, one at a time
+  private let work = SerialQueue()
 
   init(config: StickyConfig, aeroSpace: AeroSpaceClient) {
     self.aeroSpace = aeroSpace
@@ -20,35 +20,23 @@ final class Sticky: Part {
 
   func handle(_ request: Request) {
     guard request == .togglePin else { return }
-    next { [self] in await toggleFocused() }
+    work.enqueue { [self] in await toggleFocused() }
   }
 
   func handle(_ event: AeroSpaceEvent) {
     switch event {
     case .windowDetected(let window, _, let app?, _) where apps.contains(app):
-      next { [self] in await pin(window) }
+      work.enqueue { [self] in await pin(window) }
     case .focusedWorkspaceChanged(let workspace, _) where !pinned.isEmpty:
-      next { [self] in await follow(to: workspace) }
+      work.enqueue { [self] in await follow(to: workspace) }
     default:
       break
     }
   }
 
-  private func next(_ work: @escaping () async -> Void) {
-    working = Task { [previous = working] in
-      await previous?.value
-      await work()
-    }
-  }
-
   private func toggleFocused() async {
     do {
-      guard
-        let focused = try await aeroSpace.run(
-          ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self
-        ).first
-      else { return }
+      guard let focused = try await aeroSpace.focusedWindow() else { return }
       if pinned.remove(focused.id) != nil {
         log.info("unpinned window \(focused.id)")
       } else {

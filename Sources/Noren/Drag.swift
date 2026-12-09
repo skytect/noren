@@ -201,7 +201,7 @@ nonisolated private final class Tap: @unchecked Sendable {
       let waited = Self.milliseconds(began - min(event.timestamp, began))
       defer {
         let took = Self.milliseconds(mach_absolute_time() - began)
-        log.notice(
+        log.debug(
           "press waited \(waited, format: .fixed(precision: 1)) ms, took \(took, format: .fixed(precision: 1)) ms"
         )
       }

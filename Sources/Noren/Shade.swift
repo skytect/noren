@@ -11,8 +11,8 @@ final class Shade: Part {
   private let focus: Focus
   private static let afterSwitch = Duration.milliseconds(300)
   private let opacity: Float
-  /// The latest send to the payload; each waits for the one before
-  private var sending: Task<Void, Never>?
+  /// The sends to the payload, in order
+  private let sends = SerialQueue()
 
   init(config: DimConfig, focus: Focus) {
     self.focus = focus
@@ -48,8 +48,7 @@ final class Shade: Part {
 
   /// Puts the dimming under `window`, or takes it away for nil.
   private func send(_ window: CGWindowID?) {
-    sending = Task { [previous = sending, opacity] in
-      await previous?.value
+    sends.enqueue { [opacity] in
       let shade = NORShade(window: window ?? 0, opacity: opacity, pid: getpid())
       _ = await DockPayload.send(.shade, value: shade)
     }

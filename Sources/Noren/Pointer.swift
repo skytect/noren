@@ -6,8 +6,8 @@ final class Pointer: Part {
   private let log = Logger(subsystem: "local.noren", category: "pointer")
   private let aeroSpace: AeroSpaceClient
   private var follower = PointerFollower()
-  /// The latest move; each waits for the one before, so the pointer ends where focus did
-  private var following: Task<Void, Never>?
+  /// The moves, in order, so the pointer ends where focus did
+  private let moves = SerialQueue()
 
   init(aeroSpace: AeroSpaceClient) {
     self.aeroSpace = aeroSpace
@@ -21,8 +21,7 @@ final class Pointer: Part {
 
   func handle(_ event: AeroSpaceEvent) {
     guard let target = follower.follow(event) else { return }
-    following = Task { [previous = following] in
-      await previous?.value
+    moves.enqueue { [aeroSpace, log] in
       do {
         _ = try await aeroSpace.run(["move-mouse", target.rawValue])
       } catch {

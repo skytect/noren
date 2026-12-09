@@ -43,16 +43,9 @@ final class Overflow: Part {
     switch event {
     case .connected:
       fit.reconnected()
-      Task {
-        do {
-          let gaps = try await aeroSpace.configFacts().innerGaps
-          fit.gaps = [.width: gaps.horizontal, .height: gaps.vertical]
-        } catch {
-          log.error("could not read AeroSpace's gaps: \(error, privacy: .public)")
-        }
-        look()
+      if let gaps = aeroSpace.configFacts?.innerGaps {
+        fit.gaps = [.width: gaps.horizontal, .height: gaps.vertical]
       }
-      return
     case .layoutChanged:
       break
     default:
@@ -98,12 +91,9 @@ final class Overflow: Part {
         _ = try await aeroSpace.run(
           ["layout", "--window-id", String(window), "--fail-if-noop", layout])
         fit.applied(change)
-        let workspace = windows.first { $0.id == window }?.workspace
-        let least = windows.filter { $0.workspace == workspace }.map {
-          "\($0.id) \($0.appName) \($0.treePath.last.map { "\(Int($0.rect.width))x\(Int($0.rect.height))" } ?? "?") least \($0.nativeId.map(fit.least(of:)) ?? "?")"
-        }
-        log.notice(
-          "window \(window)'s container made \(layout, privacy: .public): \(least.joined(separator: ", "), privacy: .public)"
+        log.notice("window \(window)'s container made \(layout, privacy: .public)")
+        log.debug(
+          "its workspace's windows: \(self.sizes(onWorkspaceOf: window, among: windows), privacy: .public)"
         )
       } catch {
         log.error(
@@ -112,6 +102,17 @@ final class Overflow: Part {
       }
     }
     save()
+  }
+
+  /// Each window on `window`'s workspace with its tile's size and the least size its app keeps,
+  /// for the log
+  private func sizes(onWorkspaceOf window: UInt32, among windows: [ListedWindow]) -> String {
+    let workspace = windows.first { $0.id == window }?.workspace
+    return windows.filter { $0.workspace == workspace }.map { listed in
+      let tile = listed.treePath.last.map { "\(Int($0.rect.width))x\(Int($0.rect.height))" }
+      let least = listed.nativeId.map { "\(fit.least(of: $0))" }
+      return "\(listed.id) \(listed.appName) \(tile ?? "?") least \(least ?? "?")"
+    }.joined(separator: ", ")
   }
 
   private func save() {

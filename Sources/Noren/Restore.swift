@@ -6,8 +6,9 @@
 // While noren runs it keeps a snapshot (RestoreSnapshot) in
 // ~/Library/Application Support/noren/snapshot.json: the regular apps from an Applications
 // folder that have windows, and each window's AeroSpace workspace and title. It is taken again
-// shortly after any AeroSpace event, any app launch or quit, and any window moved or resized
-// (WindowEvents), so a resize or reorder within a workspace is in it too. When macOS announces a logout,
+// shortly after each AeroSpace event that may change where windows are or which has focus, and
+// each app launch or quit. A resize or reorder within a workspace changes its tiles, which
+// AeroSpace tells (layout-changed, nix/aerospace/tile-sizes.patch). When macOS announces a logout,
 // restart or shutdown, one last snapshot is marked as the session's end and kept from then on, so
 // the apps quitting one by one do not empty it.
 //
@@ -68,9 +69,8 @@ final class Restore: Part {
   /// A logout or shutdown that has not ended noren by then was cancelled: snapshots resume
   private let cancelledEnd: TimeInterval = 300
 
-  /// The latest snapshot saved or placement made; each waits for the one before, so they run in
-  /// the order they were asked for
-  private var following: Task<Void, Never>?
+  /// The snapshots saved and placements made, in the order they were asked for
+  private let work = SerialQueue()
   /// The latest snapshot taken
   private var last: RestoreSnapshot?
   /// The apps being brought back, by bundle id
@@ -103,11 +103,6 @@ final class Restore: Part {
         MainActor.assumeIsolated { scheduleSnapshot() }
       }
     }
-    // A resize or reorder within a workspace changes its tree with no AeroSpace event: the window
-    // server's notice that a window moved or resized is what says so
-    WindowEvents.observe { [unowned self] event in
-      if case .changed = event { scheduleSnapshot() }
-    }
     _ = center.addObserver(
       forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
     ) { [unowned self] _ in
@@ -119,12 +114,7 @@ final class Restore: Part {
   }
 
   func prepare() async {
-    let putting = Task { [previous = following] in
-      await previous?.value
-      await putBack()
-    }
-    following = putting
-    await putting.value
+    await work.enqueue { [self] in await putBack() }.value
   }
 
   func handle(_ event: AeroSpaceEvent) {
@@ -138,6 +128,9 @@ final class Restore: Part {
       if launched, let app = restoring[appBundleId], !app.settling {
         scheduleSettle(app, after: settle)
       }
+    // A key pressed or a mode entered moves nothing by itself: what it does comes as its own events
+    case .bindingTriggered, .modeChanged:
+      return
     default:
       break
     }
@@ -186,8 +179,7 @@ final class Restore: Part {
   /// Takes the snapshot of `apps` and saves it; `ending` marks it as the session's end, from the
   /// last one taken if AeroSpace no longer answers.
   private func save(apps: [String], ending: Bool) {
-    following = Task { [previous = following] in
-      await previous?.value
+    work.enqueue { [self] in
       var listing: Listing?
       do {
         listing = try await list()
@@ -291,16 +283,8 @@ final class Restore: Part {
     let workspaces = try await aeroSpace.run(
       ["list-workspaces", "--monitor", "all", "--json", "--format", ListedWorkspace.format],
       as: [ListedWorkspace].self)
-    let focused: ListedWindow?
-    do {
-      focused = try await aeroSpace.run(
-        ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self
-      ).first
-    } catch AeroSpaceError.noWindowFocused {
-      focused = nil
-    }
-    return Listing(windows: windows, workspaces: workspaces, focused: focused)
+    return Listing(
+      windows: windows, workspaces: workspaces, focused: try await aeroSpace.focusedWindow())
   }
 
   /// Once AeroSpace is a new process, puts the windows, the screens' workspaces and focus back as
@@ -432,8 +416,7 @@ final class Restore: Part {
 
   /// Puts the app's windows on their recorded workspaces and closes the ones left over
   private func place(_ app: RestoringApp, pid: pid_t) {
-    following = Task { [previous = following] in
-      await previous?.value
+    work.enqueue { [self] in
       let all: [ListedWindow]
       do {
         all = try await aeroSpace.run(

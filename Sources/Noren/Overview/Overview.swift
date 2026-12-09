@@ -80,11 +80,7 @@ final class Overview: Part {
         windows = try await aeroSpace.run(
           ["list-windows", "--all", "--json", "--format", ListedWindow.format],
           as: [ListedWindow].self)
-        focused =
-          try? await aeroSpace.run(
-            ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-            as: [ListedWindow].self
-          ).first?.id
+        focused = try await aeroSpace.focusedWindow()?.id
       } catch {
         log.error("could not list the workspaces: \(error, privacy: .public)")
         if !Task.isCancelled { opening = nil }

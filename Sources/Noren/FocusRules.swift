@@ -13,9 +13,8 @@ final class FocusRules: Part {
   private let log = Logger(subsystem: "local.noren", category: "focus-rules")
   private let aeroSpace: AeroSpaceClient
   private var tracker: FocusRuleTracker
-  /// The latest focus change being followed; each waits for the one before, so commands run in
-  /// the order focus moved
-  private var following: Task<Void, Never>?
+  /// The focus changes being followed, so commands run in the order focus moved
+  private let changes = SerialQueue()
 
   init(rules: [FocusRule], aeroSpace: AeroSpaceClient) {
     self.aeroSpace = aeroSpace
@@ -31,11 +30,12 @@ final class FocusRules: Part {
   }
 
   private func follow(reset: Bool) {
-    following = Task { [previous = following] in
-      await previous?.value
+    changes.enqueue { [self] in
       let window: FocusedWindow?
       do {
-        window = try await focusedWindow()
+        window = try await aeroSpace.focusedWindow().map {
+          FocusedWindow(appId: $0.bundleId, title: $0.title)
+        }
       } catch {
         log.error("could not read the focused window: \(error, privacy: .public)")
         return
@@ -43,17 +43,6 @@ final class FocusRules: Part {
       for command in reset ? tracker.reset(window) : tracker.focus(window) {
         await run(command)
       }
-    }
-  }
-
-  private func focusedWindow() async throws -> FocusedWindow? {
-    do {
-      let windows = try await aeroSpace.run(
-        ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self)
-      return windows.first.map { FocusedWindow(appId: $0.bundleId, title: $0.title) }
-    } catch AeroSpaceError.noWindowFocused {
-      return nil
     }
   }
 

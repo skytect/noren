@@ -60,8 +60,8 @@ final class Appear: Part {
   private let configuredFloatingApps: [String]?
   /// Bundle ids of the apps whose windows float
   private var floatingApps: Set<String>
-  /// The latest message to the payload; each waits for the one before, so they arrive in order
-  private var sending: Task<Void, Never>?
+  /// The messages to the payload, in order
+  private let messages = SerialQueue()
   /// Until when each held window counts as held, by window server id, and the task that lets the
   /// border look at it then
   private var held: [CGWindowID: (until: ContinuousClock.Instant, expiry: Task<Void, Never>)] = [:]
@@ -123,13 +123,8 @@ final class Appear: Part {
   func handle(_ event: AeroSpaceEvent) {
     switch event {
     case .connected:
-      guard configuredFloatingApps == nil else { return }
-      Task {
-        do {
-          floatingApps = try await aeroSpace.configFacts().floatingApps
-        } catch {
-          log.error("could not read AeroSpace's floating apps: \(error, privacy: .public)")
-        }
+      if configuredFloatingApps == nil, let facts = aeroSpace.configFacts {
+        floatingApps = facts.floatingApps
       }
     case .windowDetected(let window, _, _, _):
       detected = detected.filter { isRecent($0.value) }
@@ -200,10 +195,7 @@ final class Appear: Part {
   }
 
   private func send(_ message: NORMessage, _ window: CGWindowID) {
-    sending = Task { [previous = sending] in
-      await previous?.value
-      _ = await DockPayload.send(message, [window])
-    }
+    messages.enqueue { _ = await DockPayload.send(message, [window]) }
   }
 
   /// Counts `window` as held for `duration` more, then lets the border look at it

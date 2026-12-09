@@ -11,6 +11,12 @@ final class AeroSpaceClient {
   /// them back, and a refused connection to its socket costs next to nothing.
   private let reconnectDelay = Duration.milliseconds(100)
 
+  /// What AeroSpace's config says about floating apps, moves to another screen and gaps: read
+  /// once each time the connection opens, before any part is handed `.connected`, as the config
+  /// may have changed while AeroSpace was away. Nil until read; a read that fails is reported and
+  /// leaves the facts read before.
+  private(set) var configFacts: AeroSpaceConfigFacts?
+
   /// Runs the aerospace command `args` and returns its output. Each command has a connection of
   /// its own, as with AeroSpace's command-line client, so commands from different parts do not
   /// wait for each other.
@@ -46,11 +52,15 @@ final class AeroSpaceClient {
     try JSONDecoder().decode(type, from: Data(try await run(args).utf8))
   }
 
-  /// What AeroSpace's config says about floating apps and closing keys.
-  nonisolated func configFacts() async throws -> AeroSpaceConfigFacts {
-    let path = try await run(["config", "--config-path"])
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    return try AeroSpaceConfigFacts(toml: try String(contentsOfFile: path, encoding: .utf8))
+  private func readConfigFacts() async {
+    do {
+      let path = try await run(["config", "--config-path"])
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      configFacts = try AeroSpaceConfigFacts(
+        toml: try String(contentsOfFile: path, encoding: .utf8))
+    } catch {
+      Problems.report("noren could not read AeroSpace's config: \(error)")
+    }
   }
 
   /// AeroSpace's events from now on, with `.connected` each time the connection to it opens. It
@@ -80,6 +90,7 @@ final class AeroSpaceClient {
         log.info("connected to AeroSpace")
         waiting = false
         refused = nil
+        await readConfigFacts()
         continuation.yield(.connected)
         let frames = AeroSpaceFrames(socket)
         while true {

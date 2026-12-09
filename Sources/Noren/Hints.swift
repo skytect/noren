@@ -49,11 +49,7 @@ final class Hints: Part {
       windows = try await aeroSpace.run(
         ["list-windows", "--workspace", "visible", "--json", "--format", ListedWindow.format],
         as: [ListedWindow].self)
-      focusedBefore =
-        try? await aeroSpace.run(
-          ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self
-        ).first?.id
+      focusedBefore = try await aeroSpace.focusedWindow()?.id
     } catch {
       log.error("could not list the windows: \(error, privacy: .public)")
       return
