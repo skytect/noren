@@ -42,15 +42,20 @@ final class Drag: Part {
   private let gaps: GapResize
   /// Called for each move of a dragged window or gap: the border follows
   private let moved: @MainActor @Sendable () -> Void
+  /// Called with the window a press with the key grabs
+  private let grabbed: @MainActor @Sendable (CGWindowID, pid_t) -> Void
   /// nil while there is no tap
   private var tap: Tap?
 
-  /// `moved` is called for each move of a window being dragged.
+  /// `moved` is called for each move of a window being dragged, `grabbed` with the window a
+  /// press with the key takes, which no app then sees.
   init(
     config: DragConfig, aeroSpace: AeroSpaceClient,
-    moved: @escaping @MainActor @Sendable () -> Void
+    moved: @escaping @MainActor @Sendable () -> Void,
+    grabbed: @escaping @MainActor @Sendable (CGWindowID, pid_t) -> Void
   ) {
     self.moved = moved
+    self.grabbed = grabbed
     gaps = GapResize(aeroSpace: aeroSpace)
     modifier =
       switch config.modifier {
@@ -94,7 +99,7 @@ final class Drag: Part {
   private func startTap() {
     guard let skyLight = SkyLight.shared,
       let tap = Tap(
-        modifier: modifier, gaps: gaps, skyLight: skyLight, moved: moved)
+        modifier: modifier, gaps: gaps, skyLight: skyLight, moved: moved, grabbed: grabbed)
     else {
       log.error("could not create the event tap; dragging windows is off")
       return
@@ -125,6 +130,9 @@ nonisolated private final class Tap: @unchecked Sendable {
   private let gaps: GapResize
   private let skyLight: SkyLight
   private let moved: @MainActor @Sendable () -> Void
+  /// Called with each window a press with the key grabs: the press reaches no app, so nothing
+  /// else sees the click
+  private let grabbed: @MainActor @Sendable (CGWindowID, pid_t) -> Void
   private var port: CFMachPort?
   private var runLoop: CFRunLoop?
   private var gesture = Gesture.none
@@ -132,12 +140,14 @@ nonisolated private final class Tap: @unchecked Sendable {
   /// Starts the tap on its own thread; nil when the window server refuses one.
   init?(
     modifier: CGEventFlags, gaps: GapResize, skyLight: SkyLight,
-    moved: @escaping @MainActor @Sendable () -> Void
+    moved: @escaping @MainActor @Sendable () -> Void,
+    grabbed: @escaping @MainActor @Sendable (CGWindowID, pid_t) -> Void
   ) {
     self.modifier = modifier
     self.gaps = gaps
     self.skyLight = skyLight
     self.moved = moved
+    self.grabbed = grabbed
     let mask: CGEventMask =
       1 << CGEventType.leftMouseDown.rawValue | 1 << CGEventType.leftMouseDragged.rawValue
       | 1 << CGEventType.leftMouseUp.rawValue
@@ -207,6 +217,7 @@ nonisolated private final class Tap: @unchecked Sendable {
       }
       guard held == modifier, let window = AppWindow.at(point, in: skyLight) else { return true }
       NSRunningApplication(processIdentifier: window.pid)?.activate()
+      DispatchQueue.main.async { [grabbed] in grabbed(window.id, window.pid) }
       gesture = .window(
         mover: Mover(window: window.id, pid: window.pid), origin: window.frame.origin, start: point)
       Self.tellAeroSpace(began: true)

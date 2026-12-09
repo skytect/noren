@@ -82,7 +82,10 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
         }))
   }
   if config.drag.enable {
-    parts.append(Drag(config: config.drag, aeroSpace: aeroSpace, moved: { border?.dragged() }))
+    parts.append(
+      Drag(
+        config: config.drag, aeroSpace: aeroSpace, moved: { border?.dragged() },
+        grabbed: { focus?.pressed($0, pid: $1) }))
   }
   if config.sticky.enable {
     parts.append(Sticky(config: config.sticky, aeroSpace: aeroSpace))

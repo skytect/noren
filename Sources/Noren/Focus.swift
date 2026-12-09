@@ -5,11 +5,18 @@
 // AeroSpace sees a click move focus only through Accessibility: the app's notification that its
 // focused window changed, then asking the app which window that is. An app slow to answer (a
 // Chromium app, measured at 0.7 to 1.1 s from the press to AeroSpace's event, against 40 to 75 ms
-// for a native one) holds the mark on the old window that long. So the window server is followed
-// too (WindowEvents): 10 to 35 ms after the press it has brought the app front and raised the
-// window. When another process comes front, or a window of the front process is raised over its
-// others, that window has focus, if AeroSpace keeps it (FrontWindow). AeroSpace's own answer, when
-// it comes, stands over it.
+// for a native one) holds the mark on the old window that long. So clicks and the window server
+// are followed too: the window a press lands on has focus as soon as the window server has its
+// process front (WindowEvents), 10 to 60 ms after the press, if AeroSpace keeps that window
+// (FrontWindow). A process brought front without a click (the Dock, Cmd-Tab) has its topmost
+// window focused. Which window the window server raised does not say: an app coming front
+// reorders all its windows, the clicked one not always last, and the window list shows a reorder
+// a few milliseconds after its notification (ClickedWindow).
+//
+// The window server owns which process has focus. AeroSpace's answer counts when its window is
+// the front process's and, after a click in that process, when it names the clicked window or the
+// one the window server now has on top: an answer from before the click, late for a slow app,
+// would take the mark back to the window clicked away from.
 import AppKit
 import NorenCore
 import os
@@ -22,6 +29,9 @@ final class Focus: Part {
   private(set) var window: CGWindowID?
   /// The latest reading; each waits for the one before, so the last one told is the latest
   private var reading: Task<Void, Never>?
+  /// The window the latest reading from the window server is about, nil after AeroSpace is asked
+  private var asked: CGWindowID?
+  private var clicked = ClickedWindow()
 
   init(aeroSpace: AeroSpaceClient) {
     self.aeroSpace = aeroSpace
@@ -34,19 +44,30 @@ final class Focus: Part {
   }
 
   func start() {
-    WindowEvents.observe { [unowned self] event in
-      switch event {
-      case .frontChanged: windowServerMoved(raised: nil)
-      case .reordered(let window): windowServerMoved(raised: window)
-      case .changed: break
-      }
+    // A copy of each press, which goes on to its app without waiting for it
+    NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [unowned self] event in
+      guard let skyLight = SkyLight.shared, let point = event.cgEvent?.location else { return }
+      let window = AppWindow.at(point, in: skyLight)
+      pressed(window?.id, pid: window?.pid)
     }
+    WindowEvents.observe { [unowned self] event in
+      guard case .frontChanged = event, let front = SkyLight.shared?.frontProcess() else { return }
+      consider(clicked.frontChanged(to: front, top: Self.topWindow(of: front)), of: front)
+    }
+  }
+
+  /// A press went to `window` of process `pid`, nil when to no app window
+  func pressed(_ window: CGWindowID?, pid: pid_t?) {
+    let focused = clicked.pressed(window, owner: pid, front: SkyLight.shared?.frontProcess())
+    if let pid { consider(focused, of: pid) }
   }
 
   func handle(_ event: AeroSpaceEvent) {
     switch event {
     // A binding may have made the window fill its monitor, or float it
     case .connected, .focusChanged, .focusedWorkspaceChanged, .bindingTriggered:
+      // A key moved focus after the click, or may have
+      if case .bindingTriggered = event { clicked.forget() }
       // Other windows may be on screen now
       WindowEvents.watchWindowsOnScreen()
       read()
@@ -54,30 +75,42 @@ final class Focus: Part {
     }
   }
 
-  /// Asks AeroSpace for the focused window and tells the observers.
+  /// Asks AeroSpace for the focused window and tells the observers, if the window server agrees.
   func read() {
-    enqueue { [aeroSpace, log] in
-      await aeroSpace.focusedWindow(log: log).map(FrontWindow.focused) ?? .unmarked
+    asked = nil
+    enqueue { [self, aeroSpace, log] in
+      let focused: ListedWindow?
+      do {
+        focused = try await aeroSpace.focusedWindow()
+      } catch {
+        log.error("could not read the focused window: \(error, privacy: .public)")
+        return .unknown
+      }
+      // Asked once AeroSpace has answered: the window server may have moved on while it did
+      let front = SkyLight.shared?.frontProcess()
+      let judged = clicked.judge(
+        aeroSpace: focused, front: front, top: front.flatMap(Self.topWindow(of:)))
+      log.debug("AeroSpace focused window: \(String(describing: judged), privacy: .public)")
+      return judged
     }
   }
 
-  /// Takes the front process's topmost window as focused, if it is one AeroSpace keeps. `raised`
-  /// is the window the window server raised, nil when another process came front: a window raised
-  /// under another of the front process's says nothing of focus.
-  private func windowServerMoved(raised: CGWindowID?) {
-    guard let pid = SkyLight.shared?.frontProcess(), let front = Self.topWindow(of: pid),
-      raised == nil || raised == front, front != window
-    else { return }
-    enqueue { [aeroSpace, log] in
+  /// Takes `window` of process `pid`, from the window server, as focused, if it is one AeroSpace
+  /// keeps. Nil says nothing of focus.
+  private func consider(_ window: CGWindowID?, of pid: pid_t) {
+    guard let window, window != (asked ?? self.window) else { return }
+    asked = window
+    enqueue { [self, aeroSpace, log] in
       do {
         let listed = try await aeroSpace.run(
           [
             "list-windows", "--monitor", "all", "--pid", String(pid), "--json", "--format",
             ListedWindow.format,
           ], as: [ListedWindow].self)
-        let judged = FrontWindow(front, listed: listed)
+        let judged = FrontWindow(window, listed: listed)
         log.debug(
-          "window server front window \(front): \(String(describing: judged), privacy: .public)")
+          "window server front window \(window): \(String(describing: judged), privacy: .public)")
+        if judged == .unknown { clicked.forget(window) }
         return judged
       } catch {
         log.error("could not list the windows of process \(pid): \(error, privacy: .public)")
