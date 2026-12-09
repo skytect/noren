@@ -33,7 +33,7 @@ extension Config {
 
 extension Config: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
-    case bar, status, strip, stay, pointer, border, drag, dwindle, overflow, swallow
+    case bar, status, strip, pointer, border, drag, dwindle, overflow, swallow
     case appear
     case displays
     case restore, layers
@@ -48,7 +48,6 @@ extension Config: Decodable {
     bar = try container.value(.bar, default: bar)
     status = try container.value(.status, default: status)
     strip = try container.value(.strip, default: strip)
-    stay = try container.value(.stay, default: stay)
     pointer = try container.value(.pointer, default: pointer)
     border = try container.value(.border, default: border)
     drag = try container.value(.drag, default: drag)
@@ -172,19 +171,6 @@ extension BarConfig: Decodable {
         forKey: .notificationCenterKey, in: container,
         debugDescription: "must be a key code, from 0 to 127")
     }
-  }
-}
-
-extension StayConfig: Decodable {
-  enum CodingKeys: String, CodingKey, CaseIterable {
-    case enable, closeBindings
-  }
-
-  public init(from decoder: any Decoder) throws {
-    try rejectUnknownKeys(decoder, CodingKeys.self)
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    enable = try container.value(.enable, default: enable)
-    closeBindings = try container.optional([String].self, .closeBindings)
   }
 }
 

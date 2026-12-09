@@ -22,7 +22,6 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[battery]`'s and `[notes
 | `[bar]` | The bar over the menu bar: workspaces, the focused app, status items, the clock |
 | `[status]` | The bar's status items: microphone (slashed while `noren mic` has it muted), camera, network, volume, battery. A click opens the macOS menu bar's own popup for the item, as its item there would, or Control Center when the menu bar hides the item (with Accessibility); else its settings |
 | `[strip]` | Three-finger swipes between workspaces, and the strip shown on a switch |
-| `[stay]` | Staying on a workspace whose last window closed |
 | `[pointer]` | The pointer following keyboard focus |
 | `[border]` | The focused window's border |
 | `[drag]` | Moving a window by dragging anywhere in it with a key held, and resizing tiled windows by dragging the gap between them |
@@ -55,12 +54,6 @@ Each part has `enable` (default `true`, but `[dim]`'s, `[battery]`'s and `[notes
 | `warn` | the system yellow | Status items that need a look |
 | `base` | `000000` | Behind the bar on workspaces with windows |
 | `notification-center-key` | worked out | The key code the clock presses to open Notification Center; by default the shortcut set for it in Keyboard settings. A configured key, from 0 to 127, is pressed with fn, as an F key is |
-
-## `[stay]`
-
-| Key | Default | |
-| --- | --- | --- |
-| `close-bindings` | worked out | AeroSpace bindings that close a window, such as `["alt-q"]`; by default those AeroSpace's config binds to `close` or to `exec-and-forget noren close` |
 
 ## `[close]`
 

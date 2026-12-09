@@ -8,7 +8,6 @@ public struct Config: Equatable, Sendable {
   public var bar = BarConfig()
   public var status = PartConfig()
   public var strip = PartConfig()
-  public var stay = StayConfig()
   public var pointer = PartConfig()
   public var border = BorderConfig()
   public var drag = DragConfig()
@@ -153,16 +152,6 @@ public struct BarConfig: Equatable, Sendable {
   /// The key code the clock presses to open Notification Center; nil for the shortcut macOS has
   /// for it in its keyboard settings.
   public var notificationCenterKey: Int?
-
-  public init() {}
-}
-
-/// Staying on a workspace whose last window closed.
-public struct StayConfig: Equatable, Sendable {
-  public var enable = true
-  /// The AeroSpace bindings that close a window; nil for those AeroSpace's config binds to
-  /// `close`.
-  public var closeBindings: [String]?
 
   public init() {}
 }

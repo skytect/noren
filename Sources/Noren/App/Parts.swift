@@ -40,9 +40,6 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   if config.strip.enable {
     parts.append(Strip(aeroSpace: aeroSpace, swipedVertically: { overview?.swiped(up: $0) }))
   }
-  if config.stay.enable {
-    parts.append(Stay(config: config.stay, aeroSpace: aeroSpace))
-  }
   if let pointer {
     parts.append(pointer)
   }

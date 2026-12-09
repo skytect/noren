@@ -22,9 +22,6 @@ import Testing
         width = 3
         color-end = "cba6f7"
 
-        [stay]
-        close-bindings = ["ctrl-q"]
-
         [strip]
         enable = false
         """)
@@ -34,7 +31,6 @@ import Testing
     #expect(config.bar.notificationCenterKey == 80)
     #expect(config.border.width == 3)
     #expect(config.border.colorEnd == RGB(red: 0xcb / 255, green: 0xa6 / 255, blue: 0xf7 / 255))
-    #expect(config.stay.closeBindings == ["ctrl-q"])
     #expect(config.strip.enable == false)
   }
 

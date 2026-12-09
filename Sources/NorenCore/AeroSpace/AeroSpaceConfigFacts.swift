@@ -1,5 +1,5 @@
 // What noren learns from AeroSpace's own config, so the same fact is not written twice: which apps
-// float, which keys close a window or move it to another screen, and the gaps between tiles.
+// float, which keys move a window to another screen, and the gaps between tiles.
 import TOMLDecoder
 
 /// The facts noren reads from AeroSpace's config file.
@@ -8,8 +8,6 @@ public struct AeroSpaceConfigFacts: Equatable, Sendable {
   /// `app-id` and whose only command is `layout floating`. A rule that also tests a title or a
   /// workspace floats only some of the app's windows, so it does not count.
   public let floatingApps: Set<String>
-  /// The bindings, in any mode, whose commands include `close`, or run `noren close`.
-  public let closeBindings: Set<String>
   /// The way each binding sends the focused window to another screen, by mode, then binding: its
   /// first `move` that may leave the screen (`--boundaries all-monitors-outer-frame`) and is not of
   /// a window named by id. A `move` within the workspace's bounds, AeroSpace's default, never does.
@@ -19,8 +17,8 @@ public struct AeroSpaceConfigFacts: Equatable, Sendable {
   public let innerGaps: (horizontal: Double, vertical: Double)
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.floatingApps == rhs.floatingApps && lhs.closeBindings == rhs.closeBindings
-      && lhs.screenMoves == rhs.screenMoves && lhs.innerGaps == rhs.innerGaps
+    lhs.floatingApps == rhs.floatingApps && lhs.screenMoves == rhs.screenMoves
+      && lhs.innerGaps == rhs.innerGaps
   }
 
   /// The facts in AeroSpace's config `toml`.
@@ -38,25 +36,12 @@ public struct AeroSpaceConfigFacts: Equatable, Sendable {
         rule.conditions?.keys == ["app-id"] && rule.commands == ["layout floating"]
           ? rule.conditions?.appId : nil
       })
-    closeBindings = Set(
-      config.modes.values.flatMap { mode in
-        mode.bindings.filter { $0.value.contains(where: closes) }.keys
-      })
     screenMoves = config.modes.mapValues { mode in
       mode.bindings.compactMapValues { $0.lazy.compactMap(screenMove).first }
     }
     let inner = config.gaps?.inner
     innerGaps = (inner?.horizontal?.value ?? 0, inner?.vertical?.value ?? 0)
   }
-}
-
-/// Whether the AeroSpace command `command` closes the focused window: AeroSpace's `close`, or
-/// `exec-and-forget noren close`, by name or by path.
-private func closes(_ command: String) -> Bool {
-  let words = command.split(separator: " ")
-  return words.first == "close"
-    || (words.count == 3 && words[0] == "exec-and-forget"
-      && words[1].split(separator: "/").last == "noren" && words[2] == "close")
 }
 
 /// The way the AeroSpace command `command` sends the focused window to another screen, if it can.
