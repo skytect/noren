@@ -43,9 +43,8 @@ final class Bar: Part {
   private var screens: [BarScreen] = []
   /// Whether the bars are taken away from over the menu bar.
   private var uncovered = false
-  /// The latest of this part's AeroSpace calls; each waits for the one before, so they run in
-  /// order.
-  private var following: Task<Void, Never>?
+  /// This part's AeroSpace calls, in order
+  private let calls = SerialQueue()
   private var refreshQueued = false
   /// Counts the workspaces shown before AeroSpace was asked (`show`): a reading begun before the
   /// latest is older than what the bar shows, and is dropped for a new one
@@ -71,6 +70,7 @@ final class Bar: Part {
   func start() {
     status?.start { [unowned self] in redraw() }
     clock.start { [unowned self] in redraw() }
+    WallpaperClock.observe { [unowned self] in showWallpapers() }
     titles = TitleWatch { [unowned self] in refresh() }
     watch = MenuBarWatch(
       inMenuBar: { [unowned self] in inMenuBar($0) }, cover: { [unowned self] in uncover(false) })
@@ -90,8 +90,10 @@ final class Bar: Part {
     case .bindingTriggered:
       return
     case .modeChanged(let mode):
-      if let mode { self.mode = mode }
-      redraw()
+      if let mode, mode != self.mode {
+        self.mode = mode
+        redraw()
+      }
       return
     case .focusedWorkspaceChanged(let workspace, _):
       if let screen = state?.screen(receiving: workspace) { show(workspace, onScreen: screen) }
@@ -158,6 +160,10 @@ final class Bar: Part {
     }
   }
 
+  private func showWallpapers() {
+    for screen in screens { screen.showWallpaper() }
+  }
+
   private func buildScreens() {
     for screen in screens { screen.close() }
     let height = configuredHeight()
@@ -195,8 +201,7 @@ final class Bar: Part {
 
   /// Runs `call` after this part's earlier AeroSpace calls; logs its failure.
   private func follow(_ call: @escaping (AeroSpaceClient) async throws -> Void) {
-    following = Task { [previous = following, aeroSpace, log] in
-      await previous?.value
+    calls.enqueue { [aeroSpace, log] in
       do {
         try await call(aeroSpace)
       } catch {
@@ -229,9 +234,12 @@ final class Bar: Part {
           log.debug("dropped a reading begun before a workspace was shown")
           return refresh()
         }
+        titles?.follow(pid: state.focused.flatMap { state.pids[$0.key] })
+        guard state != self.state else { return }
         self.state = state
         redraw()
-        titles?.follow(pid: state.focused.flatMap { state.pids[$0.key] })
+        // System Settings may have changed the wallpaper meanwhile, unannounced
+        showWallpapers()
       }
     }
   }
@@ -248,16 +256,8 @@ final class Bar: Part {
     let windows = try await aeroSpace.run(
       ["list-windows", "--all", "--json", "--format", ListedWindow.format],
       as: [ListedWindow].self)
-    let focused: ListedWindow?
-    do {
-      focused = try await aeroSpace.run(
-        ["list-windows", "--focused", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self
-      ).first
-    } catch AeroSpaceError.noWindowFocused {
-      focused = nil
-    }
     return BarState(
-      workspaces: workspaces, used: Set(used.map(\.name)), windows: windows, focused: focused)
+      workspaces: workspaces, used: Set(used.map(\.name)), windows: windows,
+      focused: try await aeroSpace.focusedWindow())
   }
 }

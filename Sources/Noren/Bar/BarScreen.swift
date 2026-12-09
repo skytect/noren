@@ -30,8 +30,6 @@ final class BarScreen {
   private let wallpaper = CALayer()
   /// The wallpaper and, for one that changes with the time of day, the frame the layer shows
   private var shown: (url: URL?, frame: Int)?
-  /// Shows the next frame of a wallpaper that changes with the time of day, when it is due
-  private var nextFrame: Timer?
   /// Over the wallpaper in the bar, shown with the backdrop.
   private let black = CALayer()
   private let view: BarView
@@ -71,11 +69,10 @@ final class BarScreen {
     content.addSubview(view)
     panel.contentView = content
     Self.configure(panel, frame: barFrame, level: Self.level)
-    showCurrentWallpaper()
+    showWallpaper()
   }
 
   func close() {
-    nextFrame?.invalidate()
     panel.close()
     backdrop.close()
   }
@@ -83,7 +80,6 @@ final class BarScreen {
   /// Redraws the bar, and fades the backdrop and the bar's black in or out with `busy`.
   func show(busy: Bool) {
     view.needsDisplay = true
-    showCurrentWallpaper()
     let alpha: CGFloat = busy ? 1 : 0
     guard backdrop.alphaValue != alpha else { return }
     let timing = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -99,26 +95,19 @@ final class BarScreen {
     CATransaction.commit()
   }
 
-  /// Paints the screen's wallpaper as it is now. It changes under noren: the displays part sets it
-  /// after the bar has started, and a still of a new frame at each change of a wallpaper that
-  /// changes with the time of day; System Settings sets it at any time. For a wallpaper file with
-  /// a schedule, set in System Settings, it paints the frame of the time, as macOS shows it with
-  /// Dynamic chosen there.
-  private func showCurrentWallpaper() {
+  /// Paints the screen's wallpaper as it is now, if it is not what the layer shows. It changes
+  /// under noren: the displays part sets it after the bar has started, and a still of a new frame
+  /// at each change of a wallpaper that changes with the time of day; System Settings sets it at
+  /// any time. For a wallpaper file with a schedule, set in System Settings, it paints the frame of
+  /// the time, as macOS shows it with Dynamic chosen there, asking WallpaperClock for the next.
+  func showWallpaper() {
     let url = NSWorkspace.shared.desktopImageURL(for: screen)
     let wallpaperFile = Wallpaper.read(url)
     var frame = 0
-    nextFrame?.invalidate()
-    nextFrame = nil
     if let schedule = wallpaperFile?.schedule {
       let now = Date()
       frame = schedule.frame(at: now, in: .current)
-      nextFrame = Timer.scheduledTimer(
-        withTimeInterval: schedule.nextChange(after: now, in: .current).timeIntervalSinceNow,
-        repeats: false
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.showCurrentWallpaper() }
-      }
+      WallpaperClock.tick(at: schedule.nextChange(after: now, in: .current))
     }
     guard shown?.url != url || shown?.frame != frame else { return }
     shown = (url, frame)
