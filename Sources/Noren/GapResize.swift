@@ -28,11 +28,19 @@ final class GapResize {
     let nativeId: CGWindowID
   }
 
+  private nonisolated struct LayoutCache {
+    var tiled: [TiledWindow] = []
+    var tiles: [GapHit.Tile] = []
+    var screens: [CGRect] = []
+  }
+
   private let log = Logger(subsystem: "local.noren", category: "gaps")
   private let aeroSpace: AeroSpaceClient
-  /// The tiled windows on the visible workspaces: AeroSpace's id and the window server's. Drag's
-  /// tap reads them on its own thread for each press.
-  private let tiledWindows = Mutex<[TiledWindow]>([])
+  /// Cached tiled windows, their frames, and active display bounds. Drag's tap reads them on its
+  /// own thread for each press without WindowServer IPC.
+  private let cache = Mutex(LayoutCache())
+  private var tiledIds: Set<CGWindowID> = []
+  private var refreshScheduled = false
   /// The listings, one at a time
   private let listings = SerialQueue()
   /// The resize under way: its gap, and where the pointer was grabbed from its edges
@@ -57,6 +65,16 @@ final class GapResize {
     NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [unowned self] _ in
       hover(at: Self.pointer)
     }
+    WindowEvents.observe { [unowned self] event in
+      if case .changed(let window) = event, tiledIds.contains(window) {
+        scheduleRefresh()
+      }
+    }
+    NotificationCenter.default.addObserver(
+      forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+    ) { [unowned self] _ in
+      MainActor.assumeIsolated { scheduleRefresh() }
+    }
   }
 
   /// Lists the tiled windows again when other workspaces show or the tiles on one showing changed
@@ -74,7 +92,17 @@ final class GapResize {
           else { return nil }
           return TiledWindow(id: window.id, nativeId: nativeId)
         }
-        tiledWindows.withLock { $0 = tiled }
+        tiledIds = Set(tiled.map(\.nativeId))
+        let frames = WindowFrames.of(tiled.map(\.nativeId))
+        let tiles = tiled.compactMap { window in
+          frames[window.nativeId].map { GapHit.Tile(id: window.id, frame: $0) }
+        }
+        let screens = WindowFrames.screens()
+        cache.withLock {
+          $0.tiled = tiled
+          $0.tiles = tiles
+          $0.screens = screens
+        }
       } catch {
         log.error("could not list the windows: \(error, privacy: .public)")
       }
@@ -82,9 +110,9 @@ final class GapResize {
   }
 
   /// The gap at `point` (the window server's coordinates), if a press there resizes. Safe off the
-  /// main thread.
+  /// main thread; uses cached frames with no WindowServer IPC.
   nonisolated func hit(at point: CGPoint) -> GapHit? {
-    GapHit(at: point, among: tiles(), screens: WindowFrames.screens())
+    cache.withLock { GapHit(at: point, among: $0.tiles, screens: $0.screens) }
   }
 
   /// Starts resizing `hit`'s windows from `point`
@@ -110,7 +138,31 @@ final class GapResize {
     resizing = nil
     startFrames = [:]
     stopped = .zero
+    refreshFrames()
     hover(at: Self.pointer)
+  }
+
+  private func scheduleRefresh() {
+    guard !refreshScheduled else { return }
+    refreshScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.refreshScheduled = false
+      self.refreshFrames()
+    }
+  }
+
+  private func refreshFrames() {
+    let tiled = self.tiled
+    let frames = WindowFrames.of(tiled.map(\.nativeId))
+    let tiles = tiled.compactMap { window in
+      frames[window.nativeId].map { GapHit.Tile(id: window.id, frame: $0) }
+    }
+    let screens = WindowFrames.screens()
+    cache.withLock {
+      $0.tiles = tiles
+      $0.screens = screens
+    }
   }
 
   /// Resizes until the gap is under the pointer, whole points at a time, or stopped there
@@ -227,15 +279,7 @@ final class GapResize {
     }
   }
 
-  private nonisolated var tiled: [TiledWindow] { tiledWindows.withLock { $0 } }
-
-  /// The tiled windows on screen, with their frames as the window server has them now
-  private nonisolated func tiles() -> [GapHit.Tile] {
-    let frames = WindowFrames.of(tiled.map { $0.nativeId })
-    return tiled.compactMap { window in
-      frames[window.nativeId].map { GapHit.Tile(id: window.id, frame: $0) }
-    }
-  }
+  private nonisolated var tiled: [TiledWindow] { cache.withLock(\.tiled) }
 
   /// The pointer in the window server's coordinates
   private static var pointer: CGPoint {

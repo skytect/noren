@@ -5,12 +5,14 @@
 // Accessibility is the permission noren's border and drag already need. Without it, the title is
 // read only as AeroSpace's events come.
 import ApplicationServices
+import Dispatch
 import os
 
 final class TitleWatch {
   /// How long an Accessibility call to an app may take before it is given up: an app that hangs
   /// must not hold the bar.
-  private static let messagingTimeout: Float = 0.25
+  private nonisolated static let messagingTimeout: Float = 0.25
+  private static let axQueue = DispatchQueue(label: "local.noren.titlewatch")
 
   private let log = Logger(subsystem: "local.noren", category: "bar")
   private let changed: () -> Void
@@ -18,6 +20,8 @@ final class TitleWatch {
   private var observer: (pid: pid_t, observer: AXObserver)?
   private var window: AXUIElement?
   private var reportedUntrusted = false
+  /// Incremented on each `follow(pid:)` so a slow AX reply from a previous target is ignored.
+  private var generation = 0
 
   /// Calls `changed` whenever the followed window's title changes.
   init(changed: @escaping () -> Void) {
@@ -26,6 +30,8 @@ final class TitleWatch {
 
   /// Follows the title of process `pid`'s focused window; nil follows none.
   func follow(pid: pid_t?) {
+    generation += 1
+    let current = generation
     guard let pid else {
       stop()
       return
@@ -43,23 +49,32 @@ final class TitleWatch {
       guard let made = makeObserver(pid) else { return }
       observer = (pid, made)
     }
-    let focused = focusedWindow(pid)
-    if let focused, let window, CFEqual(focused, window) { return }
-    unwatchWindow()
-    guard let focused, let observer else { return }
-    let status = AXObserverAddNotification(
-      observer.observer, focused, kAXTitleChangedNotification as CFString,
-      Unmanaged.passUnretained(self).toOpaque())
-    if status == .success {
-      window = focused
-    } else {
-      log.debug("cannot follow process \(pid)'s window title: AXError \(status.rawValue)")
+    // Look up the app's focused AX window off the main actor: a slow or Chromium app can block
+    // AXUIElementCopyAttributeValue for up to 250 ms.
+    Self.axQueue.async { [weak self] in
+      let focused = Self.focusedWindow(pid)
+      DispatchQueue.main.async {
+        guard let self, self.generation == current, let observer = self.observer,
+          observer.pid == pid
+        else { return }
+        if let focused, let window = self.window, CFEqual(focused, window) { return }
+        self.unwatchWindow()
+        guard let focused else { return }
+        let status = AXObserverAddNotification(
+          observer.observer, focused, kAXTitleChangedNotification as CFString,
+          Unmanaged.passUnretained(self).toOpaque())
+        if status == .success {
+          self.window = focused
+        } else {
+          self.log.debug("cannot follow process \(pid)'s window title: AXError \(status.rawValue)")
+        }
+      }
     }
   }
 
-  private func focusedWindow(_ pid: pid_t) -> AXUIElement? {
+  private nonisolated static func focusedWindow(_ pid: pid_t) -> AXUIElement? {
     let app = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
+    AXUIElementSetMessagingTimeout(app, messagingTimeout)
     var value: CFTypeRef?
     guard
       AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value)

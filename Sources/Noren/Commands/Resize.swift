@@ -18,16 +18,17 @@ enum Resize {
     let focused: UInt32
     let listing: String
     do {
-      guard
-        let id = UInt32(
-          try await aeroSpace.run(["list-windows", "--focused", "--format", "%{window-id-native}"])
-            .trimmingCharacters(in: .whitespacesAndNewlines))
-      else { return Commands.fail("noren resize: AeroSpace lost the focused window's id") }
-      focused = id
-      listing = try await aeroSpace.run([
+      async let focusedOut = aeroSpace.run([
+        "list-windows", "--focused", "--format", "%{window-id-native}",
+      ])
+      async let listingOut = aeroSpace.run([
         "list-windows", "--workspace", "focused", "--format",
         "%{window-id-native} %{window-parent-container-layout}",
       ])
+      guard let id = UInt32(try await focusedOut.trimmingCharacters(in: .whitespacesAndNewlines))
+      else { return Commands.fail("noren resize: AeroSpace lost the focused window's id") }
+      focused = id
+      listing = try await listingOut
     } catch {
       return Commands.fail("noren resize: \(error)")
     }

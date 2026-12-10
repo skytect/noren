@@ -137,6 +137,7 @@ static SLSSetWindowClipShapeFunction gSetClip;
   CGContextRef context;
   CGRect home;        // the cover's own frame: where the window was when captured, as large as
                       // the larger of that frame and the one it was first aimed at
+  CGSize clipped;     // the size the cover's clip shape is currently set to
   double now[4];      // the frame the cover shows: x, y, width, height
   double speed[4];    // and how fast each changes, a second
   double target[4];
@@ -234,15 +235,29 @@ static double SlideDistance(CGDirectDisplayID display, int direction) {
   return direction * (width > 0 ? width : CGDisplayBounds(CGMainDisplayID()).size.width);
 }
 
+// Cached active display bounds so 120 Hz Tick() does not query CGGetActiveDisplayList per cover
+static CGRect gDisplayBounds[16];
+static uint32_t gDisplayCount = 0;
+static uint64_t gDisplaysReadAt = 0;
+
+static void RefreshDisplaysIfNeeded(void) {
+  uint64_t now = mach_absolute_time();
+  if (gDisplayCount > 0 && Seconds(gDisplaysReadAt, now) < 1.0) return;
+  CGDirectDisplayID displays[16];
+  uint32_t count = 0;
+  if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess) return;
+  for (uint32_t i = 0; i < count; i++) gDisplayBounds[i] = CGDisplayBounds(displays[i]);
+  gDisplayCount = count;
+  gDisplaysReadAt = now;
+}
+
 // Whether at least half of `frame` is on a screen
 static BOOL OnScreen(CGRect frame) {
   double area = frame.size.width * frame.size.height;
   if (area <= 0) return NO;
-  CGDirectDisplayID displays[16];
-  uint32_t count = 0;
-  if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess) return NO;
-  for (uint32_t i = 0; i < count; i++) {
-    CGRect shown = CGRectIntersection(frame, CGDisplayBounds(displays[i]));
+  RefreshDisplaysIfNeeded();
+  for (uint32_t i = 0; i < gDisplayCount; i++) {
+    CGRect shown = CGRectIntersection(frame, gDisplayBounds[i]);
     if (shown.size.width * shown.size.height >= area / 2) return YES;
   }
   return NO;
@@ -285,11 +300,13 @@ static CGAffineTransform Showing(CGRect frame, CGRect shown) {
 
 // Clips `glide`'s cover to `size` from its top-left, in its own coordinates
 static void Clip(NORGlide *glide, CGSize size) {
+  if (CGSizeEqualToSize(glide->clipped, size)) return;
   CGRect shown = {CGPointZero, size};
   CFTypeRef region = NULL;
   if (gNewRegion(&shown, &region) != kCGErrorSuccess || !region) return;
   gSetClip(gConnection, glide->cover, region);
   CFRelease(region);
+  glide->clipped = size;
 }
 
 // The transform that shows `glide`'s cover as it is at `size`, unstretched and clipped to it
@@ -805,15 +822,21 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     planned[i].speed = speed;
   }
 
-  // A capture takes tens of milliseconds for a large window: all at once
+  // Capturing and blitting full Retina covers take tens of milliseconds each: do all in parallel
   CGImageRef *images = calloc(MAX(captures, 1), sizeof(CGImageRef));
+  NORGlide *__strong *covers =
+      (NORGlide *__strong *)calloc(MAX(captures, 1), sizeof(NORGlide *));
   for (size_t i = 0; i < captures; i++) {
     if (planned[i].kind == NORFrameEnter && !planned[i].live) {
       images[i] = CGImageRetain(gShots[@(planned[i].window)]->image);
     }
   }
   dispatch_apply(captures, DISPATCH_APPLY_AUTO, ^(size_t i) {
-    if (!images[i] && !planned[i].live) images[i] = Capture(planned[i].window);
+    if (planned[i].live) return;
+    if (!images[i]) images[i] = Capture(planned[i].window);
+    if (images[i]) {
+      covers[i] = Cover(planned[i].window, planned[i].from, images[i], planned[i].to.size);
+    }
   });
   NSMutableArray<NORGlide *> *started = [NSMutableArray arrayWithCapacity:captures];
   // The windows of live pans a new glide takes on from, to show through their own transform
@@ -834,7 +857,8 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
         // Of where the window was: it is moving
         KeepShot(planned[i].window, images[i], planned[i].from, NO);
       }
-      glide = Cover(planned[i].window, planned[i].from, images[i], planned[i].to.size);
+      glide = covers[i];
+      covers[i] = nil;
       CGImageRelease(images[i]);
     }
     if (!glide) {
@@ -849,6 +873,7 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     gGlides[key] = glide;
     [started addObject:glide];
   }
+  free(covers);
   free(images);
   free(planned);
   if (started.count == 0) return;

@@ -302,25 +302,33 @@ nonisolated private final class Mover: @unchecked Sendable {
     var finished = false
   }
 
+  private struct ElementBox: @unchecked Sendable {
+    var element: AXUIElement?
+  }
+
   /// How long the payload or an app may take with one move, in seconds
   private static let timeout: CFTimeInterval = 0.1
   private static let queue = DispatchQueue(label: "local.noren.drag")
+  private static let axQueue = DispatchQueue(label: "local.noren.drag.ax")
 
   private let window: CGWindowID
   private let pid: pid_t
   private let state = Mutex(State())
   /// The payload's port, nil when it is not there; set on `queue` before any move
   private var port: CFMessagePort?
-  /// The window's Accessibility element; set on `queue` before any move
-  private var element: AXUIElement?
+  /// The window's Accessibility element, looked up off `queue` so slow AX never stalls `moveInDock`
+  private let elementBox = Mutex(ElementBox())
 
   init(window: CGWindowID, pid: pid_t) {
     self.window = window
     self.pid = pid
     Self.queue.async { [self] in
       port = CFMessagePortCreateRemote(nil, NOR_DOCK_PORT as CFString)
-      element = WindowElement.of(window, pid: pid, timeout: 0.1)
-      raise()
+    }
+    Self.axQueue.async { [self] in
+      let found = WindowElement.of(window, pid: pid, timeout: 0.1)
+      elementBox.withLock { $0.element = found }
+      if let found { Self.raise(found) }
     }
   }
 
@@ -350,7 +358,7 @@ nonisolated private final class Mover: @unchecked Sendable {
       state.latest = nil
       return point
     }) {
-      if !moveInDock(point), let element {
+      if !moveInDock(point), let element = elementBox.withLock({ $0.element }) {
         Accessibility.shared.move(element, of: pid, to: point)
       }
     }
@@ -368,8 +376,7 @@ nonisolated private final class Mover: @unchecked Sendable {
 
   /// Brings the window to the front of its app, which the press made active: the app's other
   /// windows stay behind it, and AeroSpace focuses it.
-  private func raise() {
-    guard let element else { return }
+  private static func raise(_ element: AXUIElement) {
     AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(element, kAXRaiseAction as CFString)
   }

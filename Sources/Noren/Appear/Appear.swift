@@ -138,6 +138,7 @@ final class Appear: Part {
   /// faded in, or at once.
   func show(_ window: CGWindowID, fade: Bool) {
     guard window != 0 else { return }
+    unchecked.remove(window)
     send(fade ? .reveal : .show, window)
     if let since = heldAt.removeValue(forKey: window) {
       log.notice("window \(window) held \(since.duration(to: .now), privacy: .public)")
@@ -149,6 +150,7 @@ final class Appear: Part {
   /// Has the Dock payload show the new window `window` at once, once it is where AeroSpace put it.
   func place(_ window: CGWindowID) {
     guard window != 0 else { return }
+    unchecked.remove(window)
     send(.place, window)
     uncovered(window, fade: false)
     if held[window] != nil { hold(window, for: .seconds(NOR_FADE)) }

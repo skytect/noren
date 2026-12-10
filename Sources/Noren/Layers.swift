@@ -24,8 +24,8 @@ final class Layers: Part {
 
   func handle(_ event: AeroSpaceEvent) {
     switch event {
-    // What a key does comes as its own events
-    case .modeChanged, .bindingTriggered: return
+    // What a key does comes as its own events; focus changes never alter tiled vs floating state
+    case .modeChanged, .bindingTriggered, .focusChanged: return
     default: break
     }
     looks.enqueue { [self] in await look() }
@@ -43,8 +43,9 @@ final class Layers: Part {
     let current = Set(windows.compactMap(\.nativeId).filter(skyLight.isBelow))
     let layers = WindowLayers(from: current, to: windows)
     guard !layers.isEmpty else { return }
-    _ = await DockPayload.send(.below, layers.below)
-    _ = await DockPayload.send(.normal, layers.normal)
+    async let sunk = DockPayload.send(.below, layers.below)
+    async let raised = DockPayload.send(.normal, layers.normal)
+    _ = await (sunk, raised)
     relayered()
   }
 }

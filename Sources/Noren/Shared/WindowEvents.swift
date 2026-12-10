@@ -26,6 +26,7 @@ enum WindowEvents {
   private static let reorder: UInt32 = 808
   private static let front: UInt32 = 1508
   private static var handlers: [(WindowEvent) -> Void] = []
+  private static var watchScheduled = false
 
   /// Calls `handler` for each notification from now on.
   static func observe(_ handler: @escaping (WindowEvent) -> Void) {
@@ -44,20 +45,26 @@ enum WindowEvents {
     watchWindowsOnScreen()
   }
 
-  /// Asks for the notifications about every app window on screen now, noren's own aside.
+  /// Asks for the notifications about every app window on screen now, noren's own aside,
+  /// coalesced to once per run loop turn so a focus/workspace burst runs it once after redraws.
   static func watchWindowsOnScreen() {
-    guard let skyLight = SkyLight.shared,
-      let windows = CGWindowListCopyWindowInfo(
-        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-    else { return }
-    let own = ProcessInfo.processInfo.processIdentifier
-    skyLight.requestNotifications(
-      for: windows.compactMap {
-        guard $0[kCGWindowLayer as String] as? Int == 0,
-          $0[kCGWindowOwnerPID as String] as? pid_t != own
-        else { return nil }
-        return $0[kCGWindowNumber as String] as? CGWindowID
-      })
+    guard !watchScheduled else { return }
+    watchScheduled = true
+    DispatchQueue.main.async {
+      watchScheduled = false
+      guard let skyLight = SkyLight.shared,
+        let windows = CGWindowListCopyWindowInfo(
+          [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+      else { return }
+      let own = ProcessInfo.processInfo.processIdentifier
+      skyLight.requestNotifications(
+        for: windows.compactMap {
+          guard $0[kCGWindowLayer as String] as? Int == 0,
+            $0[kCGWindowOwnerPID as String] as? pid_t != own
+          else { return nil }
+          return $0[kCGWindowNumber as String] as? CGWindowID
+        })
+    }
   }
 
   private static func deliver(_ number: UInt32, window: CGWindowID?) {

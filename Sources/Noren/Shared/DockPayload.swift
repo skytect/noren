@@ -3,10 +3,15 @@
 import CoreGraphics
 import Foundation
 import NorenPrivate
+import Synchronization
 
 enum DockPayload {
   /// How long noren waits to hand the payload a message, in seconds
   private nonisolated static let timeout: CFTimeInterval = 0.25
+  private nonisolated struct PortBox: @unchecked Sendable {
+    var port: CFMessagePort?
+  }
+  private nonisolated static let cached = Mutex(PortBox())
 
   /// Hands the payload `message` about `windows`; false when the payload is not in the Dock or
   /// did not take it. Off the main thread: sending may wait up to `timeout`.
@@ -24,10 +29,27 @@ enum DockPayload {
     await send(message, withUnsafeBytes(of: value) { Data($0) })
   }
 
+  private nonisolated static func remotePort() -> CFMessagePort? {
+    cached.withLock { box in
+      if let port = box.port, CFMessagePortIsValid(port) { return port }
+      let fresh = CFMessagePortCreateRemote(nil, NOR_DOCK_PORT as CFString)
+      box.port = fresh
+      return fresh
+    }
+  }
+
   @concurrent
   private nonisolated static func send(_ message: NORMessage, _ data: Data) async -> Bool {
-    guard let port = CFMessagePortCreateRemote(nil, NOR_DOCK_PORT as CFString) else { return false }
-    return CFMessagePortSendRequest(port, message.rawValue, data as CFData, timeout, 0, nil, nil)
+    guard let port = remotePort() else { return false }
+    if CFMessagePortSendRequest(port, message.rawValue, data as CFData, timeout, 0, nil, nil)
+      == kCFMessagePortSuccess
+    {
+      return true
+    }
+    // Dock may have restarted: drop cached port and retry once
+    cached.withLock { $0.port = nil }
+    guard let retry = remotePort() else { return false }
+    return CFMessagePortSendRequest(retry, message.rawValue, data as CFData, timeout, 0, nil, nil)
       == kCFMessagePortSuccess
   }
 }

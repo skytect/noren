@@ -267,7 +267,5 @@ final class Bar: Part {
     guard state != self.state else { return }
     self.state = state
     redraw()
-    // System Settings may have changed the wallpaper meanwhile, unannounced
-    showWallpapers()
   }
 }

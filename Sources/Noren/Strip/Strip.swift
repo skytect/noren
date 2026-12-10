@@ -95,8 +95,13 @@ final class Strip: Part {
       "step from \(strip.names[strip.focused], privacy: .public) among \(strip.names, privacy: .public) on monitor \(strip.monitorId) to \(workspace, privacy: .public)"
     )
     do {
-      if carrying { _ = try await aeroSpace.run(["move-node-to-workspace", workspace]) }
-      _ = try await aeroSpace.run(["workspace", workspace])
+      if carrying {
+        try await aeroSpace.run(all: [
+          ["move-node-to-workspace", workspace], ["workspace", workspace],
+        ])
+      } else {
+        _ = try await aeroSpace.run(["workspace", workspace])
+      }
     } catch {
       log.error(
         "could not step to workspace \(workspace, privacy: .public): \(error, privacy: .public)")
