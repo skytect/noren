@@ -2,7 +2,7 @@ diff --git a/Sources/AppBundle/focusCache.swift b/Sources/AppBundle/focusCache.s
 index 00b81b8..9897d18 100644
 --- a/Sources/AppBundle/focusCache.swift
 +++ b/Sources/AppBundle/focusCache.swift
-@@ -1,17 +1,74 @@
+@@ -1,17 +1,80 @@
  import Common
  
  @MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
@@ -22,8 +22,14 @@ index 00b81b8..9897d18 100644
 -        _ = nativeFocused?.focusWindow()
 +        let keyWorkspace = nativeFocused?.nodeWorkspace?.name
 +        let focusedWorkspace = globalFocus.workspace.name
++        // Same app reporting a window on a hidden workspace (e.g. Chromium/Yab snapping back to a
++        // corner-parked window on another workspace or `special` during a workspace switch)
++        let sameAppHidden = nativeFocused?.nodeWorkspace?.isVisible == false
++            && nativeFocused?.app.pid == globalFocus.windowOrNil?.app.pid
 +        // The previous key window is asked about only when it matters, as its app may be slow to answer
-+        if keyWorkspace != focusedWorkspace, norenIsKeyWindowPickedByMacos(
++        if keyWorkspace != focusedWorkspace, sameAppHidden {
++            isNativeFocusPickedByMacos = true
++        } else if keyWorkspace != focusedWorkspace, norenIsKeyWindowPickedByMacos(
 +            previous: try await previousKeyWindow(lastKnownNativeFocusedWindowId, cm),
 +            keyWorkspace: keyWorkspace,
 +            focusedWorkspace: focusedWorkspace,
