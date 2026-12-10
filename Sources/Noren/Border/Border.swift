@@ -12,21 +12,24 @@
 // window server says the window moved, resized, was raised, hidden (minimized, or its app hidden),
 // shown or closed (WindowEvents), and after any AeroSpace event. Those notifications come from the
 // window server itself, not the window's app, so they keep up with an app slow to answer
-// Accessibility, and none is missed for a change the app does not report. For a moment after each
-// of those, and while the mouse drags, the frame is followed every frame of the display too, in
-// case the notifications come too far apart to keep the ring on a window being dragged or resized,
-// and because the window server may report a window's new corners a moment after it moved.
+// Accessibility, and none is missed for a change the app does not report. They come for every step
+// of a window dragged by its title bar, by Drag or resized live, often several to a frame of the
+// display: the first is fitted at once, the rest at most once a frame, in step with the display
+// (a display link that runs only while they keep coming). Once they stop, the ring is fitted once
+// more a moment later (`cornersLag`): the window server may report a window's new corners a moment
+// after it moved.
 //
 // A new window the Dock payload holds hidden gets its ring only once it has faded in (Appear).
 //
 // The ring keeps out of the way of motion. Focus going to another window moves it there at once
 // (focus moves many times a day). A window the pointer drags or resizes is followed frame by
 // frame. A window moved any other way, as AeroSpace re-tiling it, glides there under the Dock
-// payload's cover (Dock/glide.m) while its frame is already the new one: the ring leaves at once
-// and fades back in, quickly, once the frame has held for as long as a glide takes
-// (NOR_GLIDE_RESPONSE), instead of jumping ahead of the window or trailing every step. So too on a
-// workspace switch, while the workspace's windows slide in. The ring is
-// drawn in a window covering its window's screen, so it moves on the GPU, not by resizing a
+// payload's cover (Dock/glide.m) while its frame is already the new one: the window server moves it
+// once, and the glide is the cover's transform, which it sends nothing about. So the ring leaves at
+// once and fades back in, quickly, once the frame has held for as long as a glide takes
+// (NOR_GLIDE_RESPONSE), instead of jumping ahead of the window or trailing every step: a timer, not
+// a look every frame. So too on a workspace switch, while the workspace's windows slide in. The ring
+// is drawn in a window covering its window's screen, so it moves on the GPU, not by resizing a
 // window.
 //
 // Each corner follows the window's own (CornerRadii works them out again each time the ring is
@@ -41,8 +44,9 @@ import NorenCore
 import NorenPrivate
 
 final class Border: Part {
-  /// How long the ring follows every frame after something moved the window, or may have
-  private static let followAfterEvent: TimeInterval = 0.5
+  /// How long after the last notification the ring is fitted once more, for corners the window
+  /// server reports late
+  private static let cornersLag: TimeInterval = 0.5
   /// How long a window's frame must hold, after a move the pointer did not make, before the ring
   /// comes back over it: as long as the payload's glide takes
   private static let settle: TimeInterval = NOR_GLIDE_RESPONSE
@@ -60,10 +64,14 @@ final class Border: Part {
   private let ring: Ring
   /// The focused window, nil when none is or it fills its monitor
   private var target: CGWindowID?
-  /// Calls on every frame of the ring's screen while the ring follows the window closely, nil
-  /// otherwise: in step with the display, at its rate (120 Hz on ProMotion), so the ring keeps up
+  /// Calls on every frame of the ring's screen while notifications keep coming, paused otherwise
   private var frames: CADisplayLink?
-  private var followUntil = Date.distantPast
+  /// When the next notification is fitted: at once, or on the next frame
+  private var pacing = FramePacing()
+  /// Fits the ring once the window has held still for `settle`
+  private var settleCheck: Timer?
+  /// Fits the ring `cornersLag` after the notifications stop
+  private var cornersCheck: Timer?
   /// The focused window's frame at the last fit, to tell when it moves
   private var lastFrame: CGRect?
   /// When the focused window last moved without the pointer moving it
@@ -89,7 +97,7 @@ final class Border: Part {
     WindowEvents.observe { [unowned self] event in
       switch event {
       case .changed(let window), .reordered(let window):
-        if window == target { follow() }
+        if window == target { wake() }
       case .frontChanged: break
       }
     }
@@ -100,10 +108,6 @@ final class Border: Part {
       ) { [unowned self] _ in
         MainActor.assumeIsolated { applyColors() }
       }
-    }
-    // A window dragged or resized may tell Accessibility only when the drag ends
-    NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [unowned self] _ in
-      follow()
     }
     NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -119,6 +123,7 @@ final class Border: Part {
       if glides {
         movedAt = Date()
         ring.leave()
+        wake()
       }
     // Focus reads the focused window and tells
     case .connected, .focusChanged, .bindingTriggered: break
@@ -126,25 +131,23 @@ final class Border: Part {
     }
   }
 
-  /// Looks at the focused window again now, and follows it closely for a moment: AeroSpace is
-  /// moving windows about, or a window the ring left alone may have appeared.
+  /// Fits the ring to the focused window: at once, or on the display's next frame if it was
+  /// fitted since the last one. Something moved the window or may have, or a window the ring left
+  /// alone may have appeared.
   func wake() {
-    followUntil = Date(timeIntervalSinceNow: Self.followAfterEvent)
-    tick()
+    guard pacing.notified() else { return }
+    fit()
+    if frames == nil {
+      frames = ring.displayLink { [unowned self] in tick() }
+    }
+    frames?.isPaused = false
   }
 
-  /// Follows the window every frame for a moment, a window the pointer moves, without fitting the
-  /// ring now if it already is. Called by Drag for each move of a window it drags: it takes those
-  /// mouse events from every other app, the global monitor below included.
+  /// Fits the ring for a move of the window by the pointer. Called by Drag for each move of a
+  /// window it drags: it takes those mouse events from every other app.
   func dragged() {
     draggedUntil = Date(timeIntervalSinceNow: Self.dragMoveHold)
-    follow()
-  }
-
-  /// Follows the window every frame for a moment, without fitting the ring now if it already is.
-  func follow() {
-    followUntil = Date(timeIntervalSinceNow: Self.followAfterEvent)
-    if frames == nil { tick() }
+    wake()
   }
 
   private func applyColors() {
@@ -162,15 +165,15 @@ final class Border: Part {
     wake()
   }
 
-  /// Fits the ring, and keeps doing so every frame until the moment of following is over.
+  /// A frame of the display: fits the ring if a notification waits, and pauses after a frame with
+  /// no fit, leaving the late look at the corners to `cornersCheck`.
   private func tick() {
-    fit()
-    let following = followUntil.timeIntervalSinceNow > 0
-    if following, frames == nil {
-      frames = ring.displayLink { [unowned self] in tick() }
-    } else if !following {
-      frames?.invalidate()
-      frames = nil
+    switch pacing.frame() {
+    case .redraw: fit()
+    case .idle: break
+    case .stop:
+      frames?.isPaused = true
+      cornersCheck = Self.timer(cornersCheck, after: Self.cornersLag) { [unowned self] in fit() }
     }
   }
 
@@ -190,16 +193,29 @@ final class Border: Part {
     if moved, !byPointer, glides {
       movedAt = now
       ring.leave()
-      // Followed until it holds still
-      followUntil = max(followUntil, now.addingTimeInterval(Self.followAfterEvent))
+    }
+    let held = now.timeIntervalSince(movedAt)
+    if ring.isAway, !byPointer, held < Self.settle {
+      settleCheck = Self.timer(settleCheck, after: Self.settle - held) { [unowned self] in fit() }
       return
     }
-    if ring.isAway, !byPointer, now.timeIntervalSince(movedAt) < Self.settle { return }
     // Asked each time, not only when the frame changes: the window server may report an app's new
     // corners a moment after its window has moved
     ring.show(
       frame: frame, corners: CornerRadii.of(target, frame: frame),
       below: SkyLight.shared?.isBelow(target) ?? false)
+  }
+
+  /// A timer on the main run loop calling `action` once `delay` from now, replacing `previous`.
+  private static func timer(
+    _ previous: Timer?, after delay: TimeInterval, _ action: @escaping @MainActor () -> Void
+  ) -> Timer {
+    previous?.invalidate()
+    let timer = Timer(timeInterval: delay, repeats: false) { _ in
+      MainActor.assumeIsolated { action() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    return timer
   }
 
   /// Whether an edge of `a` and `b` is more than `moveSlack` apart
