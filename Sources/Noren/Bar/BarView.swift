@@ -31,7 +31,7 @@ final class BarView: NSView {
   private unowned let bar: Bar
   /// The workspace chips as drawn, for clicks.
   private var chips: [(rect: NSRect, workspace: String)] = []
-  /// The clock, the status items, the menu bar button and the focused app as drawn.
+  /// The clock, the status items and the focused app as drawn.
   private var targets: [(rect: NSRect, action: () -> Void)] = []
   /// The trackpad swipe under way: how far its fingers have moved, and whether it has stepped.
   private var scrolled: CGFloat = 0
@@ -171,8 +171,8 @@ final class BarView: NSView {
       label, x: chip.minX + ChipLayout.padding, maxWidth: labelWidth, height: bounds.height)
   }
 
-  /// Draws, from the right edge, the clock, the status items, then the focused window; and the
-  /// menu bar button at the right zone's left end.
+  /// Draws, from the right edge, the clock, the status items, then the focused window, whose click
+  /// shows the menu bar.
   private func drawRight(in right: NSRect, _ inks: Inks) {
     targets = []
     let height = bounds.height
@@ -214,18 +214,7 @@ final class BarView: NSView {
       }
       gap = Self.statusGap
     }
-    // The menu bar button, at the right zone's left end; the app may also be clicked
-    var leftLimit = right.minX + Self.edgeInset
-    if let menuBar = Self.symbol("menubar.arrow.down.rectangle", level: nil, ink: inks.text) {
-      Self.drawWithShadow(inks.shadow) {
-        menuBar.draw(
-          in: NSRect(
-            x: leftLimit, y: ((height - menuBar.size.height) / 2).rounded(),
-            width: menuBar.size.width, height: menuBar.size.height))
-      }
-      addTarget(from: leftLimit, width: menuBar.size.width) { [unowned bar] in bar.uncover(true) }
-      leftLimit += menuBar.size.width + Self.titleGap
-    }
+    let leftLimit = right.minX + Self.edgeInset
     guard let state = bar.state, state.focusedScreen == index, let focused = state.focused,
       !focused.name.isEmpty
     else { return }
