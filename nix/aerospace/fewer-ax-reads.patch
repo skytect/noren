@@ -103,12 +103,14 @@ diff --git a/Sources/AppBundle/tree/MacApp.swift b/Sources/AppBundle/tree/MacApp
 index d8781a8..d9e8e90 100644
 --- a/Sources/AppBundle/tree/MacApp.swift
 +++ b/Sources/AppBundle/tree/MacApp.swift
-@@ -20,6 +20,8 @@ final class MacApp: AbstractApp {
+@@ -20,6 +20,10 @@ final class MacApp: AbstractApp {
      private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
      private var windowsCount = 0
      var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
 +    /// noren: the window the app last told it focuses (FocusedWindowReading.lastTold)
 +    @MainActor var lastToldFocusedNativeWindowId: UInt32? = nil
++    @MainActor private var setFramePending: [OpaqueWindowId: (seq: UInt64, topLeft: Point?, size: CGSize?)] = [:]
++    @MainActor private var setFrameSeq: UInt64 = 0
      private var thread: Thread?
      private var setFrameJobs: [OpaqueWindowId: RunLoopJob] = [:]
      // Never pruned: while the screen is locked, AX reports windows as gone, and closedWindowsCache matches
@@ -140,7 +142,7 @@ index d8781a8..d9e8e90 100644
          guard let nativeWindowId else { return nil }
          return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
      }
-@@ -212,13 +219,26 @@ final class MacApp: AbstractApp {
+@@ -212,13 +221,42 @@ final class MacApp: AbstractApp {
          }
      }
  
@@ -148,7 +150,13 @@ index d8781a8..d9e8e90 100644
 +    /// Returns whether the app was asked
 +    @MainActor @discardableResult
 +    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) -> Bool {
++        // noren: keep an already in-flight move to the exact same frame instead of cancelling and
++        // restarting it when a follow-up refresh lays out the same workspace milliseconds later
++        if let pending = setFramePending[windowId],
++           pending.topLeft == topLeft, pending.size == size
++        { return false }
          setFrameJobs.removeValue(forKey: windowId)?.cancel()
++        setFramePending.removeValue(forKey: windowId)
 +        // noren: a window the window server already shows at that frame is not asked to take it again;
 +        // every layout set every window's frame, mostly the one it had, and an app slow to answer
 +        // Accessibility held up its other requests for a second or more a window
@@ -159,7 +167,18 @@ index d8781a8..d9e8e90 100644
 +        if let nativeWindowId = windowIdMapping.forward[windowId] {
 +            MacApp.windowServerFrameBatch?.removeValue(forKey: nativeWindowId)
 +        }
-         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
++        setFrameSeq &+= 1
++        let seq = setFrameSeq
++        setFramePending[windowId] = (seq, topLeft, size)
+-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
++        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, pid] window, job in
++            defer {
++                Task.startUnstructured { @MainActor in
++                    if let app = MacApp.allAppsMap[pid], app.setFramePending[windowId]?.seq == seq {
++                        app.setFramePending.removeValue(forKey: windowId)
++                    }
++                }
++            }
              try disableAnimations(app: axApp.threadGuarded, job) {
                  try setFrame(window, topLeft, size, job)
              }

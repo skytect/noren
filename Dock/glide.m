@@ -203,6 +203,8 @@ static mach_timebase_info_data_t gTimebase;
 static BOOL gMotion = YES;
 // The glides under way, by window id
 static NSMutableDictionary<NSNumber *, NORGlide *> *gGlides;
+// Finished glides whose cover is still lingering for kCoverLinger, by window id
+static NSMutableDictionary<NSNumber *, NORGlide *> *gLingering;
 // The frame each window on screen was last given, by window id
 static NSDictionary<NSNumber *, NSValue *> *gTargets;
 // The latest capture of each window, by window id, and the ids from least to most recent
@@ -467,6 +469,8 @@ void NORDrawnWindowRelease(uint32_t drawn, CGContextRef context) {
 // Takes `glide`'s cover away, if it is still up; stashes it on the window's NORShot for reuse
 // instead of destroying and reallocating its SkyLight backing store on the next switch
 static void ReleaseCover(NORGlide *glide) {
+  NSNumber *key = @(glide->window);
+  if (gLingering[key] == glide) [gLingering removeObjectForKey:key];
   if (!glide->cover) return;
   // Out of its window's group first
   CFTypeRef out = gTransactionCreate(gConnection);
@@ -530,6 +534,7 @@ static void Finish(NORGlide *glide) {
     return;
   }
   uint32_t window = glide->window;
+  gLingering[@(window)] = glide;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCoverLinger * NSEC_PER_SEC)), gQueue,
                  ^{
                    ReleaseCover(glide);
@@ -941,6 +946,16 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     planned[i].speed = speed;
   }
 
+  // Release any lingering covers for windows about to move (or on a panning display) so an old
+  // workspace's cover never sits frozen on top of the next workspace, and so Cover() can reuse it
+  for (size_t i = 0; i < captures; i++) {
+    NORGlide *lingering = gLingering[@(planned[i].window)];
+    if (lingering) ReleaseCover(lingering);
+  }
+  for (NORGlide *lingering in gLingering.allValues) {
+    if ([panning containsObject:@(lingering->display)]) ReleaseCover(lingering);
+  }
+
   // A capture takes tens of milliseconds for a large window: capture in parallel, then create
   // covers serially on gQueue (gConnection / SLSNewWindow is not thread-safe)
   CGImageRef *images = calloc(MAX(captures, 1), sizeof(CGImageRef));
@@ -1166,6 +1181,7 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gQueue = queue;
   mach_timebase_info(&gTimebase);
   gGlides = [NSMutableDictionary dictionary];
+  gLingering = [NSMutableDictionary dictionary];
   gTargets = @{};
   gShots = [NSMutableDictionary dictionary];
   gShotOrder = [NSMutableArray array];
