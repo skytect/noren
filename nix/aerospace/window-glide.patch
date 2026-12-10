@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000..a9a1c63
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenGlide.swift
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,137 @@
 +import AppKit
 +import Common
 +
@@ -46,6 +46,7 @@ index 0000000..a9a1c63
 +    /// covers to be up
 +    private static let sendTimeout: CFTimeInterval = 0.05
 +    private static let replyTimeout: CFTimeInterval = 0.25
++    private static var remotePort: CFMessagePort?
 +
 +    private typealias Frame = (window: Window, topLeft: Point?, size: CGSize?, kind: Kind)
 +
@@ -112,6 +113,12 @@ index 0000000..a9a1c63
 +        return workspace > previous ? 1 : -1
 +    }
 +
++    private static func payloadPort() -> CFMessagePort? {
++        if let cached = remotePort, CFMessagePortIsValid(cached) { return cached }
++        remotePort = CFMessagePortCreateRemote(nil, port)
++        return remotePort
++    }
++
 +    /// The payload's data: a NORFrame for each window, its size 0 by 0 when it keeps its own
 +    private static func tellPayload(_ gathered: [Frame], direction: Int16) {
 +        var data = Data()
@@ -131,11 +138,19 @@ index 0000000..a9a1c63
 +                withUnsafeBytes(of: Double(value)) { data.append(contentsOf: $0) }
 +            }
 +        }
-+        guard !data.isEmpty, let remote = CFMessagePortCreateRemote(nil, port) else { return }
++        guard !data.isEmpty, let remote = payloadPort() else { return }
 +        var reply: Unmanaged<CFData>?
-+        _ = CFMessagePortSendRequest(
++        let status = CFMessagePortSendRequest(
 +            remote, layoutMessage, data as CFData, sendTimeout, replyTimeout,
 +            CFRunLoopMode.defaultMode.rawValue, &reply)
++        if status != kCFMessagePortSuccess {
++            remotePort = nil
++            if let fresh = payloadPort() {
++                _ = CFMessagePortSendRequest(
++                    fresh, layoutMessage, data as CFData, sendTimeout, replyTimeout,
++                    CFRunLoopMode.defaultMode.rawValue, &reply)
++            }
++        }
 +        reply?.release()
 +    }
 +}

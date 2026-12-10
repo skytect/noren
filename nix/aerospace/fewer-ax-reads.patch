@@ -50,6 +50,16 @@ index 6f276c4..eb018d8 100644
  enum OptimalHideCorner {
      case bottomLeftCorner, bottomRightCorner
  }
+@@ -161,6 +171,9 @@ private func layoutWorkspaces() async throws {
+         }
+         return
+     }
++    // noren: one WindowServer query for every window's frame in this layout pass
++    MacApp.beginWindowServerFrameBatch()
++    defer { MacApp.endWindowServerFrameBatch() }
+     let monitors = globalUnsortedMonitorInfos
+     var monitorToOptimalHideCorner: [Point: OptimalHideCorner] = [:]
+     for monitor in monitors {
 diff --git a/Sources/AppBundle/mouse/mouse.swift b/Sources/AppBundle/mouse/mouse.swift
 index 040f542..5e4548c 100644
 --- a/Sources/AppBundle/mouse/mouse.swift
@@ -130,13 +140,13 @@ index d8781a8..d9e8e90 100644
          guard let nativeWindowId else { return nil }
          return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
      }
-@@ -212,13 +219,23 @@ final class MacApp: AbstractApp {
+@@ -212,13 +219,26 @@ final class MacApp: AbstractApp {
          }
      }
  
 -    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
 +    /// Returns whether the app was asked
-+    @discardableResult
++    @MainActor @discardableResult
 +    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) -> Bool {
          setFrameJobs.removeValue(forKey: windowId)?.cancel()
 +        // noren: a window the window server already shows at that frame is not asked to take it again;
@@ -146,6 +156,9 @@ index d8781a8..d9e8e90 100644
 +           topLeft.map({ abs(frame.minX - $0.x) < 0.5 && abs(frame.minY - $0.y) < 0.5 }) ?? true,
 +           size.map({ abs(frame.width - $0.width) < 0.5 && abs(frame.height - $0.height) < 0.5 }) ?? true
 +        { return false }
++        if let nativeWindowId = windowIdMapping.forward[windowId] {
++            MacApp.windowServerFrameBatch?.removeValue(forKey: nativeWindowId)
++        }
          setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
              try disableAnimations(app: axApp.threadGuarded, job) {
                  try setFrame(window, topLeft, size, job)
@@ -155,14 +168,42 @@ index d8781a8..d9e8e90 100644
      }
  
      func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
-@@ -236,6 +253,15 @@ final class MacApp: AbstractApp {
+@@ -236,6 +257,43 @@ final class MacApp: AbstractApp {
          }
      }
  
++    @MainActor private static var windowServerFrameBatch: [UInt32: CGRect]? = nil
++    @MainActor private static var windowServerFrameBatchDepth = 0
++
++    /// noren: snapshots every window's WindowServer bounds once for a layout pass so setAxFrame
++    /// does not issue one CGWindowListCopyWindowInfo IPC per window on the main thread
++    @MainActor static func beginWindowServerFrameBatch() {
++        windowServerFrameBatchDepth += 1
++        if windowServerFrameBatchDepth > 1 { return }
++        var frames: [UInt32: CGRect] = [:]
++        if let list = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[CFString: Any]] {
++            frames.reserveCapacity(list.count)
++            for info in list {
++                guard let id = (info[kCGWindowNumber] as? NSNumber)?.uint32Value,
++                      let bounds = info[kCGWindowBounds],
++                      let rect = CGRect(dictionaryRepresentation: bounds as! CFDictionary)
++                else { continue }
++                frames[id] = rect
++            }
++        }
++        windowServerFrameBatch = frames
++    }
++
++    @MainActor static func endWindowServerFrameBatch() {
++        windowServerFrameBatchDepth -= 1
++        if windowServerFrameBatchDepth == 0 { windowServerFrameBatch = nil }
++    }
++
 +    /// noren: the window's frame as the window server has it, in the coordinates Accessibility uses
-+    func windowServerFrame(_ windowId: OpaqueWindowId) -> CGRect? {
-+        guard let nativeWindowId = windowIdMapping.forward[windowId],
-+              let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, nativeWindowId) as? [[CFString: Any]])?.first,
++    @MainActor func windowServerFrame(_ windowId: OpaqueWindowId) -> CGRect? {
++        guard let nativeWindowId = windowIdMapping.forward[windowId] else { return nil }
++        if let batch = MacApp.windowServerFrameBatch { return batch[nativeWindowId] }
++        guard let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, nativeWindowId) as? [[CFString: Any]])?.first,
 +              let bounds = info[kCGWindowBounds]
 +        else { return nil }
 +        return CGRect(dictionaryRepresentation: bounds as! CFDictionary)

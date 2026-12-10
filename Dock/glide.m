@@ -94,6 +94,7 @@ typedef CGError (*SLSSetWindowEventShapeFunction)(int, uint32_t, CFTypeRef);
 typedef CGError (*SLSSetWindowTagsFunction)(int, uint32_t, uint64_t *, int);
 typedef CGError (*SLSSetWindowOpacityFunction)(int, uint32_t, bool);
 typedef CGError (*SLSSetWindowResolutionFunction)(int, uint32_t, double);
+typedef CGError (*SLSSetWindowColorSpaceFunction)(int, uint32_t, CGColorSpaceRef);
 typedef CGError (*SLSSetWindowLevelFunction)(int, uint32_t, int);
 typedef CGContextRef (*SLWindowContextCreateFunction)(int, uint32_t, CFDictionaryRef);
 typedef CFTypeRef (*SLSTransactionCreateFunction)(int);
@@ -118,6 +119,7 @@ static SLSSetWindowEventShapeFunction gSetEventShape;
 static SLSSetWindowTagsFunction gSetTags;
 static SLSSetWindowOpacityFunction gSetOpacity;
 static SLSSetWindowResolutionFunction gSetResolution;
+static SLSSetWindowColorSpaceFunction gSetColorSpace;
 static SLSSetWindowLevelFunction gSetLevel;
 static SLSSetWindowLevelFunction gSetSubLevel;
 static SLWindowContextCreateFunction gContextCreate;
@@ -150,6 +152,10 @@ static SLSSetWindowClipShapeFunction gSetClip;
   CGRect start;       // a live one: where its pan starts
   BOOL closing;       // its window is gone, and the cover fades out where it was
   CGSize closedAt;    // a closing one: the size it showed as its window went
+  double resolution;  // the cover's backing resolution
+  CGColorSpaceRef colorSpace;  // the cover's backing color space, matching its captured image
+  CGSize drawnSize;   // the image size drawn at the cover's top-left
+  uint64_t shotSeq;   // NORShot seq drawn in cover, or 0
   uint64_t aimedAt;   // mach time
 }
 @end
@@ -157,22 +163,34 @@ static SLSSetWindowClipShapeFunction gSetClip;
 @implementation NORGlide
 - (void)dealloc {
   if (context) CGContextRelease(context);
+  if (colorSpace) CGColorSpaceRelease(colorSpace);
 }
 @end
 
-// A window's latest capture
+// A window's latest capture, and its stashed cover window (ordered out) for reuse across switches
 @interface NORShot : NSObject {
  @public
   CGImageRef image;
-  CGRect frame;  // the window's frame when taken
-  CGRect given;  // the frame AeroSpace had given it then
-  BOOL current;  // of the window where it still is: AeroSpace has given it no other frame since
+  CGRect frame;            // the window's frame when taken
+  CGRect given;            // the frame AeroSpace had given it then
+  BOOL current;            // of the window where it still is: AeroSpace has given it no other frame since
+  uint64_t seq;            // monotonic id for matching a stashed cover's drawn image
+  uint32_t cover;          // stashed SkyLight cover window (0 when none or lent to an active glide)
+  CGContextRef context;    // context for `cover`
+  CGRect coverHome;        // `cover`'s home frame
+  CGSize coverClipped;     // `cover`'s current clip size
+  double coverResolution;  // `cover`'s backing resolution
+  CGColorSpaceRef coverColorSpace;  // `cover`'s backing color space
+  CGSize coverDrawnSize;   // image size currently drawn in `cover`
+  BOOL coverDrawn;         // YES when `cover` already holds `image` at `coverDrawnSize`
 }
 @end
 
 @implementation NORShot
 - (void)dealloc {
   CGImageRelease(image);
+  if (coverColorSpace) CGColorSpaceRelease(coverColorSpace);
+  if (cover) NORDrawnWindowRelease(cover, context);
 }
 @end
 
@@ -187,6 +205,7 @@ static NSDictionary<NSNumber *, NSValue *> *gTargets;
 // The latest capture of each window, by window id, and the ids from least to most recent
 static NSMutableDictionary<NSNumber *, NORShot *> *gShots;
 static NSMutableArray<NSNumber *> *gShotOrder;
+static uint64_t gShotSeq;
 static dispatch_source_t gTicker;
 static uint64_t gLastTick;
 
@@ -202,6 +221,7 @@ static BOOL Close(CGRect a, CGRect b) {
 // Keeps `image` of `window`, taken at `frame`; `current` when the window stays there
 static void KeepShot(uint32_t window, CGImageRef image, CGRect frame, BOOL current) {
   NSNumber *key = @(window);
+  NORShot *previous = gShots[key];
   [gShotOrder removeObject:key];
   [gShotOrder addObject:key];
   NORShot *shot = [NORShot new];
@@ -210,6 +230,21 @@ static void KeepShot(uint32_t window, CGImageRef image, CGRect frame, BOOL curre
   NSValue *given = gTargets[key];
   shot->given = given ? given.rectValue : CGRectNull;
   shot->current = current && given;
+  shot->seq = ++gShotSeq;
+  // Preserve any stashed cover window so the next glide reuses its backing store
+  if (previous && previous->cover) {
+    shot->cover = previous->cover;
+    shot->context = previous->context;
+    shot->coverHome = previous->coverHome;
+    shot->coverClipped = previous->coverClipped;
+    shot->coverResolution = previous->coverResolution;
+    shot->coverColorSpace = previous->coverColorSpace;
+    shot->coverDrawnSize = previous->coverDrawnSize;
+    shot->coverDrawn = NO;
+    previous->cover = 0;
+    previous->context = NULL;
+    previous->coverColorSpace = NULL;
+  }
   gShots[key] = shot;
   while (gShotOrder.count > kShotsKept) {
     [gShots removeObjectForKey:gShotOrder[0]];
@@ -364,8 +399,8 @@ static BOOL Pan(CGDirectDisplayID display, double *offset, double *speed) {
   return NO;
 }
 
-uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int subLevel,
-                              CGContextRef *context) {
+static uint32_t CreateDrawnWindow(CGRect frame, double resolution, int level, int subLevel,
+                                  CGColorSpaceRef colorSpace, CGContextRef *context) {
   CFTypeRef region = NULL;
   if (gNewRegion(&frame, &region) != kCGErrorSuccess || !region) return 0;
   CFTypeRef empty = gEmptyRegion();
@@ -386,6 +421,9 @@ uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int su
   gSetTags(gConnection, drawn, &noShadow, 64);
   gSetOpacity(gConnection, drawn, false);
   gSetResolution(gConnection, drawn, resolution);
+  // Match the captured image's display ICC color space so CGContextDrawImage blits without a
+  // 16-bit CPU color-space conversion on every pixel
+  if (gSetColorSpace && colorSpace) gSetColorSpace(gConnection, drawn, colorSpace);
   gSetLevel(gConnection, drawn, level);
   gSetSubLevel(gConnection, drawn, subLevel);
   *context = gContextCreate(gConnection, drawn, NULL);
@@ -394,6 +432,11 @@ uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int su
     return 0;
   }
   return drawn;
+}
+
+uint32_t NORDrawnWindowCreate(CGRect frame, double resolution, int level, int subLevel,
+                              CGContextRef *context) {
+  return CreateDrawnWindow(frame, resolution, level, subLevel, NULL, context);
 }
 
 void NORDrawnWindowOrderUnder(uint32_t drawn, uint32_t window) {
@@ -418,15 +461,33 @@ void NORDrawnWindowRelease(uint32_t drawn, CGContextRef context) {
   gReleaseWindow(gConnection, drawn);
 }
 
-// Takes `glide`'s cover away, if it is still up
+// Takes `glide`'s cover away, if it is still up; stashes it on the window's NORShot for reuse
+// instead of destroying and reallocating its SkyLight backing store on the next switch
 static void ReleaseCover(NORGlide *glide) {
   if (!glide->cover) return;
-  // Out of its window's group first, then out and let go
+  // Out of its window's group first
   CFTypeRef out = gTransactionCreate(gConnection);
   if (out) {
     gOrderGroup(out, glide->cover, 0, glide->window);
     gCommit(out, 0);
     CFRelease(out);
+  }
+  NORShot *shot = !glide->closing ? gShots[@(glide->window)] : nil;
+  if (shot && !shot->cover) {
+    gOrderWindow(gConnection, glide->cover, 0, 0);
+    shot->cover = glide->cover;
+    shot->context = glide->context;
+    shot->coverHome = glide->home;
+    shot->coverClipped = glide->clipped;
+    shot->coverResolution = glide->resolution;
+    if (shot->coverColorSpace) CGColorSpaceRelease(shot->coverColorSpace);
+    shot->coverColorSpace = glide->colorSpace;
+    shot->coverDrawnSize = glide->drawnSize;
+    shot->coverDrawn = (glide->shotSeq != 0 && glide->shotSeq == shot->seq);
+    glide->cover = 0;
+    glide->context = NULL;
+    glide->colorSpace = NULL;
+    return;
   }
   NORDrawnWindowRelease(glide->cover, glide->context);
   glide->cover = 0;
@@ -503,32 +564,82 @@ static void FillEdge(CGContextRef context, CGImageRef image, CGRect area) {
 }
 
 // A cover for `window`, at `frame`, showing `image`, at the window's level, large enough to show
-// it at `reach` too without stretching it; nil when the window server makes none
-static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize reach) {
+// it at `reach` too without stretching it; nil when the window server makes none. Reuses the
+// window's stashed cover from `gShots` when it fits, skipping backing-store creation and (when
+// `shotSeq` matches the already-drawn image) skipping `CGContextDrawImage` altogether.
+static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize reach,
+                       uint64_t shotSeq) {
   int level = 0;
   gGetLevel(gConnection, window, &level);
+  int subLevel = gGetSubLevel(gConnection, window);
+  double resolution = (double)CGImageGetWidth(image) / frame.size.width;
+  CGColorSpaceRef colorSpace = CGImageGetColorSpace(image);
   CGRect home = {frame.origin, {MAX(frame.size.width, reach.width),
                                 MAX(frame.size.height, reach.height)}};
+  uint32_t cover = 0;
   CGContextRef context = NULL;
-  uint32_t cover =
-      NORDrawnWindowCreate(home, (double)CGImageGetWidth(image) / frame.size.width, level,
-                           gGetSubLevel(gConnection, window), &context);
-  if (!cover) return nil;
-  CGRect local = {CGPointZero, home.size};
-  CGContextClearRect(context, local);
-  if (!CGSizeEqualToSize(home.size, frame.size)) FillEdge(context, image, local);
-  // At the top-left: the context's y grows up
-  CGContextDrawImage(context,
-                     CGRectMake(0, home.size.height - frame.size.height, frame.size.width,
-                                frame.size.height),
-                     image);
-  CGContextFlush(context);
+  CGColorSpaceRef coverColorSpace = NULL;
+  CGSize clipped = CGSizeZero;
+  BOOL alreadyDrawn = NO;
+  NORShot *shot = gShots[@(window)];
+  if (shot && shot->cover) {
+    BOOL sameColorSpace =
+        (!colorSpace && !shot->coverColorSpace) ||
+        (colorSpace && shot->coverColorSpace && CFEqual(shot->coverColorSpace, colorSpace));
+    if (sameColorSpace && fabs(shot->coverResolution - resolution) < 0.01 &&
+        shot->coverHome.size.width >= home.size.width &&
+        shot->coverHome.size.height >= home.size.height) {
+      cover = shot->cover;
+      context = shot->context;
+      coverColorSpace = shot->coverColorSpace;
+      home = shot->coverHome;
+      clipped = shot->coverClipped;
+      alreadyDrawn = shot->coverDrawn && shotSeq != 0 && shotSeq == shot->seq &&
+                     CGSizeEqualToSize(shot->coverDrawnSize, frame.size);
+      shot->cover = 0;
+      shot->context = NULL;
+      shot->coverColorSpace = NULL;
+      shot->coverDrawn = NO;
+      gSetLevel(gConnection, cover, level);
+      gSetSubLevel(gConnection, cover, subLevel);
+    } else {
+      NORDrawnWindowRelease(shot->cover, shot->context);
+      if (shot->coverColorSpace) CGColorSpaceRelease(shot->coverColorSpace);
+      shot->cover = 0;
+      shot->context = NULL;
+      shot->coverColorSpace = NULL;
+      shot->coverDrawn = NO;
+    }
+  }
+  if (!cover) {
+    cover = CreateDrawnWindow(home, resolution, level, subLevel, colorSpace, &context);
+    if (!cover) return nil;
+    coverColorSpace = colorSpace ? CGColorSpaceRetain(colorSpace) : NULL;
+  }
+  if (!alreadyDrawn) {
+    CGRect local = {CGPointZero, home.size};
+    if (!CGSizeEqualToSize(home.size, frame.size)) {
+      CGContextClearRect(context, local);
+      FillEdge(context, image, local);
+    }
+    // At the top-left: the context's y grows up
+    CGContextDrawImage(context,
+                       CGRectMake(0, home.size.height - frame.size.height, frame.size.width,
+                                  frame.size.height),
+                       image);
+    CGContextFlush(context);
+  }
 
   NORGlide *glide = [NORGlide new];
   glide->window = window;
   glide->cover = cover;
   glide->context = context;
   glide->home = home;
+  glide->clipped = clipped;
+  glide->resolution = resolution;
+  glide->colorSpace = coverColorSpace;
+  glide->drawnSize = frame.size;
+  glide->shotSeq = shotSeq;
   Clip(glide, frame.size);
   glide->now[0] = frame.origin.x;
   glide->now[1] = frame.origin.y;
@@ -852,7 +963,9 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
         // Of where the window was: it is moving
         KeepShot(planned[i].window, images[i], planned[i].from, NO);
       }
-      glide = Cover(planned[i].window, planned[i].from, images[i], planned[i].to.size);
+      NORShot *shot = gShots[key];
+      glide = Cover(planned[i].window, planned[i].from, images[i], planned[i].to.size,
+                    shot ? shot->seq : 0);
       CGImageRelease(images[i]);
     }
     if (!glide) {
@@ -880,7 +993,12 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     }
   }
   for (NORGlide *glide in started) {
-    if (!glide->live) gOrderGroup(transaction, glide->cover, 1, glide->window);
+    if (!glide->live) {
+      CGRect initial = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
+      gSetTransform(transaction, glide->cover, 0, 0, Cropping(glide, initial.size, initial));
+      gSetSystemAlpha(transaction, glide->cover, 1);
+      gOrderGroup(transaction, glide->cover, 1, glide->window);
+    }
     gSetSystemAlpha(transaction, glide->window, 0);
   }
   gCommit(transaction, 0);
@@ -940,7 +1058,7 @@ void NORGlideClose(uint32_t window) {
   }
   // Its capture, if that is of it where it was, on screen
   if (!Moves() || !shot || !shot->current || !OnScreen(shot->frame)) return;
-  glide = Cover(window, shot->frame, shot->image, shot->frame.size);
+  glide = Cover(window, shot->frame, shot->image, shot->frame.size, 0);
   if (!glide) return;
   gGlides[key] = glide;
   // In front of its level: the window it stood for, mostly the focused one, is gone
@@ -1017,6 +1135,7 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gSetTags = dlsym(skyLight, "SLSSetWindowTags");
   gSetOpacity = dlsym(skyLight, "SLSSetWindowOpacity");
   gSetResolution = dlsym(skyLight, "SLSSetWindowResolution");
+  gSetColorSpace = dlsym(skyLight, "SLSSetWindowColorSpace");
   gSetLevel = dlsym(skyLight, "SLSSetWindowLevel");
   gSetSubLevel = dlsym(skyLight, "SLSSetWindowSubLevel");
   gContextCreate = dlsym(skyLight, "SLWindowContextCreate");
