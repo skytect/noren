@@ -307,7 +307,9 @@ static void Move(NORMove move) {
 // normal one; the windows it owns stay at the normal sublevel. Runs on gQueue.
 static void SetLayer(uint32_t window, BOOL below) {
   int normal = CGWindowLevelForKey(kCGNormalWindowLevelKey);
-  gSetSubLevel(gConnection, window, below ? CGWindowLevelForKey(kCGBackstopMenuLevelKey) : normal);
+  int subLevel = below ? CGWindowLevelForKey(kCGBackstopMenuLevelKey) : normal;
+  gSetSubLevel(gConnection, window, subLevel);
+  NORGlideSetSubLevel(window, subLevel);
   CFArrayRef associated = gCopyAssociated(gConnection, window);
   if (!associated) return;
   CFTypeRef query = gQueryWindows(gConnection, associated, (uint32_t)CFArrayGetCount(associated));

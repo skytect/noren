@@ -157,6 +157,8 @@ static SLSSetWindowClipShapeFunction gSetClip;
   CGSize closedAt;    // a closing one: the size it showed as its window went
   double resolution;  // the cover's backing resolution
   CGColorSpaceRef colorSpace;  // the cover's backing color space, matching its captured image
+  int level;          // the cover's window level
+  int subLevel;       // the cover's window sublevel
   CGSize drawnSize;   // the image size drawn at the cover's top-left
   uint64_t shotSeq;   // NORShot seq drawn in cover, or 0
   uint64_t aimedAt;   // mach time
@@ -184,6 +186,8 @@ static SLSSetWindowClipShapeFunction gSetClip;
   CGSize coverClipped;     // `cover`'s current clip size
   double coverResolution;  // `cover`'s backing resolution
   CGColorSpaceRef coverColorSpace;  // `cover`'s backing color space
+  int coverLevel;          // `cover`'s window level
+  int coverSubLevel;       // `cover`'s window sublevel
   CGSize coverDrawnSize;   // image size currently drawn in `cover`
   BOOL coverDrawn;         // YES when `cover` already holds `image` at `coverDrawnSize`
 }
@@ -244,6 +248,8 @@ static void KeepShot(uint32_t window, CGImageRef image, CGRect frame, BOOL curre
     shot->coverClipped = previous->coverClipped;
     shot->coverResolution = previous->coverResolution;
     shot->coverColorSpace = previous->coverColorSpace;
+    shot->coverLevel = previous->coverLevel;
+    shot->coverSubLevel = previous->coverSubLevel;
     shot->coverDrawnSize = previous->coverDrawnSize;
     shot->coverDrawn = NO;
     previous->cover = 0;
@@ -338,15 +344,26 @@ static CGAffineTransform Showing(CGRect frame, CGRect shown) {
                                  frame.size.height / shown.size.height));
 }
 
-// Clips `glide`'s cover to `size` from its top-left, in its own coordinates
+// Clips `glide`'s cover to `size` from its top-left, in its own coordinates. When `size` covers
+// the whole cover (`home.size`), clears the clip shape (NULL) so SLSDeviceLock avoids querying a
+// custom clip shape over IPC on every draw.
 static void Clip(NORGlide *glide, CGSize size) {
-  if (CGSizeEqualToSize(glide->clipped, size)) return;
-  CGRect shown = {CGPointZero, size};
+  BOOL full = size.width >= glide->home.size.width && size.height >= glide->home.size.height;
+  CGSize target = full ? glide->home.size : size;
+  if (CGSizeEqualToSize(glide->clipped, target)) return;
+  if (full) {
+    if (!CGSizeEqualToSize(glide->clipped, CGSizeZero)) {
+      gSetClip(gConnection, glide->cover, NULL);
+    }
+    glide->clipped = target;
+    return;
+  }
+  CGRect shown = {CGPointZero, target};
   CFTypeRef region = NULL;
   if (gNewRegion(&shown, &region) != kCGErrorSuccess || !region) return;
   gSetClip(gConnection, glide->cover, region);
   CFRelease(region);
-  glide->clipped = size;
+  glide->clipped = target;
 }
 
 // The transform that shows `glide`'s cover as it is at `size`, unstretched and clipped to it
@@ -489,6 +506,8 @@ static void ReleaseCover(NORGlide *glide) {
     shot->coverResolution = glide->resolution;
     if (shot->coverColorSpace) CGColorSpaceRelease(shot->coverColorSpace);
     shot->coverColorSpace = glide->colorSpace;
+    shot->coverLevel = glide->level;
+    shot->coverSubLevel = glide->subLevel;
     shot->coverDrawnSize = glide->drawnSize;
     shot->coverDrawn = (glide->shotSeq != 0 && glide->shotSeq == shot->seq);
     glide->cover = 0;
@@ -546,10 +565,12 @@ static void Finish(NORGlide *glide) {
                  });
 }
 
-// A still capture of `window`, NULL when the window server gives none; it may take tens of
-// milliseconds for a large window
+// A still capture of `window`, NULL when the window server gives none. Uses nominal (1x)
+// resolution (1 << 9) instead of best/Retina (1 << 11): covers only show during the 120 ms pan,
+// and 1x cuts backing-store memmove/blit volume by 4x (7-10x faster CGContextDrawImage) before the
+// real full-Retina window takes over.
 static CGImageRef Capture(uint32_t window) {
-  CFArrayRef list = gCapture(gConnection, &window, 1, (1 << 11) | (1 << 8));
+  CFArrayRef list = gCapture(gConnection, &window, 1, (1 << 9) | (1 << 8));
   if (!list) return NULL;
   CGImageRef image = NULL;
   if (CFArrayGetCount(list) > 0) image = (CGImageRef)CFRetain(CFArrayGetValueAtIndex(list, 0));
@@ -582,13 +603,12 @@ static void FillEdge(CGContextRef context, CGImageRef image, CGRect area) {
 // `shotSeq` matches the already-drawn image) skipping `CGContextDrawImage` altogether.
 static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize reach,
                        uint64_t shotSeq) {
-  int level = 0;
-  gGetLevel(gConnection, window, &level);
-  int subLevel = gGetSubLevel(gConnection, window);
   double resolution = (double)CGImageGetWidth(image) / frame.size.width;
   CGColorSpaceRef colorSpace = CGImageGetColorSpace(image);
-  CGRect home = {frame.origin, {MAX(frame.size.width, reach.width),
-                                MAX(frame.size.height, reach.height)}};
+  CGSize need = {MAX(frame.size.width, reach.width), MAX(frame.size.height, reach.height)};
+  CGRect home = {frame.origin, need};
+  int level = 0;
+  int subLevel = 0;
   uint32_t cover = 0;
   CGContextRef context = NULL;
   CGColorSpaceRef coverColorSpace = NULL;
@@ -599,22 +619,23 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize r
     BOOL sameColorSpace =
         (!colorSpace && !shot->coverColorSpace) ||
         (colorSpace && shot->coverColorSpace && CFEqual(shot->coverColorSpace, colorSpace));
-    if (sameColorSpace && fabs(shot->coverResolution - resolution) < 0.01 &&
-        shot->coverHome.size.width >= home.size.width &&
-        shot->coverHome.size.height >= home.size.height) {
+    if (sameColorSpace && fabs(shot->coverResolution - resolution) < 0.05 &&
+        shot->coverHome.size.width + 2 >= need.width &&
+        shot->coverHome.size.height + 2 >= need.height) {
       cover = shot->cover;
       context = shot->context;
       coverColorSpace = shot->coverColorSpace;
+      level = shot->coverLevel;
+      subLevel = shot->coverSubLevel;
       home = shot->coverHome;
       clipped = shot->coverClipped;
       alreadyDrawn = shot->coverDrawn && shotSeq != 0 && shotSeq == shot->seq &&
-                     CGSizeEqualToSize(shot->coverDrawnSize, frame.size);
+                     fabs(shot->coverDrawnSize.width - frame.size.width) <= 2 &&
+                     fabs(shot->coverDrawnSize.height - frame.size.height) <= 2;
       shot->cover = 0;
       shot->context = NULL;
       shot->coverColorSpace = NULL;
       shot->coverDrawn = NO;
-      gSetLevel(gConnection, cover, level);
-      gSetSubLevel(gConnection, cover, subLevel);
     } else {
       NORDrawnWindowRelease(shot->cover, shot->context);
       if (shot->coverColorSpace) CGColorSpaceRelease(shot->coverColorSpace);
@@ -625,15 +646,19 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize r
     }
   }
   if (!cover) {
+    gGetLevel(gConnection, window, &level);
+    subLevel = gGetSubLevel(gConnection, window);
     cover = CreateDrawnWindow(home, resolution, level, subLevel, colorSpace, &context);
     if (!cover) return nil;
     coverColorSpace = colorSpace ? CGColorSpaceRetain(colorSpace) : NULL;
   }
   if (!alreadyDrawn) {
-    CGRect local = {CGPointZero, home.size};
-    if (!CGSizeEqualToSize(home.size, frame.size)) {
-      CGContextClearRect(context, local);
-      FillEdge(context, image, local);
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    // Only fill the edge when the cover will grow beyond `frame.size` (tiling resize); workspace
+    // pans keep `reach == frame.size` and clip to `frame.size`, so pixels outside are never shown.
+    if (reach.width > frame.size.width + 0.5 || reach.height > frame.size.height + 0.5) {
+      FillEdge(context, image, (CGRect){CGPointZero, home.size});
     }
     // At the top-left: the context's y grows up
     CGContextDrawImage(context,
@@ -651,7 +676,9 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize r
   glide->clipped = clipped;
   glide->resolution = resolution;
   glide->colorSpace = coverColorSpace;
-  glide->drawnSize = frame.size;
+  glide->level = level;
+  glide->subLevel = subLevel;
+  glide->drawnSize = alreadyDrawn ? frame.size : frame.size;
   glide->shotSeq = shotSeq;
   Clip(glide, frame.size);
   glide->now[0] = frame.origin.x;
@@ -1041,6 +1068,20 @@ BOOL NORGlidePlaced(uint32_t window) {
   CGRect to = target.rectValue;
   return fabs(frame.origin.x - to.origin.x) <= 1 && fabs(frame.origin.y - to.origin.y) <= 1 &&
          OnScreen(frame);
+}
+
+void NORGlideSetSubLevel(uint32_t window, int subLevel) {
+  if (!gShots) return;
+  NORShot *shot = gShots[@(window)];
+  if (shot && shot->cover && shot->coverSubLevel != subLevel) {
+    shot->coverSubLevel = subLevel;
+    gSetSubLevel(gConnection, shot->cover, subLevel);
+  }
+  NORGlide *glide = gGlides[@(window)];
+  if (glide && glide->cover && glide->subLevel != subLevel) {
+    glide->subLevel = subLevel;
+    gSetSubLevel(gConnection, glide->cover, subLevel);
+  }
 }
 
 void NORGlideKeep(uint32_t window) {

@@ -20,6 +20,9 @@ void NORGlideLayout(NSData *frames, NSSet<NSNumber *> *skip);
 // 0 to its own size at 1, eased out. Without motion it stays its own size.
 void NORGlideGrow(uint32_t window, double progress);
 
+// Updates a window's cached cover sublevel when Layers moves it between tiled and floating sublevels.
+void NORGlideSetSubLevel(uint32_t window, int subLevel);
+
 // Keeps a capture of `window` as it is now, shown where AeroSpace put it, for when it closes. Run
 // once a window has shown.
 void NORGlideKeep(uint32_t window);
