@@ -130,6 +130,7 @@ final class Border: Part {
         movedAt = .distantPast
         settleCheck?.invalidate()
         settleCheck = nil
+        ring.cancelLeave()
         wake()
       } else {
         monitorSwitchWorkspace = workspace
@@ -395,6 +396,16 @@ private final class Ring {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     gradient.opacity = 0
+    CATransaction.commit()
+  }
+
+  /// Restores the ring at once without fading: the workspace change was a monitor focus switch
+  func cancelLeave() {
+    guard isAway else { return }
+    isAway = false
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    gradient.opacity = 1
     CATransaction.commit()
   }
 

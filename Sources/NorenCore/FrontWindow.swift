@@ -51,6 +51,9 @@ public enum FrontWindow: Equatable, Sendable {
 public struct ClickedWindow: Sendable {
   private var clicked: (window: UInt32, owner: Int32)?
 
+  /// Whether a click is waiting for AeroSpace to catch up.
+  public var isPending: Bool { clicked != nil }
+
   public init() {}
 
   /// A press went to `window` of process `owner`, with `front` frontmost; nil when it went to no

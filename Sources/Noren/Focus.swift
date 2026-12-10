@@ -32,11 +32,12 @@ final class Focus: Part {
   /// after a newer one was told is from before it, and is dropped
   private var started = 0
   private var told = 0
-  /// AeroSpace's windows by window server id, from the snapshot read again after each of its events
-  /// that may open one or change whether one fills its monitor: a click's window is judged by it
-  /// at once, not after asking AeroSpace, which is busy with the same click then (measured 10 to
-  /// 60 ms)
+  /// AeroSpace's windows by window server id and by AeroSpace id, from the snapshot read again
+  /// after each of its events that may open one or change whether one fills its monitor: a click's
+  /// or focus-changed event's window is judged by it at once, not after asking AeroSpace, which is
+  /// busy with the same change then (measured 10 to 60 ms)
   private var kept: [CGWindowID: ListedWindow] = [:]
+  private var keptById: [UInt32: ListedWindow] = [:]
   /// The window the latest reading from the window server is about, nil after AeroSpace is asked
   private var asked: CGWindowID?
   private var clicked = ClickedWindow()
@@ -74,8 +75,26 @@ final class Focus: Part {
     // A key moves focus after the click, or may: what it does comes as its own events
     case .bindingTriggered:
       clicked.forget()
+    case .focusChanged(let windowId, _):
+      // When no click is in flight, AeroSpace moved focus (e.g. a key binding): mark its known
+      // window at once instead of waiting for list-windows --all or for a slow app to become front
+      if !clicked.isPending {
+        if let windowId, let listed = keptById[windowId], let nativeId = listed.nativeId {
+          let reading: FrontWindow = listed.isFullscreen ? .unmarked : .focused(nativeId)
+          log.debug(
+            "AeroSpace focus event \(windowId): \(String(describing: reading), privacy: .public)")
+          asked = nil
+          apply(reading, number: next())
+        } else if windowId == nil {
+          asked = nil
+          apply(.unmarked, number: next())
+        }
+      }
+      listKept()
+      WindowEvents.watchWindowsOnScreen()
+      read()
     // The tiles changing may have made the window fill its monitor, or float it
-    case .connected, .focusChanged, .focusedWorkspaceChanged, .layoutChanged:
+    case .connected, .focusedWorkspaceChanged, .layoutChanged:
       listKept()
       // Other windows may be on screen now
       WindowEvents.watchWindowsOnScreen()
@@ -136,6 +155,9 @@ final class Focus: Part {
         let windows = try await aeroSpace.snapshot().windows
         kept = Dictionary(
           windows.compactMap { window in window.nativeId.map { ($0, window) } },
+          uniquingKeysWith: { first, _ in first })
+        keptById = Dictionary(
+          windows.map { ($0.id, $0) },
           uniquingKeysWith: { first, _ in first })
       } catch {
         log.error("could not list the windows: \(error, privacy: .public)")
