@@ -2,7 +2,7 @@ diff --git a/Sources/AppBundle/focusCache.swift b/Sources/AppBundle/focusCache.s
 index 00b81b8..9897d18 100644
 --- a/Sources/AppBundle/focusCache.swift
 +++ b/Sources/AppBundle/focusCache.swift
-@@ -1,17 +1,80 @@
+@@ -1,17 +1,93 @@
  import Common
  
  @MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
@@ -18,6 +18,19 @@ index 00b81b8..9897d18 100644
      if nativeFocused?.parent is MacosPopupWindowsContainer {
          return
      }
++    // noren: while a nativeFocus() handoff is in flight for an app (e.g. aeroMakeKeyWindow's
++    // release-then-key sequence for Yab/Chromium across monitors), macOS momentarily keys another
++    // window of that app (on the other monitor or in a corner). Ignore transient same-app focus
++    // reports until the target window becomes key or the handoff window expires.
++    if let pending = MacApp.pendingNativeFocus {
++        if nativeFocused?.windowId == pending.windowId {
++            MacApp.pendingNativeFocus = nil
++        } else if ContinuousClock.now < pending.deadline, nativeFocused?.app.pid == pending.pid {
++            return
++        } else if ContinuousClock.now >= pending.deadline {
++            MacApp.pendingNativeFocus = nil
++        }
++    }
      if nativeFocused?.windowId != lastKnownNativeFocusedWindowId {
 -        _ = nativeFocused?.focusWindow()
 +        let keyWorkspace = nativeFocused?.nodeWorkspace?.name

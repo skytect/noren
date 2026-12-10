@@ -64,9 +64,12 @@ static const double kSettledSpeed = 20;
 static const NSUInteger kShotsKept = 24;
 // How often the covers step
 static const NSTimeInterval kFrame = 1.0 / 120;
-// How long a cover stays after its window shows again: the window server may take a frame or two to
-// draw a window back in, and the cover keeps the place meanwhile
-static const NSTimeInterval kCoverLinger = 1.0 / 30;
+// How long a cover stays after its window shows again: the window server and GPU-backed browsers
+// (Chromium/Yab discarding buffers while hidden) may take a few frames to draw a window back in
+static const NSTimeInterval kCoverLinger = 1.0 / 20;
+// How long after a cover drops before NORGlideKeep recaptures the window, so Chromium has finished
+// re-rastering and we never cache a blank frame into gShots
+static const NSTimeInterval kKeepDelay = 0.25;
 // The scale a window grows in from, and the one a closing window's image shrinks to
 static const double kGrowFrom = 0.96;
 // How long a closing window's image takes to fade out, in seconds: quicker than a window grows in
@@ -526,10 +529,15 @@ static void Finish(NORGlide *glide) {
     ReleaseCover(glide);
     return;
   }
+  uint32_t window = glide->window;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCoverLinger * NSEC_PER_SEC)), gQueue,
                  ^{
                    ReleaseCover(glide);
-                   NORGlideKeep(glide->window);
+                   dispatch_after(
+                       dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kKeepDelay * NSEC_PER_SEC)),
+                       gQueue, ^{
+                         if (!gGlides[@(window)]) NORGlideKeep(window);
+                       });
                  });
 }
 
