@@ -16,7 +16,9 @@ public enum FrontWindow: Equatable, Sendable {
 
   /// `window`, judged by `listed`, AeroSpace's windows of the window's app.
   public init(_ window: UInt32, listed: [ListedWindow]) {
-    guard let listing = listed.first(where: { $0.nativeId == window }) else {
+    guard let listing = listed.first(where: { $0.nativeId == window }),
+      listing.isWorkspaceVisible
+    else {
       self = .unknown
       return
     }

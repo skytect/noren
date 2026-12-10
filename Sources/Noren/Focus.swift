@@ -60,7 +60,7 @@ final class Focus: Part {
     }
     WindowEvents.observe { [unowned self] event in
       guard case .frontChanged = event, let front = SkyLight.shared?.frontProcess() else { return }
-      consider(clicked.frontChanged(to: front, top: Self.topWindow(of: front)))
+      consider(clicked.frontChanged(to: front, top: topWindow(of: front)))
     }
   }
 
@@ -99,7 +99,7 @@ final class Focus: Part {
       // Asked once AeroSpace has answered: the window server may have moved on while it did
       let front = SkyLight.shared?.frontProcess()
       let judged = clicked.judge(
-        aeroSpace: focused, front: front, top: front.flatMap(Self.topWindow(of:)))
+        aeroSpace: focused, front: front, top: front.flatMap { topWindow(of: $0) })
       log.debug("AeroSpace focused window: \(String(describing: judged), privacy: .public)")
       return judged
     }
@@ -176,16 +176,44 @@ final class Focus: Part {
     for observer in observers { observer(window) }
   }
 
-  /// `pid`'s topmost window on screen at the normal level.
-  private static func topWindow(of pid: pid_t) -> CGWindowID? {
+  /// `pid`'s topmost visible window on screen at the normal level, skipping windows AeroSpace
+  /// parked in a screen corner on an inactive workspace.
+  private func topWindow(of pid: pid_t) -> CGWindowID? {
     guard
       let windows = CGWindowListCopyWindowInfo(
-        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-      let top = windows.first(where: {
-        $0[kCGWindowOwnerPID as String] as? pid_t == pid
-          && $0[kCGWindowLayer as String] as? Int == 0
-      })
+        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     else { return nil }
-    return top[kCGWindowNumber as String] as? CGWindowID
+    for info in windows {
+      guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
+        info[kCGWindowLayer as String] as? Int == 0,
+        let id = info[kCGWindowNumber as String] as? CGWindowID
+      else { continue }
+      if kept[id]?.isWorkspaceVisible == false { continue }
+      if let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation: bounds), !Self.isMostlyOnScreen(rect)
+      {
+        continue
+      }
+      return id
+    }
+    return nil
+  }
+
+  /// Whether at least half of `frame` (in Quartz display coordinates) lies on active displays,
+  /// distinguishing visible windows from those AeroSpace parked in a display corner.
+  private static func isMostlyOnScreen(_ frame: CGRect) -> Bool {
+    let area = frame.width * frame.height
+    guard area > 0 else { return false }
+    var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(UInt32(displays.count), &displays, &count) == .success else {
+      return true
+    }
+    var shown: CGFloat = 0
+    for display in displays.prefix(Int(count)) {
+      let overlap = frame.intersection(CGDisplayBounds(display))
+      if !overlap.isNull { shown += overlap.width * overlap.height }
+    }
+    return shown >= area / 2
   }
 }

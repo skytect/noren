@@ -2,10 +2,12 @@ import NorenCore
 import Testing
 
 @Suite struct FrontWindowTests {
-  func window(_ nativeId: UInt32?, fullscreen: Bool = false, pid: Int32 = 1) -> ListedWindow {
+  func window(
+    _ nativeId: UInt32?, fullscreen: Bool = false, visible: Bool = true, pid: Int32 = 1
+  ) -> ListedWindow {
     ListedWindow(
       id: 100 + (nativeId ?? 0), nativeId: nativeId, layout: "h_tiles", isFullscreen: fullscreen,
-      workspace: "1", pid: pid, bundleId: nil, appName: "App")
+      workspace: "1", isWorkspaceVisible: visible, pid: pid, bundleId: nil, appName: "App")
   }
 
   @Test func `a window AeroSpace keeps has focus`() {
@@ -19,6 +21,12 @@ import Testing
 
   @Test func `a window filling its monitor is not marked`() {
     #expect(FrontWindow(7, listed: [window(7, fullscreen: true)]) == .unmarked)
+  }
+
+  @Test func `a window on a hidden workspace tells nothing`() {
+    // AeroSpace parks inactive workspaces' windows in a screen corner; floating ones stay above
+    // sunken tiled windows in CGWindowListCopyWindowInfo
+    #expect(FrontWindow(7, listed: [window(7, visible: false)]) == .unknown)
   }
 
   @Test func `AeroSpace's own numbering is not the window server's`() {
