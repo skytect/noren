@@ -78,8 +78,10 @@ final class Strip: Part {
     switch event {
     case .bindingTriggered(let mode, let binding) where mode == "main":
       if let action = bindings[binding] {
+        // binding-triggered arrives on the ordered subscribe stream, so the cached snapshot is
+        // already up to date (0 pre-switch queries)
         calls.enqueue { [self] in
-          await step(forward: action.forward, carrying: action.carrying)
+          await step(forward: action.forward, carrying: action.carrying, fresh: false)
         }
       }
     case .focusedWorkspaceChanged(let workspace, let left):
@@ -106,14 +108,13 @@ final class Strip: Part {
   func handle(_ request: Request) {
     guard case .stepWorkspace(let forward, let carrying) = request else { return }
     calls.enqueue { [self] in
-      await step(forward: forward, carrying: carrying)
+      // CLI step requests arrive via distributed notification and can beat subscribe events
+      await step(forward: forward, carrying: carrying, fresh: true)
     }
   }
 
-  private func step(forward: Bool, carrying: Bool) async {
-    // CLI step requests arrive via distributed notification and can beat aerospace subscribe's
-    // events after a rapid ctrl-j/ctrl-k: always read AeroSpace's live focused monitor/workspace.
-    guard let strip = await workspaces(withSpare: carrying, fresh: true) else { return }
+  private func step(forward: Bool, carrying: Bool, fresh: Bool) async {
+    guard let strip = await workspaces(withSpare: carrying, fresh: fresh) else { return }
     let index = strip.focused + (forward ? 1 : -1)
     guard strip.names.indices.contains(index) else { return }
     let workspace = strip.names[index]

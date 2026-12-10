@@ -822,21 +822,16 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     planned[i].speed = speed;
   }
 
-  // Capturing and blitting full Retina covers take tens of milliseconds each: do all in parallel
+  // A capture takes tens of milliseconds for a large window: capture in parallel, then create
+  // covers serially on gQueue (gConnection / SLSNewWindow is not thread-safe)
   CGImageRef *images = calloc(MAX(captures, 1), sizeof(CGImageRef));
-  NORGlide *__strong *covers =
-      (NORGlide *__strong *)calloc(MAX(captures, 1), sizeof(NORGlide *));
   for (size_t i = 0; i < captures; i++) {
     if (planned[i].kind == NORFrameEnter && !planned[i].live) {
       images[i] = CGImageRetain(gShots[@(planned[i].window)]->image);
     }
   }
   dispatch_apply(captures, DISPATCH_APPLY_AUTO, ^(size_t i) {
-    if (planned[i].live) return;
-    if (!images[i]) images[i] = Capture(planned[i].window);
-    if (images[i]) {
-      covers[i] = Cover(planned[i].window, planned[i].from, images[i], planned[i].to.size);
-    }
+    if (!images[i] && !planned[i].live) images[i] = Capture(planned[i].window);
   });
   NSMutableArray<NORGlide *> *started = [NSMutableArray arrayWithCapacity:captures];
   // The windows of live pans a new glide takes on from, to show through their own transform
@@ -857,8 +852,7 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
         // Of where the window was: it is moving
         KeepShot(planned[i].window, images[i], planned[i].from, NO);
       }
-      glide = covers[i];
-      covers[i] = nil;
+      glide = Cover(planned[i].window, planned[i].from, images[i], planned[i].to.size);
       CGImageRelease(images[i]);
     }
     if (!glide) {
@@ -873,7 +867,6 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     gGlides[key] = glide;
     [started addObject:glide];
   }
-  free(covers);
   free(images);
   free(planned);
   if (started.count == 0) return;
