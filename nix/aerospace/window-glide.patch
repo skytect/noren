@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000..a9a1c63
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenGlide.swift
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,122 @@
 +import AppKit
 +import Common
 +
@@ -54,8 +54,8 @@ index 0000000..a9a1c63
 +    /// Windows coming back from a corner in the layout under way, and windows about to go to one
 +    private static var entering: Set<ObjectIdentifier> = []
 +    private static var leaving: [Window] = []
-+    /// The focused workspace at the last layout, to tell which way a switch goes
-+    private static var lastWorkspace: String?
++    /// Each monitor's visible workspace at the last layout, to tell which way a switch goes
++    private static var lastWorkspaceByMonitor: [Point: String] = [:]
 +
 +    /// Runs `body`, a layout of the visible workspaces, gathering the frames it gives; then tells
 +    /// the payload of them and of the windows `leaving` for a corner, and sets them
@@ -76,9 +76,10 @@ index 0000000..a9a1c63
 +        frames = []
 +        leaving = []
 +        entering = []
++        let monitorKey = globalFocus.workspace.workspaceMonitorInfo.rect.topLeftCorner
 +        let workspace = globalFocus.workspace.name
-+        let previous = lastWorkspace
-+        lastWorkspace = workspace
++        let previous = lastWorkspaceByMonitor[monitorKey]
++        lastWorkspaceByMonitor[monitorKey] = workspace
 +        if !isLeftMouseButtonDown && !isStartup {
 +            tellPayload(gathered, direction: direction(from: previous, to: workspace))
 +        }
