@@ -61,7 +61,13 @@ final class Focus: Part {
     }
     WindowEvents.observe { [unowned self] event in
       guard case .frontChanged = event, let front = SkyLight.shared?.frontProcess() else { return }
+      // If AeroSpace already told us a window of `front` has focus (e.g. a key/workspace switch)
+      // and no click is pending, macOS just finished activating `front`: don't guess topWindow,
+      // which could pick another window of the same app on another monitor.
+      if !clicked.isPending, let current = self.window, kept[current]?.pid == front { return }
+      let wasClick = clicked.isPending
       consider(clicked.frontChanged(to: front, top: topWindow(of: front)))
+      if !wasClick { read() }
     }
   }
 
@@ -210,7 +216,6 @@ final class Focus: Part {
         info[kCGWindowLayer as String] as? Int == 0,
         let id = info[kCGWindowNumber as String] as? CGWindowID
       else { continue }
-      if kept[id]?.isWorkspaceVisible == false { continue }
       if let bounds = info[kCGWindowBounds as String] as? NSDictionary,
         let rect = CGRect(dictionaryRepresentation: bounds), !Self.isMostlyOnScreen(rect)
       {
