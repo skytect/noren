@@ -32,6 +32,13 @@ final class Focus: Part {
   /// after a newer one was told is from before it, and is dropped
   private var started = 0
   private var told = 0
+  private var keptStarted = 0
+  private var keptApplied = 0
+  /// When AeroSpace last moved focus via `.focusChanged` (without a click), so a delayed
+  /// `.frontChanged` from the previous app does not revert focus
+  private var lastAeroSpaceFocusAt = Date.distantPast
+  /// Whether the latest `read()` returned `.unknown` (e.g. macOS hadn't activated the new app yet)
+  private var needsConfirm = false
   /// AeroSpace's windows by window server id and by AeroSpace id, from the snapshot read again
   /// after each of its events that may open one or change whether one fills its monitor: a click's
   /// or focus-changed event's window is judged by it at once, not after asking AeroSpace, which is
@@ -61,13 +68,24 @@ final class Focus: Part {
     }
     WindowEvents.observe { [unowned self] event in
       guard case .frontChanged = event, let front = SkyLight.shared?.frontProcess() else { return }
-      // If AeroSpace already told us a window of `front` has focus (e.g. a key/workspace switch)
-      // and no click is pending, macOS just finished activating `front`: don't guess topWindow,
-      // which could pick another window of the same app on another monitor.
-      if !clicked.isPending, let current = self.window, kept[current]?.pid == front { return }
       let wasClick = clicked.isPending
-      consider(clicked.frontChanged(to: front, top: topWindow(of: front)))
-      if !wasClick { read() }
+      if !wasClick {
+        // If AeroSpace already marked a window of `front`, or just moved focus via key/workspace
+        // switch within 250 ms (delayed `.frontChanged` from the previous app), don't overwrite
+        // focus with a `topWindow` guess; confirm with `read()` if needed.
+        if let current = self.window, kept[current]?.pid == front {
+          if needsConfirm { read() }
+          return
+        }
+        if Date().timeIntervalSince(lastAeroSpaceFocusAt) < 0.25 {
+          read()
+          return
+        }
+        consider(clicked.frontChanged(to: front, top: topWindow(of: front)), allowAsync: false)
+        read()
+      } else {
+        consider(clicked.frontChanged(to: front, top: topWindow(of: front)), allowAsync: true)
+      }
     }
   }
 
@@ -85,6 +103,7 @@ final class Focus: Part {
       // When no click is in flight, AeroSpace moved focus (e.g. a key binding): mark its known
       // window at once instead of waiting for list-windows --all or for a slow app to become front
       if !clicked.isPending {
+        lastAeroSpaceFocusAt = Date()
         if let windowId, let listed = keptById[windowId], let nativeId = listed.nativeId {
           let reading: FrontWindow = listed.isFullscreen ? .unmarked : .focused(nativeId)
           log.debug(
@@ -132,13 +151,14 @@ final class Focus: Part {
 
   /// Takes `window`, from the window server, as focused, if it is one AeroSpace keeps. Nil says
   /// nothing of focus.
-  private func consider(_ window: CGWindowID?) {
+  private func consider(_ window: CGWindowID?, allowAsync: Bool = true) {
     guard let window, window != (asked ?? self.window) else { return }
     asked = window
     if let listed = kept[window], listed.isWorkspaceVisible {
       apply(judge(window, listed: [listed]), number: next())
       return
     }
+    guard allowAsync else { return }
     // Not listed yet, or not one AeroSpace keeps
     enqueue { [self] in
       await listKept().value
@@ -154,11 +174,15 @@ final class Focus: Part {
     return judged
   }
 
-  /// Reads AeroSpace's windows again into `kept`.
+  /// Reads AeroSpace's windows again into `kept`, dropping stale out-of-order snapshots.
   @discardableResult private func listKept() -> Task<Void, Never> {
-    Task { [self, aeroSpace, log] in
+    keptStarted += 1
+    let number = keptStarted
+    return Task { [self, aeroSpace, log] in
       do {
         let windows = try await aeroSpace.snapshot().windows
+        guard number > keptApplied else { return }
+        keptApplied = number
         kept = Dictionary(
           windows.compactMap { window in window.nativeId.map { ($0, window) } },
           uniquingKeysWith: { first, _ in first })
@@ -186,12 +210,15 @@ final class Focus: Part {
     guard number > told else { return }
     switch reading {
     case .focused(let window):
+      needsConfirm = false
       told = number
       tell(window)
     case .unmarked:
+      needsConfirm = false
       told = number
       tell(nil)
-    case .unknown: break
+    case .unknown:
+      needsConfirm = true
     }
   }
 

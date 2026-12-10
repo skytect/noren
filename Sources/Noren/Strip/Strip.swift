@@ -63,7 +63,7 @@ final class Strip: Part {
   }
 
   func handle(_ event: AeroSpaceEvent) {
-    guard case .focusedWorkspaceChanged(_, let left) = event else { return }
+    guard case .focusedWorkspaceChanged(let workspace, let left) = event else { return }
     calls.enqueue { [self] in
       // Focus moving to another screen changes the focused workspace too, but the one left is
       // still on screen
@@ -75,6 +75,7 @@ final class Strip: Part {
         return
       }
       if snapshot.visible.contains(where: { $0.name == left }) { return }
+      guard snapshot.focusedWorkspace?.name == workspace else { return }
       flash(Self.strip(of: snapshot, withSpare: false))
     }
   }
@@ -87,7 +88,9 @@ final class Strip: Part {
   }
 
   private func step(forward: Bool, carrying: Bool) async {
-    guard let strip = await workspaces(withSpare: carrying) else { return }
+    // CLI step requests arrive via distributed notification and can beat aerospace subscribe's
+    // events after a rapid ctrl-j/ctrl-k: always read AeroSpace's live focused monitor/workspace.
+    guard let strip = await workspaces(withSpare: carrying, fresh: true) else { return }
     let index = strip.focused + (forward ? 1 : -1)
     guard strip.names.indices.contains(index) else { return }
     let workspace = strip.names[index]
@@ -173,9 +176,9 @@ final class Strip: Part {
   }
 
   /// The focused screen's strip, nil when AeroSpace does not answer.
-  private func workspaces(withSpare: Bool) async -> StripWorkspaces? {
+  private func workspaces(withSpare: Bool, fresh: Bool = false) async -> StripWorkspaces? {
     do {
-      return Self.strip(of: try await aeroSpace.snapshot(), withSpare: withSpare)
+      return Self.strip(of: try await aeroSpace.snapshot(fresh: fresh), withSpare: withSpare)
     } catch {
       log.error("could not read the workspaces: \(error, privacy: .public)")
       return nil

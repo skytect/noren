@@ -86,10 +86,11 @@ final class AeroSpaceClient {
     let wanted = changes
     if let listed, listed.changes >= wanted { return listed.snapshot }
     if let listing, listing.changes >= wanted { return try await listing.task.value }
-    let task = Task { [focusedId] in try await Self.list(focusedId: focusedId) }
+    let task = Task { try await Self.list() }
     listing = (wanted, task)
     defer { if listing?.changes == wanted { listing = nil } }
     let snapshot = try await task.value
+    if changes == wanted { focusedId = snapshot.focusedId }
     if (listed?.changes ?? -1) < wanted { listed = (wanted, snapshot) }
     log.debug("listed \(snapshot.windows.count) windows after change \(wanted)")
     return snapshot
@@ -153,18 +154,27 @@ final class AeroSpaceClient {
     }
   }
 
-  /// AeroSpace's windows and workspaces, listed side by side, with `focusedId` the focused window.
+  /// AeroSpace's windows, workspaces and focused window, listed side by side so `focusedId` is
+  /// never skewed against `windows`/`workspaces` when a fresh snapshot runs before `.focusChanged`.
   @concurrent
-  private nonisolated static func list(focusedId: UInt32?) async throws -> AeroSpaceSnapshot {
+  private nonisolated static func list() async throws -> AeroSpaceSnapshot {
     async let windows = output(
       of: ["list-windows", "--all", "--json", "--format", ListedWindow.format])
     async let workspaces = output(
       of: ["list-workspaces", "--all", "--json", "--format", ListedWorkspace.format])
+    async let focused: UInt32? = {
+      do {
+        return UInt32(
+          try await output(of: ["list-windows", "--focused", "--format", "%{window-id}"]))
+      } catch AeroSpaceError.noWindowFocused {
+        return nil
+      }
+    }()
     let decoder = JSONDecoder()
     return AeroSpaceSnapshot(
       windows: try decoder.decode([ListedWindow].self, from: Data(try await windows.utf8)),
       workspaces: try decoder.decode([ListedWorkspace].self, from: Data(try await workspaces.utf8)),
-      focusedId: focusedId)
+      focusedId: try await focused)
   }
 
   @concurrent

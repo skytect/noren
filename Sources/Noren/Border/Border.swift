@@ -77,9 +77,11 @@ final class Border: Part {
   /// When the focused window last moved without the pointer moving it
   private var movedAt = Date.distantPast
   /// Workspace named by a `.focusedMonitorChanged` or `.focusedWorkspaceChanged` that arrived
-  /// first in a cross-monitor focus switch (which does not pan workspaces), valid within 100 ms
+  /// first in a cross-monitor focus switch (which does not pan workspaces), valid within 250 ms
   private var monitorSwitch: (workspace: String, at: Date)?
   private var workspaceSwitch: (workspace: String, at: Date)?
+  /// How many times `fit()` has retried while waiting for a slow app to move out of a screen corner
+  private var cornerRetries = 0
   /// Until when Drag counts as moving the window: it takes the mouse from every other app, so
   /// macOS reads the button as up
   private var draggedUntil = Date.distantPast
@@ -126,20 +128,18 @@ final class Border: Part {
       // Moving focus to another monitor also emits focusedWorkspaceChanged, in either order,
       // without panning any workspace
       let now = Date()
-      if let ws = workspaceSwitch, ws.workspace == workspace, now.timeIntervalSince(ws.at) < 0.1 {
+      if let ws = workspaceSwitch, ws.workspace == workspace, now.timeIntervalSince(ws.at) < 0.25 {
         workspaceSwitch = nil
-        movedAt = .distantPast
-        settleCheck?.invalidate()
-        settleCheck = nil
-        ring.cancelLeave()
+        cancelLeave()
         wake()
       } else {
         monitorSwitch = (workspace, now)
       }
     case .focusedWorkspaceChanged(let workspace, _):
       let now = Date()
-      if let ms = monitorSwitch, ms.workspace == workspace, now.timeIntervalSince(ms.at) < 0.1 {
+      if let ms = monitorSwitch, ms.workspace == workspace, now.timeIntervalSince(ms.at) < 0.25 {
         monitorSwitch = nil
+        cancelLeave()
         wake()
       } else if glides {
         // The workspace's windows pan in (Dock/glide.m): the ring waits for them
@@ -152,6 +152,13 @@ final class Border: Part {
     case .connected, .focusChanged, .bindingTriggered: break
     default: wake()
     }
+  }
+
+  private func cancelLeave() {
+    movedAt = .distantPast
+    settleCheck?.invalidate()
+    settleCheck = nil
+    ring.cancelLeave()
   }
 
   /// Fits the ring to the focused window: at once, or on the display's next frame if it was
@@ -187,6 +194,7 @@ final class Border: Part {
     if window != target {
       target = window
       lastFrame = nil
+      cornerRetries = 0
       stopFrames()
     }
     wake()
@@ -219,17 +227,25 @@ final class Border: Part {
   /// its frame has held for `settle`.
   private func fit() {
     guard let target, !isHeld(target), let frame = Self.frame(of: target) else {
+      cancelLeave()
       ring.hide()
       lastFrame = nil
+      cornerRetries = 0
       return
     }
     // A window AeroSpace parked in a display corner (inactive workspace, or a slow app not yet
-    // moved onto screen after a workspace switch) must not be ringed there or seed `lastFrame`
+    // moved onto screen after a workspace switch) must not be ringed there or seed `lastFrame`.
+    // Retry briefly in case its WindowEvents.changed notification was missed.
     guard Self.isMostlyOnScreen(frame) else {
       ring.leave()
       lastFrame = nil
+      if cornerRetries < 15 {
+        cornerRetries += 1
+        settleCheck = Self.timer(settleCheck, after: 0.1) { [unowned self] in fit() }
+      }
       return
     }
+    cornerRetries = 0
     let moved = lastFrame.map { Self.differs($0, frame) } ?? false
     lastFrame = frame
     let now = Date()
