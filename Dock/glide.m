@@ -9,11 +9,14 @@
 // own coordinates), so a window making room shows its content cut, not squashed, as it does once
 // its app has drawn it at its new size. Only a cover aimed further than it reaches stretches. The
 // spring has no overshoot, and a new target for a window still gliding re-aims its cover from
-// where it is, its velocity kept. When the cover has settled and the real
-// window has moved, the cover goes on to where the window really is, if that is elsewhere: an app
-// may round the size it is given (a terminal, to whole cells). Not sooner: Accessibility sets a
-// frame in steps (size, position, size again), and the steps between are no place to aim at. Then
-// the real window shows again, and a moment later the cover goes.
+// where it is, its velocity kept. The real window shows again only once it is where its cover
+// shows it, however long its app takes to be moved there (up to kCoverLimit): shown sooner, it
+// would show where it was, or leave its place empty while an app slow to answer Accessibility is
+// still being asked to move it. It is there once its top-left is, and the settled cover then goes
+// on to its size, if that is another: an app may round the size it is given (a terminal, to whole
+// cells). Not on to its top-left: Accessibility sets a frame in steps (size, position, size
+// again), and the steps between are no place to aim at. Then the real window shows again, and a
+// moment later the cover goes.
 //
 // AeroSpace lays out every window on every refresh, mostly to where it already is. A window glides
 // only when its target differs from the one it was given last, and only on screen. A workspace
@@ -57,12 +60,6 @@
 // second
 static const double kSettledDistance = 0.5;
 static const double kSettledSpeed = 20;
-// How long a settled cover waits for its window to move, and how long any glide lasts at most, in
-// seconds; a window panning in waits the longest, as its app may be slow to bring it back, and one
-// panning in live waits up to kArrival for its app before it pans
-static const double kMoveWait = 0.4;
-static const double kLongest = 0.8;
-static const double kArrival = 1.0;
 // How many windows' latest captures are kept for panning back in
 static const NSUInteger kShotsKept = 24;
 // How often the covers step
@@ -143,8 +140,7 @@ static SLSSetWindowClipShapeFunction gSetClip;
   double now[4];      // the frame the cover shows: x, y, width, height
   double speed[4];    // and how fast each changes, a second
   double target[4];
-  CGRect aimedFrom;   // the real window's frame when the cover was last aimed
-  BOOL realAimed;     // aimed at where the real window really is, after settling
+  BOOL realAimed;     // aimed at the size the real window took, after settling
   NORFrameKind kind;  // gliding, sliding in or sliding out
   // The screen it shows on, or slides off
   CGDirectDisplayID display;
@@ -330,8 +326,6 @@ static void SetOff(NORGlide *glide, BOOL starting) {
 static void Aim(NORGlide *glide, CGRect frame, BOOL starting) {
   SetTarget(glide, frame);
   SetOff(glide, starting);
-  CGRect real;
-  glide->aimedFrom = gGetBounds(gConnection, glide->window, &real) == kCGErrorSuccess ? real : frame;
   glide->realAimed = NO;
   glide->aimedAt = mach_absolute_time();
 }
@@ -589,12 +583,11 @@ static void Tick(void) {
         glide->now[3] = real.size.height;
         Aim(glide, real, YES);
         [arriving addObject:glide];
-      } else if (elapsed > kArrival) {
+      } else if (elapsed > kCoverLimit) {
         [finished addObject:glide];
       }
       continue;
     }
-    BOOL moved = !Close(real, glide->aimedFrom);
     BOOL settled = YES;
     for (int i = 0; i < 4; i++) {
       Step(&glide->now[i], &glide->speed[i], glide->target[i], dt);
@@ -609,19 +602,24 @@ static void Tick(void) {
       continue;
     }
     gSetTransform(transaction, glide->cover, 0, 0, Cropping(glide, shown.size, shown));
-    // Not into a corner: a window hidden there meanwhile (moved to another workspace, with no
-    // switch to pan) has its cover go where it was aimed
-    if (settled && moved && glide->kind != NORFrameLeave && !glide->realAimed &&
-        !Close(real, aimed) && OnScreen(real) && elapsed < kLongest) {
-      glide->realAimed = YES;
-      SetTarget(glide, real);
-    } else if (glide->kind == NORFrameLeave) {
-      // Shown again only once off screen: AeroSpace hides windows one at a time, each as its app
-      // answers, so a slow one would show where it was. kCoverLimit (Cover) bounds the wait.
+    // Each shows again only once it is where its cover shows it: AeroSpace moves windows one at a
+    // time, each as its app answers, so a slow one would show where it was, or leave its place
+    // empty. kCoverLimit (Cover) bounds the wait.
+    if (glide->kind == NORFrameLeave) {
       if (settled && !OnScreen(real)) [finished addObject:glide];
-    } else if ((settled && (moved || (glide->kind == NORFrameTile && elapsed > kMoveWait))) ||
-               elapsed > kLongest) {
+    } else if (glide->kind == NORFrameTile && !OnScreen(real)) {
+      // Hidden in a corner meanwhile (moved to another workspace, with no switch to pan): it
+      // will not come to where it was aimed
       [finished addObject:glide];
+    } else if (settled && fabs(real.origin.x - aimed.origin.x) <= 1 &&
+               fabs(real.origin.y - aimed.origin.y) <= 1) {
+      if (!glide->realAimed && !Close(real, aimed)) {
+        // Its app rounded the size: the cover goes on to it before the window shows
+        glide->realAimed = YES;
+        SetTarget(glide, real);
+      } else {
+        [finished addObject:glide];
+      }
     }
   }
   // A window arriving joins the strip panning across its screen, if one does, where it is now
@@ -693,8 +691,11 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
   switch (frame->kind) {
     case NORFrameTile: {
       NSValue *last = gTargets[key];
-      return last && !Close(last.rectValue, to) && !Close(bounds, to) && OnScreen(bounds) &&
-             OnScreen(to);
+      if (!last || Close(last.rectValue, to) || !OnScreen(to)) return NO;
+      // One still gliding is re-aimed even back to where the window is: its cover would wait for
+      // the window where it was aimed before, and AeroSpace leaves a window already in place be
+      NORGlide *under = gGlides[key];
+      return (under && !under->closing) || (!Close(bounds, to) && OnScreen(bounds));
     }
     case NORFrameEnter:
       if (frame->direction == 0 || !OnScreen(to)) return NO;
