@@ -135,7 +135,7 @@ final class Focus: Part {
   private func consider(_ window: CGWindowID?) {
     guard let window, window != (asked ?? self.window) else { return }
     asked = window
-    if let listed = kept[window] {
+    if let listed = kept[window], listed.isWorkspaceVisible {
       apply(judge(window, listed: [listed]), number: next())
       return
     }

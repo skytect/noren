@@ -77,9 +77,9 @@ final class Border: Part {
   /// When the focused window last moved without the pointer moving it
   private var movedAt = Date.distantPast
   /// Workspace named by a `.focusedMonitorChanged` or `.focusedWorkspaceChanged` that arrived
-  /// first in a cross-monitor focus switch (which does not pan workspaces)
-  private var monitorSwitchWorkspace: String?
-  private var workspaceSwitchWorkspace: String?
+  /// first in a cross-monitor focus switch (which does not pan workspaces), valid within 100 ms
+  private var monitorSwitch: (workspace: String, at: Date)?
+  private var workspaceSwitch: (workspace: String, at: Date)?
   /// Until when Drag counts as moving the window: it takes the mouse from every other app, so
   /// macOS reads the button as up
   private var draggedUntil = Date.distantPast
@@ -125,24 +125,26 @@ final class Border: Part {
     case .focusedMonitorChanged(let workspace, _):
       // Moving focus to another monitor also emits focusedWorkspaceChanged, in either order,
       // without panning any workspace
-      if workspaceSwitchWorkspace == workspace {
-        workspaceSwitchWorkspace = nil
+      let now = Date()
+      if let ws = workspaceSwitch, ws.workspace == workspace, now.timeIntervalSince(ws.at) < 0.1 {
+        workspaceSwitch = nil
         movedAt = .distantPast
         settleCheck?.invalidate()
         settleCheck = nil
         ring.cancelLeave()
         wake()
       } else {
-        monitorSwitchWorkspace = workspace
+        monitorSwitch = (workspace, now)
       }
     case .focusedWorkspaceChanged(let workspace, _):
-      if monitorSwitchWorkspace == workspace {
-        monitorSwitchWorkspace = nil
+      let now = Date()
+      if let ms = monitorSwitch, ms.workspace == workspace, now.timeIntervalSince(ms.at) < 0.1 {
+        monitorSwitch = nil
         wake()
       } else if glides {
         // The workspace's windows pan in (Dock/glide.m): the ring waits for them
-        workspaceSwitchWorkspace = workspace
-        movedAt = Date()
+        workspaceSwitch = (workspace, now)
+        movedAt = now
         ring.leave()
         wake()
       }
@@ -221,6 +223,13 @@ final class Border: Part {
       lastFrame = nil
       return
     }
+    // A window AeroSpace parked in a display corner (inactive workspace, or a slow app not yet
+    // moved onto screen after a workspace switch) must not be ringed there or seed `lastFrame`
+    guard Self.isMostlyOnScreen(frame) else {
+      ring.leave()
+      lastFrame = nil
+      return
+    }
     let moved = lastFrame.map { Self.differs($0, frame) } ?? false
     lastFrame = frame
     let now = Date()
@@ -267,6 +276,18 @@ final class Border: Part {
       let infos = CGWindowListCreateDescriptionFromArray(array) as? [[String: Any]]
     else { return nil }
     return infos.first
+  }
+
+  /// Whether at least half of `frame` (in Cocoa coordinates) lies on a screen.
+  private static func isMostlyOnScreen(_ frame: CGRect) -> Bool {
+    let area = frame.width * frame.height
+    guard area > 0 else { return false }
+    var shown: CGFloat = 0
+    for screen in NSScreen.screens {
+      let overlap = frame.intersection(screen.frame)
+      if !overlap.isNull { shown += overlap.width * overlap.height }
+    }
+    return shown >= area / 2
   }
 
   /// `window`'s frame in Cocoa coordinates, or nil if it is gone or not on screen.
