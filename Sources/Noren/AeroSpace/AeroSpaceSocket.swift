@@ -10,8 +10,8 @@ nonisolated final class AeroSpaceSocket: Sendable {
   /// Where AeroSpace listens for the current user.
   static var path: String { "/tmp/bobko.aerospace-\(NSUserName()).sock" }
 
+  private static let queue = DispatchQueue(label: "local.noren.aerospace")
   private let connection: NWConnection
-  private let queue = DispatchQueue(label: "local.noren.aerospace")
 
   private init(connection: NWConnection) {
     self.connection = connection
@@ -87,7 +87,7 @@ nonisolated final class AeroSpaceSocket: Sendable {
           break
         }
       }
-      connection.start(queue: queue)
+      connection.start(queue: Self.queue)
     }
   }
 }

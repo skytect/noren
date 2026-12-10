@@ -29,6 +29,8 @@ final class Strip: Part {
 
   private let log = Logger(subsystem: "local.noren", category: "strip")
   private let aeroSpace: AeroSpaceClient
+  /// AeroSpace main-mode bindings handled directly on `binding-triggered` without spawning the CLI
+  private let bindings: [String: (forward: Bool, carrying: Bool)]
   /// Hands on a vertical swipe: true for up
   private let swipedVertically: (Bool) -> Void
   private let panel = StripPanel()
@@ -41,10 +43,20 @@ final class Strip: Part {
   private var trackpads: Trackpads?
   /// The AeroSpace calls, in order, as the prefetch for a touch before the switch it ends in
   private let calls = SerialQueue()
+  /// Latest strip overlay flash task, decoupled from `calls` so UI flashes never block keypresses
+  private var flashing: Task<Void, Never>?
 
-  init(aeroSpace: AeroSpaceClient, swipedVertically: @escaping (Bool) -> Void) {
+  init(
+    config: StripConfig, aeroSpace: AeroSpaceClient, swipedVertically: @escaping (Bool) -> Void
+  ) {
     self.aeroSpace = aeroSpace
     self.swipedVertically = swipedVertically
+    var map: [String: (forward: Bool, carrying: Bool)] = [:]
+    if let prev = config.prev { map[prev] = (false, false) }
+    if let next = config.next { map[next] = (true, false) }
+    if let prevMove = config.prevMove { map[prevMove] = (false, true) }
+    if let nextMove = config.nextMove { map[nextMove] = (true, true) }
+    self.bindings = map
   }
 
   func start() {
@@ -63,20 +75,31 @@ final class Strip: Part {
   }
 
   func handle(_ event: AeroSpaceEvent) {
-    guard case .focusedWorkspaceChanged(let workspace, let left) = event else { return }
-    calls.enqueue { [self] in
-      // Focus moving to another screen changes the focused workspace too, but the one left is
-      // still on screen
-      let snapshot: AeroSpaceSnapshot
-      do {
-        snapshot = try await aeroSpace.snapshot()
-      } catch {
-        log.error("could not read the workspaces: \(error, privacy: .public)")
-        return
+    switch event {
+    case .bindingTriggered(let mode, let binding) where mode == "main":
+      if let action = bindings[binding] {
+        calls.enqueue { [self] in
+          await step(forward: action.forward, carrying: action.carrying)
+        }
       }
-      if snapshot.visible.contains(where: { $0.name == left }) { return }
-      guard snapshot.focusedWorkspace?.name == workspace else { return }
-      flash(Self.strip(of: snapshot, withSpare: false))
+    case .focusedWorkspaceChanged(let workspace, let left):
+      flashing?.cancel()
+      flashing = Task { [self] in
+        // Focus moving to another screen changes the focused workspace too, but the one left is
+        // still on screen
+        let snapshot: AeroSpaceSnapshot
+        do {
+          snapshot = try await aeroSpace.snapshot()
+        } catch {
+          log.error("could not read the workspaces: \(error, privacy: .public)")
+          return
+        }
+        guard !Task.isCancelled else { return }
+        if snapshot.visible.contains(where: { $0.name == left }) { return }
+        guard snapshot.focusedWorkspace?.name == workspace else { return }
+        flash(Self.strip(of: snapshot, withSpare: false))
+      }
+    default: break
     }
   }
 

@@ -7,7 +7,7 @@
 public struct Config: Equatable, Sendable {
   public var bar = BarConfig()
   public var status = PartConfig()
-  public var strip = PartConfig()
+  public var strip = StripConfig()
   public var pointer = PartConfig()
   public var border = BorderConfig()
   public var drag = DragConfig()
@@ -31,6 +31,19 @@ public struct Config: Equatable, Sendable {
   public var links = LinksConfig()
   public var notes = NotesConfig()
   public var focusRules: [FocusRule] = []
+
+  public init() {}
+}
+
+/// The workspace strip and trackpad/key workspace stepping.
+public struct StripConfig: Equatable, Sendable {
+  public var enable = true
+  /// Optional AeroSpace binding names (in mode "main") handled directly on `binding-triggered`
+  /// without spawning `noren workspace ...`
+  public var prev: String?
+  public var next: String?
+  public var prevMove: String?
+  public var nextMove: String?
 
   public init() {}
 }

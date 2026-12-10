@@ -115,6 +115,21 @@ final class Special: Part {
       default: break
       }
     }
+    // Hidden scratchpad windows (e.g. a floating browser window on `special`) must never hijack a
+    // monitor onto `special` when `noren special open` did not ask for them.
+    if asked == nil, case .focusedWorkspaceChanged(SpecialWorkspace.name, let previous) = event,
+      previous != SpecialWorkspace.name
+    {
+      log.notice("returning from hidden special workspace to \(previous, privacy: .public)")
+      work.enqueue { [aeroSpace, log] in
+        do {
+          _ = try await aeroSpace.run(["workspace", previous])
+        } catch {
+          log.error("could not leave special workspace: \(error, privacy: .public)")
+        }
+      }
+      return
+    }
     guard shown != nil else { return }
     switch event {
     case .focusedWorkspaceChanged(let workspace, _) where workspace != shown?.workspace:

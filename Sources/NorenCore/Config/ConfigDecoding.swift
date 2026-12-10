@@ -74,6 +74,22 @@ extension Config: Decodable {
   }
 }
 
+extension StripConfig: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case enable, prev, next, prevMove, nextMove
+  }
+
+  public init(from decoder: any Decoder) throws {
+    try rejectUnknownKeys(decoder, CodingKeys.self)
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    enable = try container.value(.enable, default: enable)
+    prev = try container.decodeIfPresent(String.self, forKey: .prev)
+    next = try container.decodeIfPresent(String.self, forKey: .next)
+    prevMove = try container.decodeIfPresent(String.self, forKey: .prevMove)
+    nextMove = try container.decodeIfPresent(String.self, forKey: .nextMove)
+  }
+}
+
 extension NotesConfig: Decodable {
   enum CodingKeys: String, CodingKey, CaseIterable {
     case enable, width, maxHeight, hideFromCapture
