@@ -137,10 +137,13 @@ final class Border: Part {
   func wake() {
     guard pacing.notified() else { return }
     fit()
-    if frames == nil {
-      frames = ring.displayLink { [unowned self] in tick() }
+    if ring.isVisible {
+      if frames == nil {
+        frames = ring.displayLink { [unowned self] in tick() }
+      }
+    } else {
+      stopFrames()
     }
-    frames?.isPaused = false
   }
 
   /// Fits the ring for a move of the window by the pointer. Called by Drag for each move of a
@@ -161,18 +164,29 @@ final class Border: Part {
     if window != target {
       target = window
       lastFrame = nil
+      stopFrames()
     }
     wake()
   }
 
-  /// A frame of the display: fits the ring if a notification waits, and pauses after a frame with
+  /// Stops the display link and resets frame pacing: an ordered-out window's display link does not
+  /// fire, so leaving pacing armed would block every future `wake()`.
+  private func stopFrames() {
+    frames?.invalidate()
+    frames = nil
+    pacing.reset()
+  }
+
+  /// A frame of the display: fits the ring if a notification waits, and stops after a frame with
   /// no fit, leaving the late look at the corners to `cornersCheck`.
   private func tick() {
     switch pacing.frame() {
-    case .redraw: fit()
+    case .redraw:
+      fit()
+      if !ring.isVisible { stopFrames() }
     case .idle: break
     case .stop:
-      frames?.isPaused = true
+      stopFrames()
       cornersCheck = Self.timer(cornersCheck, after: Self.cornersLag) { [unowned self] in fit() }
     }
   }
@@ -274,6 +288,8 @@ private final class Ring {
   private var shownBelow: Bool?
   /// Clear, out of the way of its window moving
   private(set) var isAway = false
+  /// Whether the ring window is ordered on screen
+  var isVisible: Bool { window.isVisible }
 
   init(width: CGFloat) {
     self.width = width

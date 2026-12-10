@@ -46,4 +46,10 @@ public struct FramePacing: Sendable {
     }
     return .stop
   }
+
+  /// Drops any pending frame state, e.g. when the display link stops or the target hides.
+  public mutating func reset() {
+    redrawnThisFrame = false
+    waiting = false
+  }
 }

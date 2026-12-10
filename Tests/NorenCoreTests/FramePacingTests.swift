@@ -54,4 +54,15 @@ import Testing
 
     #expect(frames == [.redraw, .redraw, .redraw])
   }
+
+  @Test func `reset lets the next notification redraw at once without a frame tick`() {
+    var pacing = FramePacing()
+    _ = pacing.notified()
+    _ = pacing.notified()
+
+    pacing.reset()
+    let now = pacing.notified()
+
+    #expect(now)
+  }
 }
