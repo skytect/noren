@@ -36,7 +36,7 @@ final class Sticky: Part {
 
   private func toggleFocused() async {
     do {
-      guard let focused = try await aeroSpace.focusedWindow() else { return }
+      guard let focused = try await aeroSpace.snapshot().focused else { return }
       if pinned.remove(focused.id) != nil {
         log.info("unpinned window \(focused.id)")
       } else {
@@ -56,16 +56,18 @@ final class Sticky: Part {
     }
   }
 
-  /// Brings the pinned windows to `workspace`; one that closed is no longer pinned
+  /// Brings the pinned windows to `workspace`, all in one step; one that closed is no longer
+  /// pinned
   private func follow(to workspace: String) async {
-    for window in pinned {
-      do {
-        _ = try await aeroSpace.run([
-          "move-node-to-workspace", "--window-id", String(window), "--", workspace,
-        ])
-      } catch {
-        pinned.remove(window)
-      }
+    do {
+      let open = Set(try await aeroSpace.snapshot().windows.map(\.id))
+      pinned.formIntersection(open)
+      try await aeroSpace.run(
+        all: pinned.sorted().map {
+          ["move-node-to-workspace", "--window-id", String($0), "--", workspace]
+        })
+    } catch {
+      log.error("could not bring the pinned windows along: \(error, privacy: .public)")
     }
   }
 }

@@ -24,9 +24,6 @@ import NorenCore
 import os
 
 final class Bar: Part {
-  /// Events come in bursts (a workspace change brings a focus change); one look covers a burst.
-  private static let coalesceDelay = Duration.milliseconds(20)
-
   private let log = Logger(subsystem: "local.noren", category: "bar")
   private let config: BarConfig
   private let aeroSpace: AeroSpaceClient
@@ -37,8 +34,13 @@ final class Bar: Part {
   let status: Status?
   private let realMenuBar = RealMenuBar()
 
-  /// AeroSpace's state as last read; nil until it first is.
+  /// AeroSpace's state as the bar shows it; nil until first read.
   private(set) var state: BarState?
+  /// AeroSpace as last read
+  private var snapshot: AeroSpaceSnapshot?
+  /// The focused window's title as last read, by AeroSpace's id of the window: read apart from the
+  /// rest, as the window's app may take its time to give it
+  private var title: (window: UInt32, text: String)?
   private(set) var mode = "main"
   private var screens: [BarScreen] = []
   /// Whether the bars are taken away from over the menu bar.
@@ -71,7 +73,7 @@ final class Bar: Part {
     status?.start { [unowned self] in redraw() }
     clock.start { [unowned self] in redraw() }
     WallpaperClock.observe { [unowned self] in showWallpapers() }
-    titles = TitleWatch { [unowned self] in refresh() }
+    titles = TitleWatch { [unowned self] in readTitle(fresh: true) }
     watch = MenuBarWatch(
       inMenuBar: { [unowned self] in inMenuBar($0) }, cover: { [unowned self] in uncover(false) })
     buildScreens()
@@ -218,46 +220,54 @@ final class Bar: Part {
     }
   }
 
-  /// Reads AeroSpace's state afresh, once for a burst of calls.
+  /// Reads AeroSpace's state afresh, once for the calls made before it starts.
   private func refresh() {
     guard !refreshQueued else { return }
     refreshQueued = true
-    Task { [unowned self] in
-      try? await Task.sleep(for: Self.coalesceDelay)
+    follow { [unowned self] aeroSpace in
       refreshQueued = false
-      follow { [unowned self] aeroSpace in
-        let changes = shownChanges
-        let state = try await Self.readState(aeroSpace)
-        // A workspace was shown meanwhile: this reading may be from before it, and would show the
-        // one left again until the next
-        guard changes == shownChanges else {
-          log.debug("dropped a reading begun before a workspace was shown")
-          return refresh()
-        }
-        titles?.follow(pid: state.focused.flatMap { state.pids[$0.key] })
-        guard state != self.state else { return }
-        self.state = state
-        redraw()
-        // System Settings may have changed the wallpaper meanwhile, unannounced
-        showWallpapers()
+      let changes = shownChanges
+      let snapshot = try await aeroSpace.snapshot()
+      // A workspace was shown meanwhile: this reading may be from before it, and would show the
+      // one left again until the next
+      guard changes == shownChanges else {
+        log.debug("dropped a reading begun before a workspace was shown")
+        return refresh()
+      }
+      self.snapshot = snapshot
+      present()
+      titles?.follow(pid: snapshot.focused?.pid)
+      if let focused = snapshot.focusedId, title?.window != focused { readTitle(fresh: false) }
+    }
+  }
+
+  /// Reads the focused window's title, apart from the bar's other reads; `fresh` for a title that
+  /// changed since the last.
+  private func readTitle(fresh: Bool) {
+    Task { [unowned self, aeroSpace, log] in
+      do {
+        let text = try await aeroSpace.focusedTitle(fresh: fresh)
+        // Focus moved on meanwhile: its own reading follows
+        guard let focused = try await aeroSpace.snapshot().focusedId,
+          focused == snapshot?.focusedId
+        else { return }
+        title = (focused, text)
+        present()
+      } catch {
+        log.error("could not read the focused window's title: \(error, privacy: .public)")
       }
     }
   }
 
-  private static func readState(_ aeroSpace: AeroSpaceClient) async throws -> BarState {
-    let workspaces = try await aeroSpace.run(
-      ["list-workspaces", "--monitor", "all", "--json", "--format", ListedWorkspace.format],
-      as: [ListedWorkspace].self)
-    let used = try await aeroSpace.run(
-      [
-        "list-workspaces", "--monitor", "all", "--empty", "no", "--json", "--format",
-        ListedWorkspace.format,
-      ], as: [ListedWorkspace].self)
-    let windows = try await aeroSpace.run(
-      ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-      as: [ListedWindow].self)
-    return BarState(
-      workspaces: workspaces, used: Set(used.map(\.name)), windows: windows,
-      focused: try await aeroSpace.focusedWindow())
+  /// Shows the last snapshot, with the title read for its focused window, if it changes the bar.
+  private func present() {
+    guard let snapshot else { return }
+    let text = title.flatMap { $0.window == snapshot.focusedId ? $0.text : nil } ?? ""
+    let state = BarState(snapshot, focusedTitle: text)
+    guard state != self.state else { return }
+    self.state = state
+    redraw()
+    // System Settings may have changed the wallpaper meanwhile, unannounced
+    showWallpapers()
   }
 }

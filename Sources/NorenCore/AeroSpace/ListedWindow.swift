@@ -1,6 +1,8 @@
 // A window as `aerospace list-windows --json --format ListedWindow.format` lists it. The format
 // asks for every field any part of noren reads, so every listing of windows decodes to this one
 // type. Its tree path and sizes are the bundled AeroSpace's own (nix/aerospace/tile-sizes.patch).
+// Not its title: AeroSpace reads each title from the window's app, so a listing with titles waits
+// for the slowest app (Accessibility, up to seconds), and delays that app's other calls too.
 import CoreGraphics
 
 /// One window in AeroSpace's list-windows output.
@@ -9,7 +11,7 @@ public struct ListedWindow: Decodable, Equatable, Sendable {
   public static let format =
     "%{window-id} %{window-id-native} %{window-parent-container-layout} %{window-is-fullscreen}"
     + " %{workspace} %{workspace-is-visible} %{app-pid} %{app-bundle-id} %{app-name}"
-    + " %{window-tree-path} %{window-size-asked} %{window-size-taken} %{window-title}"
+    + " %{window-tree-path} %{window-size-asked} %{window-size-taken}"
 
   /// What AeroSpace prints for `%{app-bundle-id}` when the app has no bundle id
   /// (AeroSpace's Sources/AppBundle/command/format.swift).
@@ -33,7 +35,6 @@ public struct ListedWindow: Decodable, Equatable, Sendable {
     case pid = "app-pid"
     case bundleId = "app-bundle-id"
     case appName = "app-name"
-    case title = "window-title"
     case treePath = "window-tree-path"
     case sizeAsked = "window-size-asked"
     case sizeTaken = "window-size-taken"
@@ -77,6 +78,8 @@ public struct ListedWindow: Decodable, Equatable, Sendable {
   /// `v_accordion` or `floating`; AeroSpace names other values for a window it does not lay out,
   /// such as a minimized one
   public let layout: String
+  /// Whether the window floats; AeroSpace's `layout floating` on it would do nothing but say so
+  public var isFloating: Bool { layout == "floating" }
   /// Whether AeroSpace's `fullscreen` fills its monitor with the window
   public let isFullscreen: Bool
   public let workspace: String
@@ -87,7 +90,6 @@ public struct ListedWindow: Decodable, Equatable, Sendable {
   /// The app's bundle id, nil for an app without one
   public let bundleId: String?
   public let appName: String
-  public let title: String
   /// The containers from the workspace's root down to the window, then the window, as the last
   /// layout gave them; empty when the window is not tiled
   public let treePath: [TreeStep]
@@ -97,7 +99,7 @@ public struct ListedWindow: Decodable, Equatable, Sendable {
   public init(
     id: UInt32, nativeId: UInt32?, layout: String, isFullscreen: Bool = false, workspace: String,
     isWorkspaceVisible: Bool = true, pid: Int32, bundleId: String?, appName: String,
-    title: String, treePath: [TreeStep] = [], sizeSet: SizeSet? = nil
+    treePath: [TreeStep] = [], sizeSet: SizeSet? = nil
   ) {
     self.id = id
     self.nativeId = nativeId
@@ -108,7 +110,6 @@ public struct ListedWindow: Decodable, Equatable, Sendable {
     self.pid = pid
     self.bundleId = bundleId
     self.appName = appName
-    self.title = title
     self.treePath = treePath
     self.sizeSet = sizeSet
   }
@@ -135,7 +136,6 @@ public struct ListedWindow: Decodable, Equatable, Sendable {
       pid: try container.decode(Int32.self, forKey: .pid),
       bundleId: bundleId == Self.noBundleId ? nil : bundleId,
       appName: try container.decode(String.self, forKey: .appName),
-      title: try container.decode(String.self, forKey: .title),
       treePath: try Self.treePath(container.decode(String.self, forKey: .treePath), container),
       sizeSet: try Self.sizeSet(
         asked: container.decode(String.self, forKey: .sizeAsked),

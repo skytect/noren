@@ -9,7 +9,7 @@ import Testing
   {
     ListedWindow(
       id: id, nativeId: nativeId, layout: layout, workspace: workspace, pid: 1, bundleId: nil,
-      appName: "App", title: "")
+      appName: "App")
   }
 
   /// Workspace `name` on screen `monitorId`

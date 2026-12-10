@@ -74,13 +74,10 @@ final class Overview: Part {
       let windows: [ListedWindow]
       let focused: UInt32?
       do {
-        listed = try await aeroSpace.run(
-          ["list-workspaces", "--all", "--json", "--format", ListedWorkspace.format],
-          as: [ListedWorkspace].self)
-        windows = try await aeroSpace.run(
-          ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self)
-        focused = try await aeroSpace.focusedWindow()?.id
+        let snapshot = try await aeroSpace.snapshot()
+        listed = snapshot.workspaces
+        windows = snapshot.windows
+        focused = snapshot.focusedId
       } catch {
         log.error("could not list the workspaces: \(error, privacy: .public)")
         if !Task.isCancelled { opening = nil }

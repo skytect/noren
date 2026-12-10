@@ -79,6 +79,15 @@ public struct AeroSpaceReader {
 }
 
 extension AeroSpaceWire {
+  /// Whether the aerospace command `args` leaves what AeroSpace lists as it was: a query (isQuery
+  /// in nix/aerospace/fast-queries.patch), or moving the mouse.
+  public static func isReadOnly(_ args: [String]) -> Bool {
+    [
+      "list-windows", "list-workspaces", "list-monitors", "list-apps", "list-modes", "config",
+      "move-mouse",
+    ].contains(args.first)
+  }
+
   /// What AeroSpace's stderr says when a command about the focused window finds none
   /// (noWindowIsFocused in AeroSpace's sources).
   static let noWindowFocusedMessage = "No window is focused"

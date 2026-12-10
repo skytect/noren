@@ -1,5 +1,5 @@
-// What the bar shows of AeroSpace, worked out from its `list-workspaces` and `list-windows`
-// output: each screen's workspace chips, the one on screen, which screens are busy (their
+// What the bar shows of AeroSpace, worked out from its windows and workspaces as listed
+// (AeroSpaceSnapshot): each screen's workspace chips, the one on screen, which screens are busy (their
 // workspace has tiled windows, so the bar and the gaps go black), and the focused app.
 
 /// An app as the bar keys it: by bundle id, or by process for the rare app without one.
@@ -44,16 +44,13 @@ public struct BarState: Equatable, Sendable {
   public let pids: [AppKey: Int32]
   public let focused: FocusedApp?
 
-  /// The state AeroSpace's listings give: `workspaces` on every screen, the names of those with
-  /// windows (`used`), every window, and the focused one (nil when none is).
-  public init(
-    workspaces: [ListedWorkspace], used: Set<String>, windows: [ListedWindow],
-    focused: ListedWindow?
-  ) {
+  /// The state `snapshot` gives, with `focusedTitle` the focused window's title.
+  public init(_ snapshot: AeroSpaceSnapshot, focusedTitle: String) {
+    let used = snapshot.used
     var tiled: Set<String> = []
     var apps: [String: [AppKey]] = [:]
     var pids: [AppKey: Int32] = [:]
-    for window in windows {
+    for window in snapshot.windows {
       if window.layout != "floating" { tiled.insert(window.workspace) }
       let key = AppKey(bundleId: window.bundleId, pid: window.pid)
       pids[key] = window.pid
@@ -65,7 +62,7 @@ public struct BarState: Equatable, Sendable {
     var visible: [Int: String] = [:]
     var busy: Set<Int> = []
     var focusedScreen: Int?
-    for workspace in workspaces {
+    for workspace in snapshot.workspaces {
       let screen = workspace.monitorId - 1
       if workspace.isVisible {
         visible[screen] = workspace.name
@@ -78,10 +75,10 @@ public struct BarState: Equatable, Sendable {
         chips[screen, default: []].append(workspace.name)
       }
     }
-    let focusedApp = focused.map { window in
+    let focusedApp = snapshot.focused.map { window in
       let key = AppKey(bundleId: window.bundleId, pid: window.pid)
       pids[key] = window.pid
-      return FocusedApp(key: key, name: window.appName, title: window.title)
+      return FocusedApp(key: key, name: window.appName, title: focusedTitle)
     }
     self.chips = chips
     self.visible = visible

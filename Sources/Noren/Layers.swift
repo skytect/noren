@@ -35,9 +35,7 @@ final class Layers: Part {
     guard let skyLight = SkyLight.shared else { return }
     let windows: [ListedWindow]
     do {
-      windows = try await aeroSpace.run(
-        ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self)
+      windows = try await aeroSpace.snapshot().windows
     } catch {
       log.error("could not list the windows: \(error, privacy: .public)")
       return

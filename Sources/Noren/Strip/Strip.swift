@@ -67,13 +67,15 @@ final class Strip: Part {
     calls.enqueue { [self] in
       // Focus moving to another screen changes the focused workspace too, but the one left is
       // still on screen
+      let snapshot: AeroSpaceSnapshot
       do {
-        let visible = try await aeroSpace.workspaceNames(["--monitor", "all", "--visible"])
-        if visible.contains(left) { return }
+        snapshot = try await aeroSpace.snapshot()
       } catch {
-        log.error("could not read the visible workspaces: \(error, privacy: .public)")
+        log.error("could not read the workspaces: \(error, privacy: .public)")
+        return
       }
-      flash(await workspaces(withSpare: false))
+      if snapshot.visible.contains(where: { $0.name == left }) { return }
+      flash(Self.strip(of: snapshot, withSpare: false))
     }
   }
 
@@ -168,14 +170,18 @@ final class Strip: Part {
   /// The focused screen's strip, nil when AeroSpace does not answer.
   private func workspaces(withSpare: Bool) async -> StripWorkspaces? {
     do {
-      let listed = try await aeroSpace.run(
-        ["list-workspaces", "--monitor", "focused", "--json", "--format", ListedWorkspace.format],
-        as: [ListedWorkspace].self)
-      let used = try await aeroSpace.workspaceNames(["--monitor", "focused", "--empty", "no"])
-      return StripWorkspaces(listed: listed, used: Set(used), withSpare: withSpare)
+      return Self.strip(of: try await aeroSpace.snapshot(), withSpare: withSpare)
     } catch {
       log.error("could not read the workspaces: \(error, privacy: .public)")
       return nil
     }
+  }
+
+  /// The focused screen's strip in `snapshot`
+  private static func strip(of snapshot: AeroSpaceSnapshot, withSpare: Bool) -> StripWorkspaces? {
+    let screen = snapshot.focusedWorkspace?.monitorId
+    return StripWorkspaces(
+      listed: snapshot.workspaces.filter { $0.monitorId == screen }, used: snapshot.used,
+      withSpare: withSpare)
   }
 }

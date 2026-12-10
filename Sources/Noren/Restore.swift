@@ -7,7 +7,9 @@
 // ~/Library/Application Support/noren/snapshot.json: the regular apps from an Applications
 // folder that have windows, and each window's AeroSpace workspace and title. It is taken again
 // shortly after each AeroSpace event that may change where windows are or which has focus, and
-// each app launch or quit. A resize or reorder within a workspace changes its tiles, which
+// each app launch or quit, from AeroSpaceClient's snapshot. AeroSpace reads a title from the
+// window's app, which may be slow to answer, so the titles are read again only when a window
+// without one is listed, and all of them as the session ends. A resize or reorder within a workspace changes its tiles, which
 // AeroSpace tells (layout-changed, nix/aerospace/tile-sizes.patch). When macOS announces a logout,
 // restart or shutdown, one last snapshot is marked as the session's end and kept from then on, so
 // the apps quitting one by one do not empty it.
@@ -73,6 +75,8 @@ final class Restore: Part {
   private let work = SerialQueue()
   /// The latest snapshot taken
   private var last: RestoreSnapshot?
+  /// Each window's title for the snapshot, by AeroSpace's window id
+  private var titles: [UInt32: String] = [:]
   /// The apps being brought back, by bundle id
   private var restoring: [String: RestoringApp] = [:]
   private var launched = false
@@ -180,14 +184,16 @@ final class Restore: Part {
   /// last one taken if AeroSpace no longer answers.
   private func save(apps: [String], ending: Bool) {
     work.enqueue { [self] in
-      var listing: Listing?
+      var listing: AeroSpaceSnapshot?
       do {
-        listing = try await list()
+        listing = try await aeroSpace.snapshot()
       } catch {
         log.error("could not list the windows: \(error, privacy: .public)")
         listing = nil
       }
-      if let found = listing, await rebuildTrees(found.windows) { listing = try? await list() }
+      if let found = listing, await rebuildTrees(found.windows) {
+        listing = try? await aeroSpace.snapshot()
+      }
       if let found = listing, let recorded = placements, recorded.aeroSpace == Self.aeroSpacePid() {
         // Windows the restarted AeroSpace has found since the rest went back go back too, and
         // the record is taken from where they are then
@@ -199,7 +205,7 @@ final class Restore: Part {
           } catch {
             log.error("could not put back windows found late: \(error, privacy: .public)")
           }
-          listing = try? await list()
+          listing = try? await aeroSpace.snapshot()
         }
       }
       if let listing, let pid = Self.aeroSpacePid(),
@@ -208,15 +214,18 @@ final class Restore: Part {
         let fresh = WorkspacePlacements(
           listing.windows, workspaces: listing.workspaces, focused: listing.focused,
           aeroSpace: pid)
-        placements = placements?.carried(into: fresh, alive: Self.windowServerIds()) ?? fresh
+        // Only windows still waiting to go back are looked for among the window server's
+        let alive = placements?.waiting == nil ? [] : Self.windowServerIds()
+        placements = placements?.carried(into: fresh, alive: alive) ?? fresh
       }
       if let listing {
+        await readTitles(of: listing.windows, all: ending)
         last = RestoreSnapshot(
           boot: Self.bootSession(), apps: apps,
           windows: listing.windows.map {
             (
               appId: $0.bundleId,
-              window: .init(workspace: $0.workspace, title: $0.title, id: $0.nativeId)
+              window: .init(workspace: $0.workspace, title: titles[$0.id] ?? "", id: $0.nativeId)
             )
           })
       }
@@ -269,22 +278,38 @@ final class Restore: Part {
       .processIdentifier
   }
 
-  /// AeroSpace's windows, workspaces and focused window, as listed at one moment
-  private struct Listing {
-    let windows: [ListedWindow]
-    let workspaces: [ListedWorkspace]
-    let focused: ListedWindow?
+  /// A window's title as `list-windows --json --format TitledWindow.format` lists it
+  private nonisolated struct TitledWindow: Decodable {
+    static let format = "%{window-id} %{window-title}"
+
+    enum CodingKeys: String, CodingKey {
+      case id = "window-id"
+      case title = "window-title"
+    }
+
+    let id: UInt32
+    let title: String
   }
 
-  private func list() async throws -> Listing {
-    let windows = try await aeroSpace.run(
-      ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-      as: [ListedWindow].self)
-    let workspaces = try await aeroSpace.run(
-      ["list-workspaces", "--monitor", "all", "--json", "--format", ListedWorkspace.format],
-      as: [ListedWorkspace].self)
-    return Listing(
-      windows: windows, workspaces: workspaces, focused: try await aeroSpace.focusedWindow())
+  /// The titles of the windows AeroSpace lists with `filter` (`--all`, `--pid PID`), by AeroSpace's
+  /// window id. AeroSpace asks each window's app, which may take its time, so titles are read only
+  /// where they are needed.
+  private func listTitles(_ filter: [String]) async throws -> [UInt32: String] {
+    let read = try await aeroSpace.run(
+      ["list-windows"] + filter + ["--json", "--format", TitledWindow.format],
+      as: [TitledWindow].self)
+    return Dictionary(read.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  /// Reads every window's title for the snapshot when `windows` has one not read yet, or when
+  /// `all`, as the session ends; otherwise a window keeps the title it had when first listed
+  private func readTitles(of windows: [ListedWindow], all: Bool) async {
+    guard all || windows.contains(where: { titles[$0.id] == nil }) else { return }
+    do {
+      titles = try await listTitles(["--all"])
+    } catch {
+      log.error("could not read the windows' titles: \(error, privacy: .public)")
+    }
   }
 
   /// Once AeroSpace is a new process, puts the windows, the screens' workspaces and focus back as
@@ -293,9 +318,9 @@ final class Restore: Part {
     guard let recorded = placements, let pid = Self.aeroSpacePid(), recorded.aeroSpace != pid
     else { return }
     let started = ContinuousClock.now
-    let listing: Listing
+    let listing: AeroSpaceSnapshot
     do {
-      listing = try await list()
+      listing = try await aeroSpace.snapshot()
     } catch {
       // The record stays, tagged with the old process, so snapshots meanwhile leave it alone and
       // the next connection puts the windows back: dropped, the next snapshot would record the
@@ -418,10 +443,10 @@ final class Restore: Part {
   private func place(_ app: RestoringApp, pid: pid_t) {
     work.enqueue { [self] in
       let all: [ListedWindow]
+      let named: [UInt32: String]
       do {
-        all = try await aeroSpace.run(
-          ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self)
+        all = try await aeroSpace.snapshot().windows
+        named = try await listTitles(["--pid", String(pid)])
       } catch {
         log.error("could not list the windows: \(error, privacy: .public)")
         app.settling = false
@@ -429,9 +454,9 @@ final class Restore: Part {
         return
       }
       let windows = all.filter { $0.pid == pid }
+      let title = { (window: ListedWindow) in named[window.id] ?? "" }
       let recorded = app.windows
-      let matching = TitleMatching(
-        windows: windows.map(\.title), recorded: recorded.map(\.title))
+      let matching = TitleMatching(windows: windows.map(title), recorded: recorded.map(\.title))
       var done: [String] = []
       var moves: [[String]] = []
       for pair in matching.pairs {
@@ -441,11 +466,11 @@ final class Restore: Part {
         }
         let workspace = recorded[pair.recorded].workspace
         if window.workspace == workspace {
-          done.append("\"\(window.title)\" stays on \(workspace)")
+          done.append("\"\(title(window))\" stays on \(workspace)")
           continue
         }
         moves.append(["move-node-to-workspace", "--window-id", String(window.id), "--", workspace])
-        done.append("\"\(window.title)\" to \(workspace)")
+        done.append("\"\(title(window))\" to \(workspace)")
       }
       // All at once, so the app's windows leave in one layout
       if !moves.isEmpty {
@@ -458,11 +483,11 @@ final class Restore: Part {
       for index in matching.unmatchedWindows {
         let window = windows[index]
         guard let nativeId = window.nativeId else {
-          done.append("\"\(window.title)\" not closed: AeroSpace lost its id")
+          done.append("\"\(title(window))\" not closed: AeroSpace lost its id")
           continue
         }
         let closed = await Self.closeWindow(nativeId, of: pid)
-        done.append("\"\(window.title)\"" + (closed ? " closed" : " not closed"))
+        done.append("\"\(title(window))\"" + (closed ? " closed" : " not closed"))
       }
       if !matching.unmatchedRecorded.isEmpty {
         done.append("\(matching.unmatchedRecorded.count) recorded windows did not open")

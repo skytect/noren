@@ -17,7 +17,7 @@ enum Keys {
   }
 
   /// A mode as `aerospace config` gives it: each key's command, or list of commands
-  private struct Mode: Decodable {
+  private nonisolated struct Mode: Decodable {
     let bindings: [String: [String]]
 
     enum CodingKeys: String, CodingKey {
@@ -31,7 +31,7 @@ enum Keys {
     }
   }
 
-  private struct CommandList: Decodable {
+  private nonisolated struct CommandList: Decodable {
     let list: [String]
 
     init(from decoder: any Decoder) throws {

@@ -46,10 +46,9 @@ final class Hints: Part {
   private func show() async {
     let windows: [ListedWindow]
     do {
-      windows = try await aeroSpace.run(
-        ["list-windows", "--workspace", "visible", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self)
-      focusedBefore = try await aeroSpace.focusedWindow()?.id
+      let snapshot = try await aeroSpace.snapshot()
+      windows = snapshot.windows.filter(\.isWorkspaceVisible)
+      focusedBefore = snapshot.focusedId
     } catch {
       log.error("could not list the windows: \(error, privacy: .public)")
       return

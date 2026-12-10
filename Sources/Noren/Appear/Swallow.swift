@@ -43,32 +43,30 @@ final class Swallow {
     }
   }
 
-  /// Brings back each terminal window whose swallower has closed.
+  /// Brings back each terminal window whose swallower has closed, all in one step.
   func release() async {
     let open = WindowFrames.existing(Array(swallowed.keys))
     let closed = swallowed.filter { !open.contains($0.key) }
     guard !closed.isEmpty else { return }
     let waiting: [ListedWindow]
     do {
-      waiting = try await aeroSpace.run(
-        [
-          "list-windows", "--workspace", Swallowing.workspace, "--json", "--format",
-          ListedWindow.format,
-        ], as: [ListedWindow].self)
+      waiting = try await aeroSpace.snapshot().windows(on: Swallowing.workspace)
     } catch {
       log.error("could not list the swallowed windows: \(error, privacy: .public)")
       return
     }
+    var commands: [[String]] = []
     for (window, entry) in closed {
       swallowed[window] = nil
       guard let terminal = waiting.first(where: { $0.nativeId == entry.terminal }) else { continue }
-      do {
-        _ = try await aeroSpace.run(
-          ["move-node-to-workspace", "--window-id", String(terminal.id), entry.workspace])
-        _ = try await aeroSpace.run(["focus", "--window-id", String(terminal.id)])
-      } catch {
-        log.error("could not bring back window \(terminal.id): \(error, privacy: .public)")
-      }
+      commands.append(
+        ["move-node-to-workspace", "--window-id", String(terminal.id), entry.workspace])
+      commands.append(["focus", "--window-id", String(terminal.id)])
+    }
+    do {
+      try await aeroSpace.run(all: commands)
+    } catch {
+      log.error("could not bring back the swallowed windows: \(error, privacy: .public)")
     }
   }
 

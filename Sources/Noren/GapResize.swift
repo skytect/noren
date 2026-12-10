@@ -67,11 +67,9 @@ final class GapResize {
     }
     listings.enqueue { [self] in
       do {
-        let windows = try await aeroSpace.run(
-          ["list-windows", "--workspace", "visible", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self)
-        let tiled = windows.compactMap { window -> TiledWindow? in
-          guard window.layout.hasSuffix("_tiles") || window.layout.hasSuffix("_accordion"),
+        let tiled = try await aeroSpace.snapshot().windows.compactMap { window -> TiledWindow? in
+          guard window.isWorkspaceVisible,
+            window.layout.hasSuffix("_tiles") || window.layout.hasSuffix("_accordion"),
             let nativeId = window.nativeId
           else { return nil }
           return TiledWindow(id: window.id, nativeId: nativeId)

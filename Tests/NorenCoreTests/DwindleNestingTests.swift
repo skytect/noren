@@ -9,7 +9,7 @@ import Testing
   {
     ListedWindow(
       id: id, nativeId: nativeId, layout: layout, workspace: workspace, pid: 1, bundleId: nil,
-      appName: "app", title: "title")
+      appName: "app")
   }
 
   @Test func `a third tiled window side by side joins the window to its left`() {

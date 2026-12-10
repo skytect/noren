@@ -11,27 +11,27 @@ import Testing
     ListedWorkspace(name: "4", monitorId: 2, isVisible: true, isFocused: false),
     ListedWorkspace(name: "5", monitorId: 2, isVisible: false, isFocused: false),
   ]
-  let used: Set<String> = ["1", "3", "4"]
   let windows = [
-    Self.window(on: "1", layout: "h_tiles", pid: 10, bundleId: "com.example.terminal"),
-    Self.window(on: "3", layout: "floating", pid: 20, bundleId: "com.example.calculator"),
-    Self.window(on: "4", layout: "v_accordion", pid: 30, bundleId: "com.example.browser"),
-    Self.window(on: "4", layout: "h_tiles", pid: 10, bundleId: "com.example.terminal"),
-    Self.window(on: "4", layout: "h_tiles", pid: 31, bundleId: "com.example.browser"),
+    Self.window(1, on: "1", layout: "h_tiles", pid: 10, bundleId: "com.example.terminal"),
+    Self.window(2, on: "3", layout: "floating", pid: 20, bundleId: "com.example.calculator"),
+    Self.window(3, on: "4", layout: "v_accordion", pid: 30, bundleId: "com.example.browser"),
+    Self.window(4, on: "4", layout: "h_tiles", pid: 10, bundleId: "com.example.terminal"),
+    Self.window(5, on: "4", layout: "h_tiles", pid: 31, bundleId: "com.example.browser"),
   ]
 
-  /// A window of the app `bundleId` (process `pid`) on `workspace`, in a container laid out as
-  /// `layout`. The bar does not read the other fields.
+  /// The window `id` of the app `bundleId` (process `pid`) on `workspace`, in a container laid out
+  /// as `layout`. The bar does not read the other fields.
   static func window(
-    on workspace: String, layout: String = "h_tiles", pid: Int32, bundleId: String?
+    _ id: UInt32, on workspace: String, layout: String = "h_tiles", pid: Int32, bundleId: String?
   ) -> ListedWindow {
     ListedWindow(
-      id: 1, nativeId: 1, layout: layout, workspace: workspace, pid: pid, bundleId: bundleId,
-      appName: "app", title: "title")
+      id: id, nativeId: id, layout: layout, workspace: workspace, pid: pid, bundleId: bundleId,
+      appName: "app")
   }
 
-  func state(focused: ListedWindow? = nil) -> BarState {
-    BarState(workspaces: workspaces, used: used, windows: windows, focused: focused)
+  func state() -> BarState {
+    BarState(
+      AeroSpaceSnapshot(windows: windows, workspaces: workspaces, focusedId: nil), focusedTitle: "")
   }
 
   @Test func `a screen's chips are its workspaces with windows and the one on screen`() {
@@ -40,12 +40,14 @@ import Testing
 
   @Test func `the special workspace has no chip, windows or not`() {
     let state = BarState(
-      workspaces: workspaces + [
-        ListedWorkspace(name: "special", monitorId: 1, isVisible: false, isFocused: false)
-      ],
-      used: used.union(["special"]),
-      windows: windows + [Self.window(on: "special", layout: "floating", pid: 40, bundleId: nil)],
-      focused: nil)
+      AeroSpaceSnapshot(
+        windows: windows + [
+          Self.window(6, on: "special", layout: "floating", pid: 40, bundleId: nil)
+        ],
+        workspaces: workspaces + [
+          ListedWorkspace(name: "special", monitorId: 1, isVisible: false, isFocused: false)
+        ], focusedId: nil),
+      focusedTitle: "")
 
     #expect(state.chips == [0: ["1", "2", "3"], 1: ["4"]])
   }
@@ -67,10 +69,23 @@ import Testing
     #expect(state().focusedScreen == 0)
   }
 
-  @Test func `an app without a bundle id is keyed by its process`() {
-    let focused = Self.window(on: "2", pid: 77, bundleId: nil)
+  @Test func `the focused app is the focused window's, with the title given`() {
+    let state = BarState(
+      AeroSpaceSnapshot(windows: windows, workspaces: workspaces, focusedId: 3),
+      focusedTitle: "Docs")
 
-    #expect(state(focused: focused).focused?.key == .process(77))
+    #expect(state.focused?.key == .bundle("com.example.browser"))
+    #expect(state.focused?.title == "Docs")
+  }
+
+  @Test func `an app without a bundle id is keyed by its process`() {
+    let state = BarState(
+      AeroSpaceSnapshot(
+        windows: windows + [Self.window(9, on: "2", pid: 77, bundleId: nil)],
+        workspaces: workspaces, focusedId: 9),
+      focusedTitle: "")
+
+    #expect(state.focused?.key == .process(77))
   }
 
   @Test func `showing a workspace on a screen focuses that screen`() {

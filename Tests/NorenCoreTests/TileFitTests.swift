@@ -16,7 +16,7 @@ import Testing
     ListedWindow(
       id: id, nativeId: 100 + id, layout: containers.last?.layout ?? "floating",
       workspace: workspace, isWorkspaceVisible: visible, pid: 1, bundleId: "com.example.sheets",
-      appName: "Sheets", title: "book \(id)",
+      appName: "Sheets",
       treePath: containers + [ListedWindow.TreeStep("window", tile)],
       sizeSet: ListedWindow.SizeSet(
         asked: tile.size, taken: CGSize(width: width ?? tile.width, height: tile.height)))
@@ -149,7 +149,7 @@ import Testing
     let windows = [0, 405].enumerated().map { index, y in
       ListedWindow(
         id: UInt32(index + 1), nativeId: UInt32(index + 101), layout: "v_tiles", workspace: "1",
-        pid: 1, bundleId: nil, appName: "Editor", title: "",
+        pid: 1, bundleId: nil, appName: "Editor",
         treePath: [column, .init("window", CGRect(x: 0, y: y, width: 1000, height: 395))],
         sizeSet: .init(
           asked: CGSize(width: 1000, height: 395), taken: CGSize(width: 1000, height: 500)))
@@ -175,7 +175,7 @@ import Testing
       ListedWindow(
         id: listed.id, nativeId: listed.nativeId, layout: listed.layout,
         workspace: listed.workspace,
-        pid: listed.pid, bundleId: listed.bundleId, appName: listed.appName, title: listed.title,
+        pid: listed.pid, bundleId: listed.bundleId, appName: listed.appName,
         treePath: listed.treePath,
         sizeSet: .init(
           asked: CGSize(width: 300, height: 800), taken: CGSize(width: 300, height: 800)))

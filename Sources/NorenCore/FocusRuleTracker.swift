@@ -22,6 +22,11 @@ public struct FocusRuleTracker {
     inside = Array(repeating: false, count: rules.count)
   }
 
+  /// Whether a rule looks at the window's title: else any title does
+  public var readsTitles: Bool {
+    titles.contains { $0 != nil }
+  }
+
   /// The commands for focus having moved to `window` (nil when no window is focused): the leave
   /// commands of the rules focus left, then the enter commands of the rules it entered.
   public mutating func focus(_ window: FocusedWindow?) -> [[String]] {

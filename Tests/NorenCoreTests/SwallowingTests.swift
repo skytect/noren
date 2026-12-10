@@ -12,7 +12,7 @@ import Testing
   ) -> ListedWindow {
     ListedWindow(
       id: id, nativeId: id, layout: layout, workspace: workspace, pid: pid, bundleId: bundleId,
-      appName: "App", title: "")
+      appName: "App")
   }
 
   func swallowed(_ window: UInt32, among windows: [ListedWindow]) -> UInt32? {

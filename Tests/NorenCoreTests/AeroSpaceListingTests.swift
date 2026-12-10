@@ -16,7 +16,6 @@ import Testing
       "window-parent-container-layout" : "h_tiles",
       "window-size-asked" : "496.0 1606.0",
       "window-size-taken" : "550.0 1606.0",
-      "window-title" : "a | title",
       "window-tree-path" : "h_tiles 0.0 33.0 3008.0 1606.0 / v_tiles 1504.0 33.0 1504.0 1606.0 / window 1504.0 33.0 1504.0 800.5",
       "workspace" : "1",
       "workspace-is-visible" : true
@@ -81,7 +80,7 @@ import Testing
       try listed(window) == [
         ListedWindow(
           id: 16, nativeId: 208, layout: "h_tiles", workspace: "1", pid: 958,
-          bundleId: "com.example.terminal", appName: "Terminal", title: "a | title",
+          bundleId: "com.example.terminal", appName: "Terminal",
           treePath: [
             .init("h_tiles", CGRect(x: 0, y: 33, width: 3008, height: 1606)),
             .init("v_tiles", CGRect(x: 1504, y: 33, width: 1504, height: 1606)),

@@ -5,7 +5,7 @@ import Testing
   func window(_ id: UInt32, on workspace: String) -> ListedWindow {
     ListedWindow(
       id: id, nativeId: id + 100, layout: "h_tiles", workspace: workspace, pid: 1,
-      bundleId: "com.example.app", appName: "App", title: "window \(id)")
+      bundleId: "com.example.app", appName: "App")
   }
 
   func workspace(_ name: String, monitor: Int = 1, focused: Bool = false) -> ListedWorkspace {

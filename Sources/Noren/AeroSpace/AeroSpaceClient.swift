@@ -1,8 +1,20 @@
+// noren's way to AeroSpace: its commands, the events every part follows, and AeroSpace's windows
+// and workspaces as listed once for each change, which every part reads (snapshot).
+//
+// The parts follow the same events, and each used to ask AeroSpace for what it needed after each:
+// a dozen requests for one focus change, queued on AeroSpace's main thread behind one another and
+// behind the keys pressed. Now one listing of the windows and one of the workspaces serve them
+// all: a part asks for the snapshot, and gets the one listed since the last change, the one being
+// listed, or a new one. A change is an event that may move windows or focus (all but a key pressed
+// or a mode entered), or a command noren sent that changes what AeroSpace lists (all but
+// AeroSpaceWire.isReadOnly), counted once as it goes out and again once AeroSpace has answered:
+// AeroSpace may answer a listing between the two. Events that arrive together are handed to every
+// part before any part's work runs, so they cost one listing. The focused window is the one AeroSpace's focus-changed events name, read once as the
+// connection opens. Listing and decoding run off the main thread.
 import Foundation
 import NorenCore
 import os
 
-/// noren's way to AeroSpace: its commands, and the events every part follows.
 final class AeroSpaceClient {
   private let log = Logger(subsystem: "local.noren", category: "aerospace")
 
@@ -17,11 +29,27 @@ final class AeroSpaceClient {
   /// leaves the facts read before.
   private(set) var configFacts: AeroSpaceConfigFacts?
 
+  /// The changes counted so far
+  private var changes = 0
+  /// AeroSpace's focused window, as its events last named it
+  private var focusedId: UInt32?
+  /// The latest snapshot, and the count of changes it was listed after
+  private var listed: (changes: Int, snapshot: AeroSpaceSnapshot)?
+  /// The listing under way, and the count of changes it was started after
+  private var listing: (changes: Int, task: Task<AeroSpaceSnapshot, any Error>)?
+  /// The focused window's title, and the count of changes it was read after
+  private var title: (changes: Int, task: Task<String, any Error>)?
+
+  // MARK: Commands
+
   /// Runs the aerospace command `args` and returns its output. Each command has a connection of
   /// its own, as with AeroSpace's command-line client, so commands from different parts do not
   /// wait for each other.
-  nonisolated func run(_ args: [String]) async throws(AeroSpaceError) -> String {
-    try AeroSpaceWire.output(ofAnswer: try await answerFrame(args))
+  func run(_ args: [String]) async throws(AeroSpaceError) -> String {
+    let readOnly = AeroSpaceWire.isReadOnly(args)
+    if !readOnly { changes += 1 }
+    defer { if !readOnly { changes += 1 } }
+    return try AeroSpaceWire.output(ofAnswer: try await Self.answerFrame(args))
   }
 
   /// Runs the aerospace commands `commands`, each its arguments, one after another as one command
@@ -29,27 +57,89 @@ final class AeroSpaceClient {
   /// changes in one step. Each runs whether or not the ones before it failed; throws with what
   /// AeroSpace said of those that did. Only that tells: the exit code is the last command's, and a
   /// command told `--fail-if-noop` fails without a word when there is nothing to do.
-  nonisolated func run(all commands: [[String]]) async throws(AeroSpaceError) {
+  func run(all commands: [[String]]) async throws(AeroSpaceError) {
+    guard !commands.isEmpty else { return }
     guard let expression = AeroSpaceShell.sequence(commands) else {
       throw .malformed("a request noren could not encode: an argument with both quote characters")
     }
-    let answer = try AeroSpaceWire.Answer(json: try await answerFrame(["eval", "--", expression]))
+    changes += 1
+    defer { changes += 1 }
+    let answer = try AeroSpaceWire.Answer(
+      json: try await Self.answerFrame(["eval", "--", expression]))
     guard answer.stderr.isEmpty else {
       throw .failed(exitCode: answer.exitCode, stderr: answer.stderr)
     }
   }
 
-  /// The answer frame to the aerospace command `args`.
-  private nonisolated func answerFrame(_ args: [String]) async throws(AeroSpaceError) -> Data {
-    let socket = try await AeroSpaceSocket.open()
-    defer { socket.close() }
-    try await socket.send(try Self.request(args))
-    return try await AeroSpaceFrames(socket).next()
+  /// Runs the aerospace query `args`, which prints JSON (`--json`), and decodes its output, off the
+  /// main thread.
+  func run<T: Decodable & Sendable>(_ args: [String], as type: T.Type) async throws -> T {
+    try await Self.decoded(type, from: run(args))
   }
 
-  /// Runs the aerospace command `args`, which prints JSON (`--json`), and decodes its output.
-  nonisolated func run<T: Decodable>(_ args: [String], as type: T.Type) async throws -> T {
-    try JSONDecoder().decode(type, from: Data(try await run(args).utf8))
+  // MARK: The state every part reads
+
+  /// AeroSpace's windows, workspaces and focused window as listed after the last change; with
+  /// `fresh`, after now, for a change AeroSpace may have made without an event (a new native tab).
+  func snapshot(fresh: Bool = false) async throws -> AeroSpaceSnapshot {
+    if fresh { changes += 1 }
+    let wanted = changes
+    if let listed, listed.changes >= wanted { return listed.snapshot }
+    if let listing, listing.changes >= wanted { return try await listing.task.value }
+    let task = Task { [focusedId] in try await Self.list(focusedId: focusedId) }
+    listing = (wanted, task)
+    defer { if listing?.changes == wanted { listing = nil } }
+    let snapshot = try await task.value
+    if (listed?.changes ?? -1) < wanted { listed = (wanted, snapshot) }
+    log.debug("listed \(snapshot.windows.count) windows after change \(wanted)")
+    return snapshot
+  }
+
+  /// The focused window's title, "" when no window is focused, as read after the last change; with
+  /// `fresh`, after now, for a title changed meanwhile. AeroSpace reads it from the window's app,
+  /// which may take its time: only the parts that show or match a title ask.
+  func focusedTitle(fresh: Bool = false) async throws -> String {
+    let wanted = changes
+    if !fresh, let title, title.changes >= wanted { return try await title.task.value }
+    let task = Task {
+      do {
+        return try await Self.output(
+          of: ["list-windows", "--focused", "--format", "%{window-title}"])
+      } catch AeroSpaceError.noWindowFocused {
+        return ""
+      }
+    }
+    title = (wanted, task)
+    do {
+      return try await task.value
+    } catch {
+      if title?.task == task { title = nil }
+      throw error
+    }
+  }
+
+  /// Counts `event` as a change if it may be one, and follows the focused window it names.
+  private func count(_ event: AeroSpaceEvent) {
+    switch event {
+    case .bindingTriggered, .modeChanged: return
+    case .focusChanged(let windowId, _): focusedId = windowId
+    default: break
+    }
+    changes += 1
+  }
+
+  /// Reads AeroSpace's focused window afresh: the events name it only when it changes.
+  private func readFocused() async {
+    changes += 1
+    do {
+      focusedId = UInt32(
+        try await Self.output(of: ["list-windows", "--focused", "--format", "%{window-id}"]))
+    } catch AeroSpaceError.noWindowFocused {
+      focusedId = nil
+    } catch {
+      log.error("could not read the focused window: \(error, privacy: .public)")
+      focusedId = nil
+    }
   }
 
   private func readConfigFacts() async {
@@ -62,6 +152,48 @@ final class AeroSpaceClient {
       Problems.report("noren could not read AeroSpace's config: \(error)")
     }
   }
+
+  /// AeroSpace's windows and workspaces, listed side by side, with `focusedId` the focused window.
+  @concurrent
+  private nonisolated static func list(focusedId: UInt32?) async throws -> AeroSpaceSnapshot {
+    async let windows = output(
+      of: ["list-windows", "--all", "--json", "--format", ListedWindow.format])
+    async let workspaces = output(
+      of: ["list-workspaces", "--all", "--json", "--format", ListedWorkspace.format])
+    let decoder = JSONDecoder()
+    return AeroSpaceSnapshot(
+      windows: try decoder.decode([ListedWindow].self, from: Data(try await windows.utf8)),
+      workspaces: try decoder.decode([ListedWorkspace].self, from: Data(try await workspaces.utf8)),
+      focusedId: focusedId)
+  }
+
+  @concurrent
+  private nonisolated static func decoded<T: Decodable>(_ type: T.Type, from json: String)
+    async throws
+    -> T
+  {
+    try JSONDecoder().decode(type, from: Data(json.utf8))
+  }
+
+  /// The output of the query `args`, trimmed of the newline that ends it, off the main thread.
+  @concurrent
+  private nonisolated static func output(of args: [String]) async throws(AeroSpaceError) -> String {
+    try AeroSpaceWire.output(ofAnswer: try await answerFrame(args))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// The answer frame to the aerospace command `args`.
+  @concurrent
+  private nonisolated static func answerFrame(_ args: [String]) async throws(AeroSpaceError)
+    -> Data
+  {
+    let socket = try await AeroSpaceSocket.open()
+    defer { socket.close() }
+    try await socket.send(try request(args))
+    return try await AeroSpaceFrames(socket).next()
+  }
+
+  // MARK: Events
 
   /// AeroSpace's events from now on, with `.connected` each time the connection to it opens. It
   /// connects again whenever AeroSpace goes away. An answer noren cannot follow (another protocol
@@ -91,10 +223,13 @@ final class AeroSpaceClient {
         waiting = false
         refused = nil
         await readConfigFacts()
+        await readFocused()
         continuation.yield(.connected)
         let frames = AeroSpaceFrames(socket)
         while true {
-          continuation.yield(try event(in: try await frames.next()))
+          let event = try event(in: try await frames.next())
+          count(event)
+          continuation.yield(event)
         }
       } catch .unreachable(let reason) {
         if !waiting { log.info("waiting for AeroSpace: \(reason, privacy: .public)") }

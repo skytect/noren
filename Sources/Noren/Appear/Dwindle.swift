@@ -22,14 +22,15 @@
 // would be joined. AeroSpace broadcasts window-detected before it runs those rules
 // (onWindowDetected in Sources/AppBundle/tree/MacWindow.swift), but the broadcast is a task queued
 // on AeroSpace's main actor, and the rules float a window there without yielding it (an app-id
-// match and `layout floating` never wait), so the event goes out and the list-windows below is
-// answered only after they ran. A rule that matches on the window title would wait for the title
+// match and `layout floating` never wait), so the event goes out and the listing below
+// (AeroSpaceClient's snapshot, listed after the event) is answered only after they ran. A rule that matches on the window title would wait for the title
 // and break this.
 //
 // The join cannot be one of those rules itself, which would place the window in one move: an
 // on-window-detected `if` tests one window's, workspace's, app's or monitor's variables, and none
-// of them counts the workspace's windows. So it costs two aerospace calls, list-windows and
-// join-with; join-with answers only once AeroSpace has set the windows' new frames (runLightSession
+// of them counts the workspace's windows. So it costs the listing, which the other parts share,
+// and join-with, with the focus for a window a key asked for in the same step; join-with answers
+// only once AeroSpace has set the windows' new frames (runLightSession
 // in Sources/AppBundle/layout/refresh.swift).
 import CoreGraphics
 import Foundation
@@ -85,8 +86,7 @@ final class Dwindle: Part {
     let asked = app.map { expected.take($0, at: Self.now()) } ?? false
     let detected = ContinuousClock.now
     windows.enqueue { [self] in
-      await nest(window)
-      if asked { await focus(window) }
+      await nest(window, focusing: asked)
       log.notice(
         "window \(window) placed \(detected.duration(to: .now), privacy: .public) after detected")
     }
@@ -95,15 +95,6 @@ final class Dwindle: Part {
   func handle(_ request: Request) {
     guard case .expectWindow(let app) = request else { return }
     expected.expect(app, at: Self.now())
-  }
-
-  /// Focuses `window` (an AeroSpace window id), bringing its app to the front
-  private func focus(_ window: UInt32) async {
-    do {
-      _ = try await aeroSpace.run(["focus", "--window-id", String(window)])
-    } catch {
-      log.error("could not focus window \(window): \(error, privacy: .public)")
-    }
   }
 
   /// Seconds since boot, for ExpectedWindows
@@ -116,16 +107,17 @@ final class Dwindle: Part {
   }
 
   /// Joins the new window `window` (an AeroSpace window id) with the one it opened next to, when
-  /// that nests it, then has the payload show it.
-  private func nest(_ window: UInt32) async {
+  /// that nests it, then has the payload show it. With `focusing`, it is focused too, bringing its
+  /// app to the front, in the same step as the join.
+  private func nest(_ window: UInt32, focusing: Bool) async {
+    let focus = focusing ? [["focus", "--window-id", String(window)]] : []
     let windows: [ListedWindow]
     let listing = ContinuousClock.now
     do {
-      windows = try await aeroSpace.run(
-        ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self)
+      windows = try await aeroSpace.snapshot().windows
     } catch {
       log.error("could not list the windows: \(error, privacy: .public)")
+      await run(focus, for: window)
       return
     }
     log.notice("window \(window) listed in \(listing.duration(to: .now), privacy: .public)")
@@ -136,6 +128,7 @@ final class Dwindle: Part {
     {
       await swallow.swallow(terminal, by: nativeId)
       show(nativeId, true)
+      await run(focus, for: window)
       return
     }
     switch DwindleNesting(of: window, among: windows, existing: existing) {
@@ -144,20 +137,24 @@ final class Dwindle: Part {
       // it got there, it shows where the join put it.
       place(nativeId)
       let joining = ContinuousClock.now
-      defer {
-        log.notice("window \(window) joined in \(joining.duration(to: .now), privacy: .public)")
-      }
-      do {
-        _ = try await aeroSpace.run(
-          ["join-with", "--window-id", String(window), direction.rawValue])
-      } catch {
-        log.error("could not nest window \(window): \(error, privacy: .public)")
-      }
+      await run(
+        [["join-with", "--window-id", String(window), direction.rawValue]] + focus, for: window)
+      log.notice("window \(window) joined in \(joining.duration(to: .now), privacy: .public)")
       show(nativeId, true)
     case .leave(let nativeId, let fade):
       show(nativeId, fade)
+      await run(focus, for: window)
     case .gone:
       break
+    }
+  }
+
+  /// Runs `commands` about the new window `window` in one step, logging a failure
+  private func run(_ commands: [[String]], for window: UInt32) async {
+    do {
+      try await aeroSpace.run(all: commands)
+    } catch {
+      log.error("could not nest or focus window \(window): \(error, privacy: .public)")
     }
   }
 

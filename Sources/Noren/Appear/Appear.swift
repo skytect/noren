@@ -251,10 +251,8 @@ final class Appear: Part {
     Task {
       var listed: [CGWindowID: UInt32] = [:]
       do {
-        for window in try await aeroSpace.run(
-          ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self)
-        {
+        // AeroSpace reports nothing for a new native tab: listed afresh
+        for window in try await aeroSpace.snapshot(fresh: true).windows {
           if let nativeId = window.nativeId { listed[nativeId] = window.id }
         }
       } catch {

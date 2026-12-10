@@ -57,4 +57,11 @@ import Testing
 
     #expect(reader.nextFrame() == json)
   }
+
+  @Test
+  func `listings and moving the mouse leave AeroSpace's state as it was, other commands may not`() {
+    #expect(AeroSpaceWire.isReadOnly(["list-windows", "--all"]))
+    #expect(AeroSpaceWire.isReadOnly(["move-mouse", "window-lazy-center"]))
+    #expect(!AeroSpaceWire.isReadOnly(["focus", "left"]))
+  }
 }

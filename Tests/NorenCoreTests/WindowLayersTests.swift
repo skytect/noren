@@ -5,7 +5,7 @@ import Testing
   func window(_ nativeId: UInt32?, _ layout: String, fullscreen: Bool = false) -> ListedWindow {
     ListedWindow(
       id: nativeId ?? 0, nativeId: nativeId, layout: layout, isFullscreen: fullscreen,
-      workspace: "1", pid: 1, bundleId: nil, appName: "App", title: "")
+      workspace: "1", pid: 1, bundleId: nil, appName: "App")
   }
 
   @Test func `tiled windows go below and floating ones stay normal`() {

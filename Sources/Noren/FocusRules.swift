@@ -33,8 +33,10 @@ final class FocusRules: Part {
     changes.enqueue { [self] in
       let window: FocusedWindow?
       do {
-        window = try await aeroSpace.focusedWindow().map {
-          FocusedWindow(appId: $0.bundleId, title: $0.title)
+        // A title is read only for the rules that look at it: the app may be slow to give it
+        let title = tracker.readsTitles ? try await aeroSpace.focusedTitle() : ""
+        window = try await aeroSpace.snapshot().focused.map {
+          FocusedWindow(appId: $0.bundleId, title: title)
         }
       } catch {
         log.error("could not read the focused window: \(error, privacy: .public)")

@@ -5,7 +5,7 @@ import Testing
   func window(_ nativeId: UInt32?, fullscreen: Bool = false, pid: Int32 = 1) -> ListedWindow {
     ListedWindow(
       id: 100 + (nativeId ?? 0), nativeId: nativeId, layout: "h_tiles", isFullscreen: fullscreen,
-      workspace: "1", pid: pid, bundleId: nil, appName: "App", title: "")
+      workspace: "1", pid: pid, bundleId: nil, appName: "App")
   }
 
   @Test func `a window AeroSpace keeps has focus`() {
@@ -51,7 +51,7 @@ import Testing
   func window(_ nativeId: UInt32, pid: Int32) -> ListedWindow {
     ListedWindow(
       id: 100 + nativeId, nativeId: nativeId, layout: "h_tiles", workspace: "1", pid: pid,
-      bundleId: nil, appName: "App", title: "")
+      bundleId: nil, appName: "App")
   }
 
   @Test func `a click in the front app focuses the clicked window at the press`() {

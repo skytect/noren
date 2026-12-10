@@ -137,10 +137,9 @@ final class Special: Part {
   private func moveShowing(toward direction: CardinalDirection) async {
     guard let showing = shown else { return }
     do {
-      guard let focused = try await aeroSpace.focusedWindow()?.id,
-        showing.windows.contains(focused)
-      else { return }
-      let workspaces = try await listedWorkspaces()
+      let snapshot = try await aeroSpace.snapshot()
+      guard let focused = snapshot.focusedId, showing.windows.contains(focused) else { return }
+      let workspaces = snapshot.workspaces
       let screens = NSScreen.screens.map { Self.windowServerRect($0.frame) }
       guard let here = workspaces.first(where: { $0.name == showing.workspace }),
         screens.indices.contains(here.monitorId - 1)
@@ -152,14 +151,13 @@ final class Special: Part {
       guard let index = screens.firstIndex(of: there),
         let workspace = workspaces.first(where: { $0.isVisible && $0.monitorId == index + 1 })
       else { return }
-      for window in showing.windows { try await move(window, to: workspace.name) }
-      shown = (showing.windows, workspace.name)
-      let listed = try await aeroSpace.run(
-        ["list-windows", "--workspace", workspace.name, "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self)
+      let windows = showing.windows.compactMap { id in snapshot.windows.first { $0.id == id } }
+      // One step, so AeroSpace lays out once
+      try await aeroSpace.run(
+        all: windows.map { Self.move($0.id, to: workspace.name) } + [Self.focus(focused)])
+      shown = (windows.map(\.id), workspace.name)
       let display = NSScreen.aeroSpaceMonitor(workspace.monitorId)
-      await place(showing.windows.compactMap { id in listed.first { $0.id == id } }, on: display)
-      _ = try await aeroSpace.run(["focus", "--window-id", String(focused)])
+      await place(windows, on: display)
       dim.show(on: display)
       log.notice("moved the special workspace over \(workspace.name, privacy: .public)")
     } catch {
@@ -174,7 +172,7 @@ final class Special: Part {
     reuse?.cancel()
     work.enqueue { [self] in
       // Asked before the app was, so read ahead of the work on any window it opens
-      askedOver = try? await focusedWorkspace()
+      askedOver = try? await aeroSpace.snapshot().focusedWorkspace?.name
     }
     reuse = Task { [self] in
       try? await Task.sleep(for: Self.reuseWait)
@@ -219,10 +217,7 @@ final class Special: Part {
   /// The window AeroSpace lists that `matching` picks
   private func listed(matching: (ListedWindow) -> Bool) async -> ListedWindow? {
     do {
-      return try await aeroSpace.run(
-        ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-        as: [ListedWindow].self
-      ).first(where: matching)
+      return try await aeroSpace.snapshot().windows.first(where: matching)
     } catch {
       log.error("could not list the windows: \(error, privacy: .public)")
       return nil
@@ -242,16 +237,23 @@ final class Special: Part {
         over: workspace)
       return
     }
+    let joins = !showing.windows.contains(window)
+    var commands: [[String]] = []
+    if joins {
+      if taken.workspace != showing.workspace {
+        commands.append(Self.move(window, to: showing.workspace))
+      }
+      if !taken.isFloating { commands.append(Self.float(window)) }
+    }
     do {
-      if !showing.windows.contains(window) {
-        if taken.workspace != showing.workspace { try await move(window, to: showing.workspace) }
-        _ = try await aeroSpace.run(["layout", "--window-id", String(window), "floating"])
+      // One step, so AeroSpace lays out once
+      try await aeroSpace.run(all: commands + [Self.focus(window)])
+      if joins {
         showing.windows.append(window)
         shown = showing
         await place(
           [taken], from: showing.windows.count - 1, on: await screen(of: showing.workspace))
       }
-      _ = try await aeroSpace.run(["focus", "--window-id", String(window)])
     } catch {
       log.error(
         "could not show window \(window) in the special workspace: \(error, privacy: .public)")
@@ -274,32 +276,22 @@ final class Special: Part {
     var steps = Steps(waited: waited)
     defer { log.notice("showed the special workspace: \(steps.text, privacy: .public)") }
     do {
-      let special = try await aeroSpace.run(
-        [
-          "list-windows", "--workspace", SpecialWorkspace.name, "--json", "--format",
-          ListedWindow.format,
-        ], as: [ListedWindow].self)
-      let windows = special + (adding.map { [$0] } ?? [])
+      let snapshot = try await aeroSpace.snapshot()
+      let windows = snapshot.windows(on: SpecialWorkspace.name) + (adding.map { [$0] } ?? [])
       steps.mark("list")
-      guard let focus = focusing ?? adding?.id ?? windows.first?.id else { return }
       // The app's focus may have gone to the hidden special workspace meanwhile
-      let workspace: String
-      if let target { workspace = target } else { workspace = try await focusedWorkspace() }
-      steps.mark("workspace")
-      for window in windows where window.workspace != workspace {
-        try await move(window.id, to: workspace)
-      }
-      steps.mark("move \(windows.count)")
-      for window in windows {
-        _ = try await aeroSpace.run(["layout", "--window-id", String(window.id), "floating"])
-      }
-      steps.mark("float")
+      guard let focus = focusing ?? adding?.id ?? windows.first?.id,
+        let workspace = target ?? snapshot.focusedWorkspace?.name
+      else { return }
+      // One step, so AeroSpace lays out once
+      try await aeroSpace.run(
+        all: windows.filter { $0.workspace != workspace }.map { Self.move($0.id, to: workspace) }
+          + windows.filter { !$0.isFloating }.map { Self.float($0.id) } + [Self.focus(focus)])
+      steps.mark("move, float and focus \(windows.count)")
       shown = (windows.map(\.id), workspace)
-      let display = await screen(of: workspace)
+      let display = Self.screen(of: workspace, in: snapshot)
       await place(windows, on: display)
       steps.mark("place")
-      _ = try await aeroSpace.run(["focus", "--window-id", String(focus)])
-      steps.mark("focus")
       dim.show(on: display)
     } catch {
       log.error("could not show the special workspace: \(error, privacy: .public)")
@@ -311,8 +303,7 @@ final class Special: Part {
   private func isVisible(_ workspace: String?) async -> Bool {
     guard let workspace else { return false }
     do {
-      return try await aeroSpace.run(["list-workspaces", "--monitor", "all", "--visible"])
-        .split(whereSeparator: \.isNewline).contains { $0 == workspace }
+      return try await aeroSpace.snapshot().visible.contains { $0.name == workspace }
     } catch {
       log.error("could not read the workspaces on screen: \(error, privacy: .public)")
       return true
@@ -323,9 +314,7 @@ final class Special: Part {
   private func forgetClosed() async {
     guard var showing = shown else { return }
     do {
-      let open = Set(
-        try await aeroSpace.run(["list-windows", "--all", "--format", "%{window-id}"])
-          .split(whereSeparator: \.isNewline).compactMap { UInt32($0) })
+      let open = Set(try await aeroSpace.snapshot().windows.map(\.id))
       showing.windows.removeAll { !open.contains($0) }
     } catch {
       log.error("could not read the windows open: \(error, privacy: .public)")
@@ -341,9 +330,12 @@ final class Special: Part {
     var steps = Steps(waited: waited)
     shown = nil
     dim.hide()
-    for window in showing.windows {
-      // A window closed meanwhile is gone; the rest still go back
-      try? await move(window, to: SpecialWorkspace.name)
+    do {
+      // In one step, each move tried: a window closed meanwhile is gone, the rest still go back
+      try await aeroSpace.run(
+        all: showing.windows.map { Self.move($0, to: SpecialWorkspace.name) })
+    } catch {
+      log.debug("not every special window went back: \(error, privacy: .public)")
     }
     steps.mark("move \(showing.windows.count)")
     log.notice("hid the special workspace: \(steps.text, privacy: .public)")
@@ -370,7 +362,7 @@ final class Special: Part {
   private func send() async {
     let focused: ListedWindow
     do {
-      guard let window = try await aeroSpace.focusedWindow() else { return }
+      guard let window = try await aeroSpace.snapshot().focused else { return }
       focused = window
       let id = String(focused.id)
       if var showing = shown {
@@ -397,32 +389,33 @@ final class Special: Part {
     }
   }
 
-  private func focusedWorkspace() async throws -> String {
-    try await aeroSpace.run(["list-workspaces", "--focused"]).trimmingCharacters(
-      in: .whitespacesAndNewlines)
+  /// The command that moves `window` to `workspace`
+  private static func move(_ window: UInt32, to workspace: String) -> [String] {
+    ["move-node-to-workspace", "--window-id", String(window), "--", workspace]
   }
 
-  private func move(_ window: UInt32, to workspace: String) async throws {
-    _ = try await aeroSpace.run([
-      "move-node-to-workspace", "--window-id", String(window), "--", workspace,
-    ])
+  private static func float(_ window: UInt32) -> [String] {
+    ["layout", "--window-id", String(window), "floating"]
   }
 
-  /// The workspaces on the screens and those assigned to one
-  private func listedWorkspaces() async throws -> [ListedWorkspace] {
-    try await aeroSpace.run(
-      ["list-workspaces", "--monitor", "all", "--json", "--format", ListedWorkspace.format],
-      as: [ListedWorkspace].self)
+  private static func focus(_ window: UInt32) -> [String] {
+    ["focus", "--window-id", String(window)]
   }
 
   /// The screen `workspace` is on, or is assigned to while hidden
   private func screen(of workspace: String) async -> NSScreen? {
     do {
-      return try await listedWorkspaces().first { $0.name == workspace }
-        .flatMap { NSScreen.aeroSpaceMonitor($0.monitorId) }
+      return Self.screen(of: workspace, in: try await aeroSpace.snapshot())
     } catch {
       log.error("could not read the workspaces' screens: \(error, privacy: .public)")
       return nil
+    }
+  }
+
+  /// The screen `workspace` is on in `snapshot`, or is assigned to while hidden
+  private static func screen(of workspace: String, in snapshot: AeroSpaceSnapshot) -> NSScreen? {
+    snapshot.workspaces.first { $0.name == workspace }.flatMap {
+      NSScreen.aeroSpaceMonitor($0.monitorId)
     }
   }
 

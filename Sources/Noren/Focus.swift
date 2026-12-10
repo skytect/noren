@@ -1,7 +1,8 @@
 // The focused window, for the parts that mark it: the border rings it, the shade dims the windows
 // under it. One reading for both, told to each as soon as it is known.
 //
-// AeroSpace says which window has focus, asked after each of its events that may change it. But
+// AeroSpace says which window has focus (AeroSpaceClient's snapshot, from its focus-changed
+// events), read after each of its events that may change it. But
 // AeroSpace sees a click move focus only through Accessibility: the app's notification that its
 // focused window changed, then asking the app which window that is. An app slow to answer (a
 // Chromium app, measured at 0.7 to 1.1 s from the press to AeroSpace's event, against 40 to 75 ms
@@ -31,9 +32,10 @@ final class Focus: Part {
   /// after a newer one was told is from before it, and is dropped
   private var started = 0
   private var told = 0
-  /// AeroSpace's windows by window server id, listed again after each of its events that may open
-  /// one or change whether one fills its monitor: a click's window is judged by it at once, not
-  /// after asking AeroSpace, which is busy with the same click then (measured 10 to 60 ms)
+  /// AeroSpace's windows by window server id, from the snapshot read again after each of its events
+  /// that may open one or change whether one fills its monitor: a click's window is judged by it
+  /// at once, not after asking AeroSpace, which is busy with the same click then (measured 10 to
+  /// 60 ms)
   private var kept: [CGWindowID: ListedWindow] = [:]
   /// The window the latest reading from the window server is about, nil after AeroSpace is asked
   private var asked: CGWindowID?
@@ -69,20 +71,16 @@ final class Focus: Part {
 
   func handle(_ event: AeroSpaceEvent) {
     switch event {
-    // A binding may have made the window fill its monitor, or float it
-    case .connected, .focusChanged, .focusedWorkspaceChanged, .bindingTriggered:
-      switch event {
-      // A key moved focus after the click, or may have
-      case .bindingTriggered:
-        clicked.forget()
-        listKept()
-      case .connected: listKept()
-      default: break
-      }
+    // A key moves focus after the click, or may: what it does comes as its own events
+    case .bindingTriggered:
+      clicked.forget()
+    // The tiles changing may have made the window fill its monitor, or float it
+    case .connected, .focusChanged, .focusedWorkspaceChanged, .layoutChanged:
+      listKept()
       // Other windows may be on screen now
       WindowEvents.watchWindowsOnScreen()
       read()
-    case .windowDetected, .layoutChanged: listKept()
+    case .windowDetected: listKept()
     default: break
     }
   }
@@ -93,7 +91,7 @@ final class Focus: Part {
     enqueue { [self, aeroSpace, log] in
       let focused: ListedWindow?
       do {
-        focused = try await aeroSpace.focusedWindow()
+        focused = try await aeroSpace.snapshot().focused
       } catch {
         log.error("could not read the focused window: \(error, privacy: .public)")
         return .unknown
@@ -131,13 +129,11 @@ final class Focus: Part {
     return judged
   }
 
-  /// Lists AeroSpace's windows again into `kept`.
+  /// Reads AeroSpace's windows again into `kept`.
   @discardableResult private func listKept() -> Task<Void, Never> {
     Task { [self, aeroSpace, log] in
       do {
-        let windows = try await aeroSpace.run(
-          ["list-windows", "--all", "--json", "--format", ListedWindow.format],
-          as: [ListedWindow].self)
+        let windows = try await aeroSpace.snapshot().windows
         kept = Dictionary(
           windows.compactMap { window in window.nativeId.map { ($0, window) } },
           uniquingKeysWith: { first, _ in first })
