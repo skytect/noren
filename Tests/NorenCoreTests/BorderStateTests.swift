@@ -86,4 +86,19 @@ import Testing
       now: 1.31)
     #expect(ready == .show(cancelLeave: false))
   }
+
+  @Test func `mid-pan frame adjustment does not extend workspace glide wait`() {
+    var state = BorderState()
+    _ = state.focusedWorkspaceChanged(workspace: "2", glides: true, settle: 0.12, now: 1.0)
+
+    // Window finishes its size step right after position while already away for the workspace pan
+    let waiting = state.evaluate(
+      hasTarget: true, onScreen: true, moved: true, byPointer: false, glides: true, settle: 0.12,
+      now: 1.08)
+    if case .waitForGlide(let delay) = waiting {
+      #expect(abs(delay - 0.04) < 1e-9)
+    } else {
+      Issue.record("expected waitForGlide(0.04), got \(waiting)")
+    }
+  }
 }

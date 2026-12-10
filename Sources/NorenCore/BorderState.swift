@@ -19,8 +19,8 @@ public struct BorderState: Equatable, Sendable {
   /// How long a monitor/workspace event pair stays valid to recognize a cross-monitor switch.
   public static let pairWindow: Double = 0.25
   /// Retry interval and cap when waiting for a slow app to move out of a screen corner.
-  public static let cornerRetryDelay: Double = 0.1
-  public static let maxCornerRetries = 15
+  public static let cornerRetryDelay: Double = 0.02
+  public static let maxCornerRetries = 75
 
   private struct SwitchEvent: Equatable, Sendable {
     let workspace: String
@@ -97,7 +97,7 @@ public struct BorderState: Equatable, Sendable {
       return .waitForWindow(retryAfter: nil)
     }
     cornerRetries = 0
-    if moved, !byPointer, glides {
+    if !away, moved, !byPointer, glides {
       away = true
       cancelledLeave = false
       glideUntil = now + settle

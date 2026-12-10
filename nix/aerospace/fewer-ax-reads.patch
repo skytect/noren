@@ -142,7 +142,7 @@ index d8781a8..d9e8e90 100644
          guard let nativeWindowId else { return nil }
          return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
      }
-@@ -212,13 +221,42 @@ final class MacApp: AbstractApp {
+@@ -212,13 +221,45 @@ final class MacApp: AbstractApp {
          }
      }
  
@@ -155,12 +155,15 @@ index d8781a8..d9e8e90 100644
 +        if let pending = setFramePending[windowId],
 +           pending.topLeft == topLeft, pending.size == size
 +        { return false }
++        let hadDifferentPending = setFramePending.removeValue(forKey: windowId) != nil
          setFrameJobs.removeValue(forKey: windowId)?.cancel()
-+        setFramePending.removeValue(forKey: windowId)
 +        // noren: a window the window server already shows at that frame is not asked to take it again;
 +        // every layout set every window's frame, mostly the one it had, and an app slow to answer
-+        // Accessibility held up its other requests for a second or more a window
-+        if let frame = windowServerFrame(windowId),
++        // Accessibility held up its other requests for a second or more a window.
++        // When a move to a *different* frame was already in flight, its AX IPC may already be running
++        // inside the app and will overwrite the current WindowServer frame, so we must queue this move.
++        if !hadDifferentPending,
++           let frame = windowServerFrame(windowId),
 +           topLeft.map({ abs(frame.minX - $0.x) < 0.5 && abs(frame.minY - $0.y) < 0.5 }) ?? true,
 +           size.map({ abs(frame.width - $0.width) < 0.5 && abs(frame.height - $0.height) < 0.5 }) ?? true
 +        { return false }
