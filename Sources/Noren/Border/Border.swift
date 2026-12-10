@@ -76,6 +76,10 @@ final class Border: Part {
   private var lastFrame: CGRect?
   /// When the focused window last moved without the pointer moving it
   private var movedAt = Date.distantPast
+  /// Workspace named by a `.focusedMonitorChanged` or `.focusedWorkspaceChanged` that arrived
+  /// first in a cross-monitor focus switch (which does not pan workspaces)
+  private var monitorSwitchWorkspace: String?
+  private var workspaceSwitchWorkspace: String?
   /// Until when Drag counts as moving the window: it takes the mouse from every other app, so
   /// macOS reads the button as up
   private var draggedUntil = Date.distantPast
@@ -118,9 +122,25 @@ final class Border: Part {
 
   func handle(_ event: AeroSpaceEvent) {
     switch event {
-    case .focusedWorkspaceChanged:
-      // The workspace's windows pan in (Dock/glide.m): the ring waits for them
-      if glides {
+    case .focusedMonitorChanged(let workspace, _):
+      // Moving focus to another monitor also emits focusedWorkspaceChanged, in either order,
+      // without panning any workspace
+      if workspaceSwitchWorkspace == workspace {
+        workspaceSwitchWorkspace = nil
+        movedAt = .distantPast
+        settleCheck?.invalidate()
+        settleCheck = nil
+        wake()
+      } else {
+        monitorSwitchWorkspace = workspace
+      }
+    case .focusedWorkspaceChanged(let workspace, _):
+      if monitorSwitchWorkspace == workspace {
+        monitorSwitchWorkspace = nil
+        wake()
+      } else if glides {
+        // The workspace's windows pan in (Dock/glide.m): the ring waits for them
+        workspaceSwitchWorkspace = workspace
         movedAt = Date()
         ring.leave()
         wake()
