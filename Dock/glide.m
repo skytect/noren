@@ -968,10 +968,15 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     SetOff(glide, NO);
     glide->aimedAt = mach_absolute_time();
   }
-  // The windows coming in join the strip where it is, if one pans across their screen
+  // The windows coming in join the strip where it is, if one pans across their screen, clamped to
+  // at most one screen width off-screen so rapid switches through an uncaptured/empty workspace
+  // never leave a black gap between the leaving and entering workspaces.
   for (size_t i = 0; i < captures; i++) {
     double offset, speed;
     if (planned[i].kind != NORFrameEnter || !Pan(planned[i].display, &offset, &speed)) continue;
+    double maxOffset = fabs(SlideDistance(planned[i].display, 1));
+    if (offset > maxOffset) offset = maxOffset;
+    if (offset < -maxOffset) offset = -maxOffset;
     planned[i].from.origin.x = planned[i].to.origin.x + offset;
     planned[i].carried = YES;
     planned[i].speed = speed;

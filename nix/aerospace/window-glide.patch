@@ -45,7 +45,7 @@ index 0000000..a9a1c63
 +    /// How long AeroSpace waits for the payload, in seconds: to hand it the frames, then for its
 +    /// covers to be up
 +    private static let sendTimeout: CFTimeInterval = 0.05
-+    private static let replyTimeout: CFTimeInterval = 0.25
++    private static let replyTimeout: CFTimeInterval = 1.0
 +    private static var remotePort: CFMessagePort?
 +
 +    private typealias Frame = (window: Window, topLeft: Point?, size: CGSize?, kind: Kind)
