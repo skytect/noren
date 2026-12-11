@@ -61,12 +61,15 @@
 static const double kSettledDistance = 0.5;
 static const double kSettledSpeed = 20;
 // How many windows' latest captures are kept for panning back in
-static const NSUInteger kShotsKept = 24;
+static const NSUInteger kShotsKept = 48;
 // How often the covers step
 static const NSTimeInterval kFrame = 1.0 / 120;
-// How long a cover stays after its window shows again: the window server and GPU-backed browsers
-// (Chromium/Yab discarding buffers while hidden) may take a few frames to draw a window back in
-static const NSTimeInterval kCoverLinger = 1.0 / 20;
+// How long a cover stays after its window shows again on a tile glide
+static const NSTimeInterval kCoverLinger = 1.0 / 30;
+// How long a cover stays after a workspace-enter window becomes visible (alpha = 1): Chromium/Yab
+// (VizBufferQueueDiscardOnVisibilityChange) discards its GPU buffer while corner-parked and only
+// starts re-compositing once alpha = 1; clicks already pass through the cover meanwhile.
+static const NSTimeInterval kEnterCoverLinger = 0.18;
 // How long after a cover drops before NORGlideKeep recaptures the window, so Chromium has finished
 // re-rastering and we never cache a blank frame into gShots
 static const NSTimeInterval kKeepDelay = 0.25;
@@ -553,8 +556,9 @@ static void Finish(NORGlide *glide) {
     return;
   }
   uint32_t window = glide->window;
+  NSTimeInterval linger = glide->kind == NORFrameEnter ? kEnterCoverLinger : kCoverLinger;
   gLingering[@(window)] = glide;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCoverLinger * NSEC_PER_SEC)), gQueue,
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(linger * NSEC_PER_SEC)), gQueue,
                  ^{
                    ReleaseCover(glide);
                    dispatch_after(
