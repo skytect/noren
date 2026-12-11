@@ -156,6 +156,8 @@ final class Overview: Part {
     return view
   }
 
+  private var captureTasks: [Task<Void, Never>] = []
+
   /// Captures every window in the overview at the size it is shown, each picture shown as it
   /// comes.
   private func capture(into view: OverviewView) async {
@@ -169,29 +171,30 @@ final class Overview: Part {
       return
     }
     guard !Task.isCancelled else { return }
-    await withTaskGroup(of: Void.self) { group in
-      for window in content.windows {
-        let windowID = window.windowID
-        guard let size = sizes[windowID] else { continue }
-        let configuration = SCStreamConfiguration()
-        configuration.width = Int(size.width.rounded(.up))
-        configuration.height = Int(size.height.rounded(.up))
-        configuration.showsCursor = false
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        group.addTask { @MainActor [self, log] in
-          do {
-            let picture = try await SCScreenshotManager.captureImage(
-              contentFilter: filter, configuration: configuration)
-            guard !Task.isCancelled, let panel = self.panel, view.window === panel else { return }
-            self.pictures[windowID] = picture
-            view.show(picture, for: windowID)
-          } catch {
-            if !Task.isCancelled {
-              log.error("could not capture window \(windowID): \(error, privacy: .public)")
-            }
+    for task in captureTasks { task.cancel() }
+    captureTasks.removeAll()
+    for window in content.windows {
+      let windowID = window.windowID
+      guard let size = sizes[windowID] else { continue }
+      let configuration = SCStreamConfiguration()
+      configuration.width = Int(size.width.rounded(.up))
+      configuration.height = Int(size.height.rounded(.up))
+      configuration.showsCursor = false
+      let filter = SCContentFilter(desktopIndependentWindow: window)
+      let task = Task { [self, log] in
+        do {
+          let picture = try await SCScreenshotManager.captureImage(
+            contentFilter: filter, configuration: configuration)
+          guard !Task.isCancelled, let panel = self.panel, view.window === panel else { return }
+          self.pictures[windowID] = picture
+          view.show(picture, for: windowID)
+        } catch {
+          if !Task.isCancelled {
+            log.error("could not capture window \(windowID): \(error, privacy: .public)")
           }
         }
       }
+      captureTasks.append(task)
     }
   }
 
@@ -243,6 +246,8 @@ final class Overview: Part {
   private func close(refocus: Bool) {
     opening?.cancel()
     opening = nil
+    for task in captureTasks { task.cancel() }
+    captureTasks.removeAll()
     typing?.cancel()
     typing = nil
     typed = ""
