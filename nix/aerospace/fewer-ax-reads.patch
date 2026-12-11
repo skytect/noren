@@ -15,12 +15,13 @@ diff --git a/Sources/AppBundle/layout/refresh.swift b/Sources/AppBundle/layout/r
 index 6f276c4..eb018d8 100644
 --- a/Sources/AppBundle/layout/refresh.swift
 +++ b/Sources/AppBundle/layout/refresh.swift
-@@ -32,7 +32,7 @@ func runHeavyCompleteRefreshSession(
+@@ -32,7 +32,8 @@ func runHeavyCompleteRefreshSession(
      if !TrayMenuModel.shared.isEnabled { return }
      let res = await Result {
          try await $refreshSessionEvent.withValue(event) {
 -            let nativeFocused = try await getNativeFocusedWindow(.cancellable)
-+            let nativeFocused = try await getNativeFocusedWindow(.cancellable, .ask)
++            let reading: FocusedWindowReading = (MacApp.pendingNativeFocus.map { ContinuousClock.now < $0.deadline } ?? false) ? .lastTold : .ask
++            let nativeFocused = try await getNativeFocusedWindow(.cancellable, reading)
              if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
              try await updateFocusCache(nativeFocused, .cancellable)
  
@@ -124,14 +125,20 @@ index d8781a8..d9e8e90 100644
                  ]
                  let job = RunLoopJob(.cancellable)
                  let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)) ?? []
-@@ -133,12 +136,16 @@ final class MacApp: AbstractApp {
+@@ -133,12 +136,22 @@ final class MacApp: AbstractApp {
      }
  
      // todo merge together with detectNewWindows
 -    func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
 +    @MainActor func getFocusedWindow(_ cm: CancellationMode, _ reading: FocusedWindowReading) async throws -> Window? {
-+        if reading == .lastTold, let told = lastToldFocusedNativeWindowId, let window = Window.get(byNativeId: told, pid: pid) {
-+            return window
++        if reading == .lastTold {
++            if let told = lastToldFocusedNativeWindowId, let window = Window.get(byNativeId: told, pid: pid) {
++                return window
++            }
++            if let pending = MacApp.pendingNativeFocus, pending.pid == pid, ContinuousClock.now < pending.deadline,
++               let window = Window.get(byId: pending.windowId) {
++                return window
++            }
 +        }
          let nativeWindowId = try await thread?.runInLoop(cm) { [nsApp, axApp, windows] job in
              try axApp.threadGuarded.get(Ax.focusedWindowAttr)
