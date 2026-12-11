@@ -290,8 +290,9 @@ final class Border: Part {
       let bounds = info[kCGWindowBounds as String] as? NSDictionary,
       let quartz = CGRect(dictionaryRepresentation: bounds)
     else { return nil }
-    // The window server's origin is the primary screen's top-left, with y growing downwards
-    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+    // The window server's origin is the primary screen's top-left, with y growing downwards; read
+    // it from CoreGraphics so it stays in sync with CGWindowBounds during display reconfigurations.
+    let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
     return CGRect(
       x: quartz.minX, y: primaryHeight - quartz.maxY, width: quartz.width, height: quartz.height)
   }
@@ -318,6 +319,8 @@ private final class Ring {
   private let rings = (0..<4).map { _ in CALayer() }
   /// The frame the ring was last fitted to, in Cocoa coordinates; .zero when hidden
   private var shownFrame = CGRect.zero
+  /// The ring window's origin at the last layout, so moving the ring window re-computes its offset
+  private var shownWindowOrigin: CGPoint?
   /// The corners the ring was last laid out with
   private var shownCorners: WindowCorners?
   /// Whether the ring was last shown over a window Layers put under the others
@@ -378,12 +381,15 @@ private final class Ring {
     if below != shownBelow {
       window.level = below ? .normal : Self.level
     }
-    let screen = NSScreen.screens.first { $0.frame.intersects(frame) }?.frame ?? frame
+    let screens = NSScreen.screens
+    let screen =
+      frame.indexOfLargestOverlap(in: screens.map(\.frame)).map { screens[$0].frame } ?? frame
     if screen != window.frame {
       window.setFrame(screen, display: false)
     }
-    if frame != shownFrame || corners != shownCorners {
+    if frame != shownFrame || corners != shownCorners || window.frame.origin != shownWindowOrigin {
       shownFrame = frame
+      shownWindowOrigin = window.frame.origin
       shownCorners = corners
       layOut(frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY), corners)
     }
@@ -427,6 +433,7 @@ private final class Ring {
   func hide() {
     window.orderOut(nil)
     shownFrame = .zero
+    shownWindowOrigin = nil
   }
 
   /// Lays the four pieces over `ring`, the window's frame in the ring window's content (origin at
