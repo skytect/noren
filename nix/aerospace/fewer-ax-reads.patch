@@ -142,7 +142,7 @@ index d8781a8..d9e8e90 100644
          guard let nativeWindowId else { return nil }
          return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
      }
-@@ -212,13 +221,45 @@ final class MacApp: AbstractApp {
+@@ -212,13 +221,50 @@ final class MacApp: AbstractApp {
          }
      }
  
@@ -162,11 +162,16 @@ index d8781a8..d9e8e90 100644
 +        // Accessibility held up its other requests for a second or more a window.
 +        // When a move to a *different* frame was already in flight, its AX IPC may already be running
 +        // inside the app and will overwrite the current WindowServer frame, so we must queue this move.
-+        if !hadDifferentPending,
-+           let frame = windowServerFrame(windowId),
-+           topLeft.map({ abs(frame.minX - $0.x) < 0.5 && abs(frame.minY - $0.y) < 0.5 }) ?? true,
-+           size.map({ abs(frame.width - $0.width) < 0.5 && abs(frame.height - $0.height) < 0.5 }) ?? true
-+        { return false }
++        let frame = !hadDifferentPending ? windowServerFrame(windowId) : nil
++        let posMatches = topLeft.map { p in
++            frame.map { abs($0.minX - p.x) < 0.5 && abs($0.minY - p.y) < 0.5 } ?? false
++        } ?? true
++        let sizeMatches = size.map { s in
++            frame.map { abs($0.width - s.width) < 0.5 && abs($0.height - s.height) < 0.5 } ?? false
++        } ?? true
++        if !hadDifferentPending, frame != nil, posMatches, sizeMatches { return false }
++        // Skip redundant AXSize IPC when only position changed (e.g. unhideFromCorner on Chromium/Yab)
++        let effectiveSize: CGSize? = (!hadDifferentPending && frame != nil && sizeMatches) ? nil : size
 +        if let nativeWindowId = windowIdMapping.forward[windowId] {
 +            MacApp.windowServerFrameBatch?.removeValue(forKey: nativeWindowId)
 +        }
@@ -183,14 +188,15 @@ index d8781a8..d9e8e90 100644
 +                }
 +            }
              try disableAnimations(app: axApp.threadGuarded, job) {
-                 try setFrame(window, topLeft, size, job)
+-                try setFrame(window, topLeft, size, job)
++                try setFrame(window, topLeft, effectiveSize, job)
              }
          }
 +        return true
      }
  
      func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
-@@ -236,6 +257,43 @@ final class MacApp: AbstractApp {
+@@ -236,6 +262,43 @@ final class MacApp: AbstractApp {
          }
      }
  
@@ -280,7 +286,27 @@ index a28d74d..c8ee40b 100644
              // Check for isHiddenInCorner for the second time because of the suspension point above
              if !isHiddenInCorner {
                  let topLeftCorner = windowRect.topLeftCorner
-@@ -219,8 +228,8 @@ final class MacWindow: Window {
+@@ -166,7 +175,18 @@ final class MacWindow: Window {
+         let p: Point
+         switch corner {
+             case .bottomLeftCorner:
+-                guard let s = try await getAxSize(.cancellable) else { fallthrough }
++                // noren: read size from WindowServer batch or last tiled rect so hiding on a left
++                // monitor never blocks layoutWorkspaces() behind a slow app's AX thread
++                let s: CGSize
++                if let wsSize = macApp.windowServerFrame(windowId)?.size {
++                    s = wsSize
++                } else if !isFloating, let rect = lastAppliedLayoutPhysicalRect {
++                    s = rect.size
++                } else if let axSize = try await getAxSize(.cancellable) {
++                    s = axSize
++                } else {
++                    fallthrough
++                }
+                 // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
+                 // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
+                 let onePixelOffset = macApp.appId == .zoom ? .zero : Point(x: 1, y: -1)
+@@ -219,8 +239,8 @@ final class MacWindow: Window {
      }
  
      @MainActor override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
