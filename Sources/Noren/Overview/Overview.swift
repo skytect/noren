@@ -171,25 +171,23 @@ final class Overview: Part {
     guard !Task.isCancelled else { return }
     await withTaskGroup(of: Void.self) { group in
       for window in content.windows {
-        guard let size = sizes[window.windowID] else { continue }
+        let windowID = window.windowID
+        guard let size = sizes[windowID] else { continue }
         let configuration = SCStreamConfiguration()
         configuration.width = Int(size.width.rounded(.up))
         configuration.height = Int(size.height.rounded(.up))
         configuration.showsCursor = false
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        group.addTask { [log] in
+        group.addTask { @MainActor [self, log] in
           do {
             let picture = try await SCScreenshotManager.captureImage(
               contentFilter: filter, configuration: configuration)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-              guard let panel = self.panel, view.window === panel else { return }
-              self.pictures[window.windowID] = picture
-              view.show(picture, for: window.windowID)
-            }
+            guard !Task.isCancelled, let panel = self.panel, view.window === panel else { return }
+            self.pictures[windowID] = picture
+            view.show(picture, for: windowID)
           } catch {
             if !Task.isCancelled {
-              log.error("could not capture window \(window.windowID): \(error, privacy: .public)")
+              log.error("could not capture window \(windowID): \(error, privacy: .public)")
             }
           }
         }
