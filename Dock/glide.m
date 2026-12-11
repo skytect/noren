@@ -935,6 +935,10 @@ static void Tick(void) {
       // Hidden in a corner meanwhile (moved to another workspace, with no switch to pan): it
       // will not come to where it was aimed
       [finished addObject:glide];
+    } else if (glide->kind == NORFrameEnter && settled && !OnScreen(real) &&
+               !gTargets[@(glide->window)]) {
+      // Orphaned entering cover whose window is no longer targeted on screen
+      [finished addObject:glide];
     } else if (settled && fabs(real.origin.x - aimed.origin.x) <= 1 &&
                fabs(real.origin.y - aimed.origin.y) <= 1) {
       if (!glide->realAimed && !Close(real, aimed)) {
@@ -1109,14 +1113,15 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     NORShot *shot = gShots[key];
     if (shot && !Close(shot->given, to.rectValue)) shot->current = NO;
   }];
-  // The windows still sliding out of each strip that pans, those of a workspace passed through and
-  // already in their corner, go along with it, a screen's width on; aimed afresh, they are not cut
-  // short for having moved for long
+  // Any non-closing cover still on a panning display that is not aimed on screen in this layout
+  // (including windows already sliding out AND any orphaned entering/tiling cover from a rapid
+  // switch) slides off with the strip so it never lingers on top of the new workspace.
   for (NORGlide *glide in gGlides.objectEnumerator) {
-    if (glide->kind != NORFrameLeave || !Panning(glide) ||
+    if (glide->closing || (glide->live && !glide->arrived) ||
         [aimed containsObject:@(glide->window)] || ![panning containsObject:@(glide->display)]) {
       continue;
     }
+    glide->kind = NORFrameLeave;
     glide->target[0] -= SlideDistance(glide->display, direction);
     SetOff(glide, NO);
     glide->aimedAt = mach_absolute_time();
@@ -1177,6 +1182,17 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   dispatch_apply(captures, DISPATCH_APPLY_AUTO, ^(size_t i) {
     if (!images[i] && !planned[i].live) images[i] = Capture(planned[i].window);
   });
+  // If SLSHWCaptureWindowList transiently returned NULL for a window that has a cached shot,
+  // reuse that shot rather than leaving the window uncovered (which flashes black on leave).
+  for (size_t i = 0; i < captures; i++) {
+    if (!images[i] && !planned[i].live) {
+      NORShot *shot = gShots[@(planned[i].window)];
+      if (shot && shot->image) {
+        images[i] = CGImageRetain(shot->image);
+        reusedShot[i] = YES;
+      }
+    }
+  }
   NSMutableArray<NORGlide *> *started = [NSMutableArray arrayWithCapacity:captures];
   NSMutableArray<NORGlide *> *toDraw = [NSMutableArray arrayWithCapacity:captures];
   // The windows of live pans a new glide takes on from, to show through their own transform

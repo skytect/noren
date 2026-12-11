@@ -179,6 +179,7 @@ final class Border: Part {
   private func retarget(_ window: CGWindowID?) {
     if window != target {
       target = window
+      WindowEvents.pinned = window
       lastFrame = nil
       cornersCheck?.invalidate()
       cornersCheck = nil
@@ -253,11 +254,17 @@ final class Border: Part {
     case .show(let cancelLeave):
       guard let target, let frame else { return }
       if cancelLeave { ring.cancelLeave() }
+      let wasAway = ring.isAway
       // Asked each time, not only when the frame changes: the window server may report an app's new
       // corners a moment after its window has moved
       ring.show(
         frame: frame, corners: CornerRadii.of(target, frame: frame),
         below: SkyLight.shared?.isBelow(target) ?? false)
+      // Re-fit once more after a glide/leave lands in case a newly opened or slow-resizing window
+      // finishes its AX frame change slightly after `settle`
+      if wasAway {
+        cornersCheck = Self.timer(cornersCheck, after: 0.25) { [unowned self] in fit() }
+      }
     }
   }
 

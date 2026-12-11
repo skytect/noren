@@ -28,6 +28,9 @@ enum WindowEvents {
   private static var handlers: [(WindowEvent) -> Void] = []
   private static var watchScheduled = false
   private static var extraWatched: Set<CGWindowID> = []
+  /// Kept in every `SLSRequestNotificationsForWindows` call (e.g. Border's current target), so a
+  /// window temporarily at `systemAlpha = 0` during a glide is never unsubscribed.
+  static var pinned: CGWindowID?
 
   /// Calls `handler` for each notification from now on.
   static func observe(_ handler: @escaping (WindowEvent) -> Void) {
@@ -63,6 +66,7 @@ enum WindowEvents {
       else { return }
       let own = ProcessInfo.processInfo.processIdentifier
       var ids = Set<CGWindowID>(extras)
+      if let pinned { ids.insert(pinned) }
       for info in windows {
         guard info[kCGWindowLayer as String] as? Int == 0,
           info[kCGWindowOwnerPID as String] as? pid_t != own,

@@ -135,6 +135,7 @@ final class Focus: Part {
       read()
     // The tiles changing may have made the window fill its monitor, or float it
     case .connected, .focusedWorkspaceChanged, .layoutChanged:
+      if case .focusedWorkspaceChanged = event { clicked.forget() }
       listKept()
       // Other windows may be on screen now
       WindowEvents.watchWindowsOnScreen(including: self.window)
