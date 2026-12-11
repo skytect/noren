@@ -279,9 +279,7 @@ final class Border: Part {
       cornersCheck = nil
       stopFrames()
       ring.leave()
-      if let retry {
-        settleCheck = Self.timer(settleCheck, after: retry) { [unowned self] in fit() }
-      }
+      settleCheck = Self.timer(settleCheck, after: retry) { [unowned self] in fit() }
     case .show(let cancelLeave):
       guard let target, let frame else { return }
       if cancelLeave { ring.cancelLeave() }

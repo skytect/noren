@@ -226,16 +226,18 @@ nonisolated private final class Tap: @unchecked Sendable {
       // test; a floating window over the gap takes the press
       if held.isEmpty, let hit = gaps.hit(at: point), AppWindow.at(point, in: skyLight) == nil {
         gesture = .gap
-        DispatchQueue.main.async { [gaps, began] in
-          began()
+        let onBegan = self.began
+        DispatchQueue.main.async { [gaps] in
+          onBegan()
           gaps.begin(hit, at: point)
         }
         return false
       }
       guard held == modifier, let window = AppWindow.at(point, in: skyLight) else { return true }
       NSRunningApplication(processIdentifier: window.pid)?.activate()
-      DispatchQueue.main.async { [grabbed, began] in
-        began()
+      let onBegan = self.began
+      DispatchQueue.main.async { [grabbed] in
+        onBegan()
         grabbed(window.id, window.pid)
       }
       gesture = .window(
