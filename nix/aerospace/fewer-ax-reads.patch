@@ -149,7 +149,7 @@ index d8781a8..d9e8e90 100644
          guard let nativeWindowId else { return nil }
          return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
      }
-@@ -212,13 +221,50 @@ final class MacApp: AbstractApp {
+@@ -212,13 +221,56 @@ final class MacApp: AbstractApp {
          }
      }
  
@@ -185,6 +185,7 @@ index d8781a8..d9e8e90 100644
 +        setFrameSeq &+= 1
 +        let seq = setFrameSeq
 +        setFramePending[windowId] = (seq, topLeft, size)
++        let voiceOver = NSWorkspace.shared.isVoiceOverEnabled
 -        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
 +        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, pid] window, job in
 +            defer {
@@ -194,10 +195,17 @@ index d8781a8..d9e8e90 100644
 +                    }
 +                }
 +            }
-             try disableAnimations(app: axApp.threadGuarded, job) {
+-            try disableAnimations(app: axApp.threadGuarded, job) {
 -                try setFrame(window, topLeft, size, job)
+-            }
++            if voiceOver {
++                try disableAnimations(app: axApp.threadGuarded, job) {
++                    try setFrame(window, topLeft, effectiveSize, job)
++                }
++            } else {
++                try job.checkCancellation()
 +                try setFrame(window, topLeft, effectiveSize, job)
-             }
++            }
          }
 +        return true
      }
@@ -247,14 +255,35 @@ index d8781a8..d9e8e90 100644
      /// noren: whether the app lists the window among its windows, as a refresh counts it alive
      func isAxWindowListed(_ nativeWindowId: UInt32, _ cm: CancellationMode) async throws -> Bool {
          try await thread?.runInLoop(cm) { [axApp] job in
-@@ -394,16 +420,21 @@ final class MacApp: AbstractApp {
+@@ -394,16 +420,42 @@ final class MacApp: AbstractApp {
              .runInLoop(.cancellable) { [nsApp, windows, axApp, bgTabsScheduledForPrune] (job) -> [UInt32: WindowLifeStatus] in
                  var aliveOrInvisible: [UInt32: AxWindow] = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
                  var aliveWindowIds: Set<UInt32> = []
-+                // noren: the app's list first, so only the windows it no longer lists are each asked whether
-+                // they are still there; asking every window on every refresh held up a slow app's other
-+                // requests for a second or more a window
-+                let listed = axApp.threadGuarded.get(Ax.windowsAttr) ?? []
++                // noren: read kAXWindowsAttribute once and resolve already-known AXUIElements in
++                // memory (CFEqual/CFHash) instead of calling _AXUIElementGetWindow IPC on every
++                // existing window on every refresh (which stalled Chromium/Yab's AX thread for seconds)
++                let knownByAx: [AXUIElement: UInt32] = Dictionary(
++                    aliveOrInvisible.map { ($0.value.ax, $0.key) },
++                    uniquingKeysWith: { first, _ in first },
++                )
++                var rawListed: AnyObject?
++                let listed: [(UInt32, AXUIElement)]
++                if AXUIElementCopyAttributeValue(axApp.threadGuarded, kAXWindowsAttribute as CFString, &rawListed) == .success,
++                   let rawWindows = rawListed as? [AXUIElement]
++                {
++                    var pairs: [(UInt32, AXUIElement)] = []
++                    pairs.reserveCapacity(rawWindows.count)
++                    for ax in rawWindows {
++                        if let id = knownByAx[ax] {
++                            pairs.append((id, ax))
++                        } else if let id = ax.containingNativeWindowId() {
++                            pairs.append((id, ax))
++                        }
++                    }
++                    listed = pairs
++                } else {
++                    listed = []
++                }
 +                let listedIds = Set(listed.map { $0.0 })
                  // Second line of defence against lock screen. See the first line of defence: closedWindowsCache
                  // Second and third lines of defence are technically needed only to avoid potential flickering

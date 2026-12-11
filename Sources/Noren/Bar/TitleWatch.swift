@@ -8,6 +8,10 @@ import ApplicationServices
 import Dispatch
 import os
 
+private struct UncheckedBox<T>: @unchecked Sendable {
+  let value: T
+}
+
 final class TitleWatch {
   /// How long an Accessibility call to an app may take before it is given up: an app that hangs
   /// must not hold the bar.
@@ -16,12 +20,13 @@ final class TitleWatch {
 
   private let log = Logger(subsystem: "local.noren", category: "bar")
   private let changed: () -> Void
-  /// The followed process's observer, and the window its notification is on.
+  /// The followed process's observer, owned on the main actor for run-loop registration.
   private var observer: (pid: pid_t, observer: AXObserver)?
-  private var window: AXUIElement?
+  /// The currently registered `(observer, window)` notification pair, touched only on `axQueue`.
+  private nonisolated(unsafe) var watched: (observer: AXObserver, window: AXUIElement)?
   private var reportedUntrusted = false
   /// Incremented on each `follow(pid:)` so a slow AX reply from a previous target is ignored.
-  private var generation = 0
+  private nonisolated(unsafe) var generation = 0
 
   /// Calls `changed` whenever the followed window's title changes.
   init(changed: @escaping () -> Void) {
@@ -49,25 +54,35 @@ final class TitleWatch {
       guard let made = makeObserver(pid) else { return }
       observer = (pid, made)
     }
-    // Look up the app's focused AX window off the main actor: a slow or Chromium app can block
-    // AXUIElementCopyAttributeValue for up to 250 ms.
+    let observerBox = UncheckedBox(value: observer!.observer)
+    let selfAddr = UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque())
+    // Look up the app's focused AX window and swap AXObserver notifications off the main actor:
+    // Chromium/Electron apps can block AXUIElementCopyAttributeValue, AXObserverRemoveNotification,
+    // and AXObserverAddNotification for hundreds of milliseconds each.
     Self.axQueue.async { [weak self] in
+      guard let self, self.generation == current else { return }
       let focused = Self.focusedWindow(pid)
-      DispatchQueue.main.async {
-        guard let self, self.generation == current, let observer = self.observer,
-          observer.pid == pid
-        else { return }
-        if let focused, let window = self.window, CFEqual(focused, window) { return }
-        self.unwatchWindow()
-        guard let focused else { return }
-        let status = AXObserverAddNotification(
-          observer.observer, focused, kAXTitleChangedNotification as CFString,
-          Unmanaged.passUnretained(self).toOpaque())
-        if status == .success {
-          self.window = focused
-        } else {
-          self.log.debug("cannot follow process \(pid)'s window title: AXError \(status.rawValue)")
-        }
+      guard self.generation == current else { return }
+      if let focused, let watched = self.watched,
+        watched.observer === observerBox.value, CFEqual(focused, watched.window)
+      {
+        return
+      }
+      if let prev = self.watched {
+        AXUIElementSetMessagingTimeout(prev.window, Self.messagingTimeout)
+        AXObserverRemoveNotification(
+          prev.observer, prev.window, kAXTitleChangedNotification as CFString)
+        self.watched = nil
+      }
+      guard let focused, self.generation == current else { return }
+      AXUIElementSetMessagingTimeout(focused, Self.messagingTimeout)
+      let status = AXObserverAddNotification(
+        observerBox.value, focused, kAXTitleChangedNotification as CFString,
+        UnsafeMutableRawPointer(bitPattern: selfAddr))
+      if status == .success {
+        self.watched = (observerBox.value, focused)
+      } else {
+        self.log.debug("cannot follow process \(pid)'s window title: AXError \(status.rawValue)")
       }
     }
   }
@@ -102,11 +117,13 @@ final class TitleWatch {
   }
 
   private func unwatchWindow() {
-    if let window, let observer {
+    Self.axQueue.async { [weak self] in
+      guard let self, let prev = self.watched else { return }
+      AXUIElementSetMessagingTimeout(prev.window, Self.messagingTimeout)
       AXObserverRemoveNotification(
-        observer.observer, window, kAXTitleChangedNotification as CFString)
+        prev.observer, prev.window, kAXTitleChangedNotification as CFString)
+      self.watched = nil
     }
-    window = nil
   }
 
   private func stop() {
