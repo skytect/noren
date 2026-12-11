@@ -26,7 +26,7 @@ nonisolated final class AeroSpaceSocket: Sendable {
       socket.close()
       throw .unreachable(String(describing: error))
     }
-    do {
+    do throws(AeroSpaceError) {
       try await socket.send(AeroSpaceWire.bytes(of: AeroSpaceWire.protocolVersion))
       var reader = AeroSpaceReader()
       while true {
