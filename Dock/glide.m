@@ -108,6 +108,7 @@ typedef CGError (*SLSTransactionCommitFunction)(CFTypeRef, int);
 typedef CGError (*SLSTransactionSetWindowTransformFunction)(CFTypeRef, uint32_t, int, int,
                                                              CGAffineTransform);
 typedef CGError (*SLSTransactionOrderWindowGroupFunction)(CFTypeRef, uint32_t, int, uint32_t);
+typedef CGError (*SLSTransactionOrderWindowFunction)(CFTypeRef, uint32_t, int, uint32_t);
 typedef CGError (*SLSTransactionSetWindowSystemAlphaFunction)(CFTypeRef, uint32_t, float);
 typedef CGError (*SLSGetWindowTransformFunction)(int, uint32_t, CGAffineTransform *);
 typedef CGError (*SLSSetWindowClipShapeFunction)(int, uint32_t, CFTypeRef);
@@ -133,6 +134,7 @@ static SLSTransactionCreateFunction gTransactionCreate;
 static SLSTransactionCommitFunction gCommit;
 static SLSTransactionSetWindowTransformFunction gSetTransform;
 static SLSTransactionOrderWindowGroupFunction gOrderGroup;
+static SLSTransactionOrderWindowFunction gTxOrderWindow;
 static SLSTransactionSetWindowSystemAlphaFunction gSetSystemAlpha;
 static SLSGetWindowTransformFunction gGetTransform;
 static SLSSetWindowClipShapeFunction gSetClip;
@@ -164,6 +166,8 @@ static SLSSetWindowClipShapeFunction gSetClip;
   int subLevel;       // the cover's window sublevel
   CGSize drawnSize;   // the image size drawn at the cover's top-left
   uint64_t shotSeq;   // NORShot seq drawn in cover, or 0
+  CGImageRef pendingImage;  // deferred image for parallel draw in NORGlideLayout
+  CGSize pendingReach;
   uint64_t aimedAt;   // mach time
 }
 @end
@@ -172,6 +176,7 @@ static SLSSetWindowClipShapeFunction gSetClip;
 - (void)dealloc {
   if (context) CGContextRelease(context);
   if (colorSpace) CGColorSpaceRelease(colorSpace);
+  if (pendingImage) CGImageRelease(pendingImage);
 }
 @end
 
@@ -183,6 +188,8 @@ static SLSSetWindowClipShapeFunction gSetClip;
   CGRect given;            // the frame AeroSpace had given it then
   BOOL current;            // of the window where it still is: AeroSpace has given it no other frame since
   uint64_t seq;            // monotonic id for matching a stashed cover's drawn image
+  uint64_t capturedAt;     // mach time when `image` was captured
+  uint64_t shownAt;        // mach time when this window last finished entering on screen
   uint32_t cover;          // stashed SkyLight cover window (0 when none or lent to an active glide)
   CGContextRef context;    // context for `cover`
   CGRect coverHome;        // `cover`'s home frame
@@ -243,6 +250,8 @@ static void KeepShot(uint32_t window, CGImageRef image, CGRect frame, BOOL curre
   shot->given = given ? given.rectValue : CGRectNull;
   shot->current = current && given;
   shot->seq = ++gShotSeq;
+  shot->capturedAt = mach_absolute_time();
+  shot->shownAt = shot->capturedAt;
   // Preserve any stashed cover window so the next glide reuses its backing store
   if (previous && previous->cover) {
     shot->cover = previous->cover;
@@ -513,16 +522,19 @@ static void ReleaseCover(NORGlide *glide) {
   NSNumber *key = @(glide->window);
   if (gLingering[key] == glide) [gLingering removeObjectForKey:key];
   if (!glide->cover) return;
-  // Out of its window's group first
+  // Out of its window's group and ordered out in one transaction (avoiding a second synchronous
+  // SLSOrderWindow round-trip per cover)
+  NORShot *shot = !glide->closing ? gShots[@(glide->window)] : nil;
+  BOOL stash = (shot && !shot->cover);
   CFTypeRef out = gTransactionCreate(gConnection);
   if (out) {
     gOrderGroup(out, glide->cover, 0, glide->window);
+    if (stash && gTxOrderWindow) gTxOrderWindow(out, glide->cover, 0, 0);
     gCommit(out, 0);
     CFRelease(out);
   }
-  NORShot *shot = !glide->closing ? gShots[@(glide->window)] : nil;
-  if (shot && !shot->cover) {
-    gOrderWindow(gConnection, glide->cover, 0, 0);
+  if (stash) {
+    if (!gTxOrderWindow) gOrderWindow(gConnection, glide->cover, 0, 0);
     shot->cover = glide->cover;
     shot->context = glide->context;
     shot->coverHome = glide->home;
@@ -578,6 +590,10 @@ static void Finish(NORGlide *glide) {
     return;
   }
   uint32_t window = glide->window;
+  if (glide->kind == NORFrameEnter) {
+    NORShot *shot = gShots[@(window)];
+    if (shot) shot->shownAt = mach_absolute_time();
+  }
   NSTimeInterval linger = glide->kind == NORFrameEnter ? kEnterCoverLinger : kCoverLinger;
   gLingering[@(window)] = glide;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(linger * NSEC_PER_SEC)), gQueue,
@@ -623,12 +639,31 @@ static void FillEdge(CGContextRef context, CGImageRef image, CGRect area) {
   CGContextFillRect(context, area);
 }
 
+static void DrawIntoCover(CGContextRef context, CGRect home, CGImageRef image, CGSize frameSize,
+                          CGSize reach) {
+  CGContextSetBlendMode(context, kCGBlendModeCopy);
+  CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+  // Only fill the edge when the cover will grow beyond `frameSize` (tiling resize); workspace
+  // pans keep `reach == frameSize` and clip to `frameSize`, so pixels outside are never shown.
+  if (reach.width > frameSize.width + 0.5 || reach.height > frameSize.height + 0.5) {
+    FillEdge(context, image, (CGRect){CGPointZero, home.size});
+  }
+  // At the top-left: the context's y grows up
+  CGContextDrawImage(context,
+                     CGRectMake(0, home.size.height - frameSize.height, frameSize.width,
+                                frameSize.height),
+                     image);
+  CGContextFlush(context);
+}
+
 // A cover for `window`, at `frame`, showing `image`, at the window's level, large enough to show
 // it at `reach` too without stretching it; nil when the window server makes none. Reuses the
 // window's stashed cover from `gShots` when it fits, skipping backing-store creation and (when
-// `shotSeq` matches the already-drawn image) skipping `CGContextDrawImage` altogether.
+// `shotSeq` matches the already-drawn image) skipping `CGContextDrawImage` altogether. When
+// `deferDraw` is YES and drawing is needed, `pendingImage` is left on the returned glide so
+// `NORGlideLayout` can draw all covers in parallel.
 static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize reach,
-                       uint64_t shotSeq) {
+                       uint64_t shotSeq, BOOL deferDraw) {
   double resolution = (double)CGImageGetWidth(image) / frame.size.width;
   CGColorSpaceRef colorSpace = CGImageGetColorSpace(image);
   CGSize need = {MAX(frame.size.width, reach.width), MAX(frame.size.height, reach.height)};
@@ -678,20 +713,8 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize r
     if (!cover) return nil;
     coverColorSpace = colorSpace ? CGColorSpaceRetain(colorSpace) : NULL;
   }
-  if (!alreadyDrawn) {
-    CGContextSetBlendMode(context, kCGBlendModeCopy);
-    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
-    // Only fill the edge when the cover will grow beyond `frame.size` (tiling resize); workspace
-    // pans keep `reach == frame.size` and clip to `frame.size`, so pixels outside are never shown.
-    if (reach.width > frame.size.width + 0.5 || reach.height > frame.size.height + 0.5) {
-      FillEdge(context, image, (CGRect){CGPointZero, home.size});
-    }
-    // At the top-left: the context's y grows up
-    CGContextDrawImage(context,
-                       CGRectMake(0, home.size.height - frame.size.height, frame.size.width,
-                                  frame.size.height),
-                       image);
-    CGContextFlush(context);
+  if (!alreadyDrawn && !deferDraw) {
+    DrawIntoCover(context, home, image, frame.size, reach);
   }
 
   NORGlide *glide = [NORGlide new];
@@ -704,8 +727,12 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize r
   glide->colorSpace = coverColorSpace;
   glide->level = level;
   glide->subLevel = subLevel;
-  glide->drawnSize = alreadyDrawn ? frame.size : frame.size;
+  glide->drawnSize = frame.size;
   glide->shotSeq = shotSeq;
+  if (!alreadyDrawn && deferDraw) {
+    glide->pendingImage = CGImageRetain(image);
+    glide->pendingReach = reach;
+  }
   Clip(glide, frame.size);
   SetCoverClickThrough(cover, home, NO);
   glide->now[0] = frame.origin.x;
@@ -1017,16 +1044,29 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
 
   // A capture takes tens of milliseconds for a large window: capture in parallel, then create
   // covers serially on gQueue (gConnection / SLSNewWindow is not thread-safe)
+  uint64_t now = mach_absolute_time();
   CGImageRef *images = calloc(MAX(captures, 1), sizeof(CGImageRef));
+  BOOL *reusedShot = calloc(MAX(captures, 1), sizeof(BOOL));
   for (size_t i = 0; i < captures; i++) {
-    if (planned[i].kind == NORFrameEnter && !planned[i].live) {
-      images[i] = CGImageRetain(gShots[@(planned[i].window)]->image);
+    if (planned[i].live) continue;
+    NORShot *shot = gShots[@(planned[i].window)];
+    if (planned[i].kind == NORFrameEnter && shot && shot->image) {
+      images[i] = CGImageRetain(shot->image);
+      reusedShot[i] = YES;
+    } else if (planned[i].kind == NORFrameLeave && shot && shot->coverDrawn && shot->image &&
+               fabs(shot->frame.size.width - planned[i].from.size.width) <= 2 &&
+               fabs(shot->frame.size.height - planned[i].from.size.height) <= 2 &&
+               Seconds(MAX(shot->capturedAt, shot->shownAt), now) < 0.8) {
+      // Rapid switch: the window was captured and pre-drawn <800 ms ago at this size
+      images[i] = CGImageRetain(shot->image);
+      reusedShot[i] = YES;
     }
   }
   dispatch_apply(captures, DISPATCH_APPLY_AUTO, ^(size_t i) {
     if (!images[i] && !planned[i].live) images[i] = Capture(planned[i].window);
   });
   NSMutableArray<NORGlide *> *started = [NSMutableArray arrayWithCapacity:captures];
+  NSMutableArray<NORGlide *> *toDraw = [NSMutableArray arrayWithCapacity:captures];
   // The windows of live pans a new glide takes on from, to show through their own transform
   // again as the new glide hides them, so they do not flash where they belong first
   NSMutableArray<NSNumber *> *unpanned = [NSMutableArray array];
@@ -1041,19 +1081,20 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
       glide->live = YES;
       glide->start = planned[i].from;
     } else if (images[i]) {
-      if (planned[i].kind != NORFrameEnter) {
+      if (planned[i].kind != NORFrameEnter && !reusedShot[i]) {
         // Of where the window was: it is moving
         KeepShot(planned[i].window, images[i], planned[i].from, NO);
       }
       NORShot *shot = gShots[key];
       glide = Cover(planned[i].window, planned[i].from, images[i], planned[i].to.size,
-                    shot ? shot->seq : 0);
+                    shot ? shot->seq : 0, YES);
       CGImageRelease(images[i]);
     }
     if (!glide) {
       if (under) Finish(under);
       continue;
     }
+    if (glide->pendingImage) [toDraw addObject:glide];
     if (under) [unpanned addObject:key];
     glide->kind = planned[i].kind;
     glide->display = planned[i].display;
@@ -1063,8 +1104,19 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     [started addObject:glide];
   }
   free(images);
+  free(reusedShot);
   free(planned);
   if (started.count == 0) return;
+
+  // Draw all uncached covers in parallel (each has its own CGContextRef and SkyLight window)
+  if (toDraw.count > 0) {
+    dispatch_apply(toDraw.count, DISPATCH_APPLY_AUTO, ^(size_t i) {
+      NORGlide *g = toDraw[i];
+      DrawIntoCover(g->context, g->home, g->pendingImage, g->drawnSize, g->pendingReach);
+      CGImageRelease(g->pendingImage);
+      g->pendingImage = NULL;
+    });
+  }
 
   CFTypeRef transaction = gTransactionCreate(gConnection);
   if (!transaction) return;
@@ -1130,6 +1182,19 @@ void NORGlideKeep(uint32_t window) {
       if (!gGlides[@(window)] && gGetBounds(gConnection, window, &now) == kCGErrorSuccess &&
           CGRectEqualToRect(now, frame)) {
         KeepShot(window, image, frame, YES);
+        // Pre-draw into the stashed cover while idle so the next workspace switch skips
+        // CGContextDrawImage / SLSDeviceLock on the critical path.
+        NORShot *shot = gShots[@(window)];
+        CGColorSpaceRef cs = CGImageGetColorSpace(image);
+        BOOL sameCS = (!cs && !shot->coverColorSpace) ||
+                      (cs && shot->coverColorSpace && CFEqual(shot->coverColorSpace, cs));
+        if (gGlides.count == 0 && shot && shot->cover && shot->context && sameCS &&
+            shot->coverHome.size.width + 2 >= frame.size.width &&
+            shot->coverHome.size.height + 2 >= frame.size.height) {
+          DrawIntoCover(shot->context, shot->coverHome, image, frame.size, frame.size);
+          shot->coverDrawnSize = frame.size;
+          shot->coverDrawn = YES;
+        }
       }
       CGImageRelease(image);
     });
@@ -1154,7 +1219,7 @@ void NORGlideClose(uint32_t window) {
   }
   // Its capture, if that is of it where it was, on screen
   if (!Moves() || !shot || !shot->current || !OnScreen(shot->frame)) return;
-  glide = Cover(window, shot->frame, shot->image, shot->frame.size, 0);
+  glide = Cover(window, shot->frame, shot->image, shot->frame.size, 0, NO);
   if (!glide) return;
   gGlides[key] = glide;
   // In front of its level: the window it stood for, mostly the focused one, is gone
@@ -1239,6 +1304,7 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gCommit = dlsym(skyLight, "SLSTransactionCommit");
   gSetTransform = dlsym(skyLight, "SLSTransactionSetWindowTransform");
   gOrderGroup = dlsym(skyLight, "SLSTransactionOrderWindowGroup");
+  gTxOrderWindow = dlsym(skyLight, "SLSTransactionOrderWindow");
   gSetSystemAlpha = dlsym(skyLight, "SLSTransactionSetWindowSystemAlpha");
   gGetTransform = dlsym(skyLight, "SLSGetWindowTransform");
   gSetClip = dlsym(skyLight, "SLSSetWindowClipShape");
