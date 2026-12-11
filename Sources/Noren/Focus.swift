@@ -60,9 +60,12 @@ final class Focus: Part {
   }
 
   func start() {
-    // A copy of each press, which goes on to its app without waiting for it
+    // A copy of each press, which goes on to its app without waiting for it. Ignore Command-clicks
+    // (macOS passes them to background windows without activating or focusing them).
     NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [unowned self] event in
-      guard let skyLight = SkyLight.shared, let point = event.cgEvent?.location else { return }
+      guard !event.modifierFlags.contains(.command),
+        let skyLight = SkyLight.shared, let point = event.cgEvent?.location
+      else { return }
       let window = AppWindow.at(point, in: skyLight)
       pressed(window?.id, pid: window?.pid)
     }
@@ -91,7 +94,19 @@ final class Focus: Part {
 
   /// A press went to `window` of process `pid`, nil when to no app window
   func pressed(_ window: CGWindowID?, pid: pid_t?) {
-    consider(clicked.pressed(window, owner: pid, front: SkyLight.shared?.frontProcess()))
+    let front = SkyLight.shared?.frontProcess()
+    // Clicking inside the already-focused window of the front app emits neither `.frontChanged`
+    // nor AeroSpace `.focusChanged`; don't arm a pending `clicked` that would stay stuck forever.
+    if let window, window == self.window, pid == front {
+      clicked.forget()
+      return
+    }
+    consider(clicked.pressed(window, owner: pid, front: front))
+    if let window, clicked.isPending {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        self?.clicked.forget(window)
+      }
+    }
   }
 
   func handle(_ event: AeroSpaceEvent) {
@@ -116,15 +131,17 @@ final class Focus: Part {
         }
       }
       listKept()
-      WindowEvents.watchWindowsOnScreen()
+      WindowEvents.watchWindowsOnScreen(including: self.window)
       read()
     // The tiles changing may have made the window fill its monitor, or float it
     case .connected, .focusedWorkspaceChanged, .layoutChanged:
       listKept()
       // Other windows may be on screen now
-      WindowEvents.watchWindowsOnScreen()
+      WindowEvents.watchWindowsOnScreen(including: self.window)
       read()
-    case .windowDetected: listKept()
+    case .windowDetected:
+      listKept()
+      WindowEvents.watchWindowsOnScreen(including: self.window)
     default: break
     }
   }

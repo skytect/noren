@@ -112,7 +112,12 @@ final class Border: Part {
     NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { [unowned self] _ in
-      MainActor.assumeIsolated { wake() }
+      MainActor.assumeIsolated {
+        // The ring's CADisplayLink may be bound to a disconnected display; reset pacing so
+        // `wake()` cannot stay wedged if `redrawnThisFrame` was armed.
+        stopFrames()
+        wake()
+      }
     }
   }
 
@@ -123,7 +128,6 @@ final class Border: Part {
       if state.focusedMonitorChanged(workspace: workspace, now: now) {
         settleCheck?.invalidate()
         settleCheck = nil
-        ring.cancelLeave()
         wake()
       }
     case .focusedWorkspaceChanged(let workspace, _):
@@ -135,7 +139,6 @@ final class Border: Part {
       } else {
         settleCheck?.invalidate()
         settleCheck = nil
-        ring.cancelLeave()
         wake()
       }
     // Focus reads the focused window and tells
@@ -177,8 +180,11 @@ final class Border: Part {
     if window != target {
       target = window
       lastFrame = nil
+      cornersCheck?.invalidate()
+      cornersCheck = nil
       state.retargetChanged()
       stopFrames()
+      if let window { WindowEvents.watchWindowsOnScreen(including: window) }
     }
     wake()
   }
@@ -212,9 +218,15 @@ final class Border: Part {
     let now = Date()
     let frame = target.flatMap { isHeld($0) ? nil : Self.frame(of: $0) }
     let onScreen = frame.map(Self.isMostlyOnScreen) ?? false
+    let hadFrame = lastFrame != nil
     let moved =
       onScreen ? (frame.flatMap { f in lastFrame.map { Self.differs($0, f) } } ?? false) : false
-    if onScreen, let frame { lastFrame = frame } else { lastFrame = nil }
+    if onScreen, let frame {
+      lastFrame = frame
+      if !hadFrame, let target { WindowEvents.watchWindowsOnScreen(including: target) }
+    } else {
+      lastFrame = nil
+    }
     let byPointer = NSEvent.pressedMouseButtons != 0 || draggedUntil > now
     switch state.evaluate(
       hasTarget: frame != nil, onScreen: onScreen, moved: moved, byPointer: byPointer,
@@ -223,8 +235,13 @@ final class Border: Part {
     case .hide:
       settleCheck?.invalidate()
       settleCheck = nil
+      cornersCheck?.invalidate()
+      cornersCheck = nil
       ring.cancelLeave()
       ring.hide()
+      // An ordered-out window's CADisplayLink never fires; stop it here too so timer-driven hides
+      // (`settleCheck`/`cornersCheck`) cannot leave `pacing` wedged.
+      stopFrames()
     case .waitForWindow(let retry):
       ring.leave()
       if let retry {

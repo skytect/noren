@@ -47,18 +47,26 @@ index af4746a..7f1ca48 100644
  
  // Potential alternative implementation
  // https://github.com/swiftlang/swift-evolution/blob/main/proposals/0392-custom-actor-executors.md
-@@ -144,6 +150,71 @@ final class MacApp: AbstractApp {
+@@ -144,6 +150,85 @@ final class MacApp: AbstractApp {
 +    /// noren: in-flight nativeFocus target, so updateFocusCache ignores transient same-app focus
 +    /// notifications while macOS / aeroMakeKeyWindow hands focus from one window to another
 +    @MainActor static var pendingNativeFocus: (windowId: OpaqueWindowId, pid: pid_t, deadline: ContinuousClock.Instant)? = nil
 +    @MainActor private static var privateFocusTask: Task<Void, Never>? = nil
++    @MainActor private static var privateFocusGen: UInt64 = 0
++    private static let privateFocusQueue = DispatchQueue(label: "noren.aerospace.keyWindow")
 +
      @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
          if serverArgs.isReadOnly { return }
          MacApp.focusJob?.cancel()
 +        MacApp.privateFocusTask?.cancel()
 +        MacApp.privateFocusTask = nil
++        MacApp.privateFocusGen &+= 1
++        let focusGen = MacApp.privateFocusGen
++        let priorPending = MacApp.pendingNativeFocus?.pid == pid ? MacApp.pendingNativeFocus?.windowId : nil
 +        MacApp.pendingNativeFocus = (windowId, pid, ContinuousClock.now + .milliseconds(250))
++        if let nativeId = nativeWindowId(of: windowId) {
++            lastToldFocusedNativeWindowId = nativeId
++        }
 +        // #101: nsApp.activate() is app-level. macOS then keys whichever window of that app it
 +        // considers current, which is often a different window on the other monitor. That happens
 +        // with "Displays have separate Spaces" off too (the fast path below assumes it does not).
@@ -71,7 +79,7 @@ index af4746a..7f1ca48 100644
 +        // back, and skipping the raise leaves the previous window on screen.
 +        let previousWid: UInt32 = {
 +            guard nsApp.isActive,
-+                  let previous = lastFocusedNativeWindowOpaqueId,
++                  let previous = priorPending ?? lastFocusedNativeWindowOpaqueId,
 +                  previous != windowId else { return 0 }
 +            return nativeWindowId(of: previous) ?? 0
 +        }()
@@ -88,27 +96,33 @@ index af4746a..7f1ca48 100644
 +                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
 +                    if job.isCancelled { return }
 +                    Task { @MainActor in
-+                        guard MacApp.pendingNativeFocus?.windowId == windowId else { return }
++                        guard MacApp.privateFocusGen == focusGen else { return }
 +                        MacApp.privateFocusTask?.cancel()
 +                        MacApp.privateFocusTask = Task.detached(priority: .userInitiated) {
 +                            if Task.isCancelled { return }
-+                            UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
-+                            aeroReleaseKeyWindow(pid, previousWid)
-+                            UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
++                            MacApp.privateFocusQueue.sync {
++                                UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
++                                aeroReleaseKeyWindow(pid, previousWid)
++                                UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
++                            }
 +                            try? await Task.sleep(for: .milliseconds(40))
 +                            if Task.isCancelled { return }
-+                            UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
-+                            aeroCompleteKeyWindow(pid, targetNativeId, true)
-+                            UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
++                            MacApp.privateFocusQueue.sync {
++                                UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
++                                aeroCompleteKeyWindow(pid, targetNativeId, true)
++                                UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
++                            }
 +                        }
 +                    }
 +                }
 +            } else {
 +                MacApp.privateFocusTask = Task.detached(priority: .userInitiated) { [pid] in
 +                    if Task.isCancelled { return }
-+                    UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
-+                    aeroCompleteKeyWindow(pid, targetNativeId, false)
-+                    UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
++                    MacApp.privateFocusQueue.sync {
++                        UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
++                        aeroCompleteKeyWindow(pid, targetNativeId, false)
++                        UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
++                    }
 +                }
 +                MacApp.focusJob = withWindowAsync(windowId, .cancellable) { window, _ in
 +                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)

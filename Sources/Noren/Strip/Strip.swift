@@ -78,13 +78,14 @@ final class Strip: Part {
     switch event {
     case .bindingTriggered(let mode, let binding) where mode == "main":
       if let action = bindings[binding] {
-        // binding-triggered arrives on the ordered subscribe stream, so the cached snapshot is
-        // already up to date (0 pre-switch queries)
+        // Use a fresh snapshot so rapid consecutive keyboard steps never read the pre-switch
+        // cached workspace before the async `.focusedWorkspaceChanged` subscribe event arrives.
         calls.enqueue { [self] in
-          await step(forward: action.forward, carrying: action.carrying, fresh: false)
+          await step(forward: action.forward, carrying: action.carrying, fresh: true)
         }
       }
     case .focusedWorkspaceChanged(let workspace, let left):
+      afterSwipe = nil
       flashing?.cancel()
       flashing = Task { [self] in
         // Focus moving to another screen changes the focused workspace too, but the one left is
@@ -114,6 +115,7 @@ final class Strip: Part {
   }
 
   private func step(forward: Bool, carrying: Bool, fresh: Bool) async {
+    afterSwipe = nil
     guard let strip = await workspaces(withSpare: carrying, fresh: fresh) else { return }
     let index = strip.focused + (forward ? 1 : -1)
     guard strip.names.indices.contains(index) else { return }

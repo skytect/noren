@@ -389,7 +389,10 @@ final class Special: Part {
           _ = try await aeroSpace.run(["layout", "--window-id", id, "tiling"])
         } else {
           // Into it, among the others showing
-          _ = try await aeroSpace.run(["layout", "--window-id", id, "floating"])
+          try await aeroSpace.run(all: [
+            ["layout", "--window-id", id, "floating"],
+            Self.move(focused.id, to: showing.workspace),
+          ])
           showing.windows.append(focused.id)
           shown = showing
           await place(

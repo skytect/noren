@@ -41,7 +41,13 @@ enum DockPayload {
   @concurrent
   private nonisolated static func send(_ message: NORMessage, _ data: Data) async -> Bool {
     guard let port = remotePort() else { return false }
-    if CFMessagePortSendRequest(port, message.rawValue, data as CFData, timeout, 0, nil, nil)
+    // Wait for a reply on layer changes so `Layers.look()` wakes `Border` only after the Dock
+    // payload has committed `SLSSetWindowSubLevel` in WindowServer.
+    let waitReply = message == .below || message == .normal
+    let replyMode: CFString? = waitReply ? CFRunLoopMode.defaultMode.rawValue : nil
+    let rcvTimeout: CFTimeInterval = waitReply ? timeout : 0
+    if CFMessagePortSendRequest(
+      port, message.rawValue, data as CFData, timeout, rcvTimeout, replyMode, nil)
       == kCFMessagePortSuccess
     {
       return true
@@ -49,7 +55,8 @@ enum DockPayload {
     // Dock may have restarted: drop cached port and retry once
     cached.withLock { $0.port = nil }
     guard let retry = remotePort() else { return false }
-    return CFMessagePortSendRequest(retry, message.rawValue, data as CFData, timeout, 0, nil, nil)
+    return CFMessagePortSendRequest(
+      retry, message.rawValue, data as CFData, timeout, rcvTimeout, replyMode, nil)
       == kCFMessagePortSuccess
   }
 }

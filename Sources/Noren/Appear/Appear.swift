@@ -207,6 +207,8 @@ final class Appear: Part {
       try? await Task.sleep(for: duration)
       guard !Task.isCancelled else { return }
       held[window] = nil
+      uncovered(window, fade: false)
+      WindowEvents.watchWindowsOnScreen(including: window)
       wakeBorder()
     }
     held[window] = (.now + duration, expiry)
@@ -291,7 +293,10 @@ final class Appear: Part {
     coverGeneration += 1
     let generation = coverGeneration
     // Not looked up yet, or no Screen Recording: no cover
-    guard let screen = NSScreen.main, let display = displays[screen.displayID] else { return }
+    guard let screen = NSScreen.main, let display = displays[screen.displayID] else {
+      covered.remove(window)
+      return
+    }
     let frame = screen.frame
     let filter = SCContentFilter(display: display, excludingWindows: [])
     let configuration = SCStreamConfiguration()
@@ -305,6 +310,7 @@ final class Appear: Part {
           contentFilter: filter, configuration: configuration)
       } catch {
         log.error("could not capture the screen to cover it: \(error, privacy: .public)")
+        covered.remove(window)
         return
       }
       // Its windows were shown before the capture came back

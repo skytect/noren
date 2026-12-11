@@ -30,7 +30,7 @@ diff --git a/Sources/AppBundle/mouse/mouse.swift b/Sources/AppBundle/mouse/mouse
 index 79156489..040f5429 100644
 --- a/Sources/AppBundle/mouse/mouse.swift
 +++ b/Sources/AppBundle/mouse/mouse.swift
-@@ -1,8 +1,31 @@
+@@ -1,8 +1,38 @@
  import AppKit
 +import os
  import Common
@@ -49,13 +49,20 @@ index 79156489..040f5429 100644
 +}
 +let externalPresses = OSAllocatedUnfairLock(initialState: ExternalPresses())
 +/// Whether the user holds something down: the button, or a press macOS does not count as one
-+var isLeftMouseButtonDown: Bool { NSEvent.pressedMouseButtons == 1 || !externalPresses.withLock { $0 }.isEmpty }
++var isLeftMouseButtonDown: Bool {
++    NSEvent.pressedMouseButtons == 1
++        || CGEventSource.buttonState(.hidSystemState, button: .left)
++        || !externalPresses.withLock { $0 }.isEmpty
++}
 +
 +/// Where `window`, being dragged, is dropped: under the pointer, or at its middle when only a
 +/// finger holds it, as the pointer stays where it was then
 +@MainActor
 +func dropPoint(_ window: Window) async throws -> Point? {
-+    if NSEvent.pressedMouseButtons == 1 || externalPresses.withLock({ $0.contains(.drag) }) {
++    if NSEvent.pressedMouseButtons == 1
++        || CGEventSource.buttonState(.hidSystemState, button: .left)
++        || externalPresses.withLock({ $0.contains(.drag) })
++    {
 +        return mouseLocation
 +    }
 +    return try await window.getCenter(.cancellable)

@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000..a9a1c63
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenGlide.swift
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,150 @@
 +import AppKit
 +import Common
 +
@@ -63,8 +63,21 @@ index 0000000..a9a1c63
 +    static func layout(leaving: [Window], _ body: () async throws -> Void) async throws {
 +        layouts += 1
 +        self.leaving += leaving
-+        defer { endLayout() }
-+        try await body()
++        do {
++            try await body()
++            endLayout()
++        } catch {
++            cancelLayout()
++            throw error
++        }
++    }
++
++    private static func cancelLayout() {
++        layouts -= 1
++        if layouts > 0 { return }
++        frames = []
++        leaving = []
++        entering = []
 +    }
 +
 +    private static func endLayout() {

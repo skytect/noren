@@ -679,11 +679,15 @@ static void Finish(NORGlide *glide) {
   gLingering[@(window)] = glide;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(linger * NSEC_PER_SEC)), gQueue,
                  ^{
+                   // Skip if a later layout already detached/reused this lingering cover;
+                   // otherwise a stale timer would schedule NORGlideKeep while a newer cover
+                   // is still lingering and poison gShots with a blank Chromium frame.
+                   if (gLingering[@(window)] != glide) return;
                    ReleaseCover(glide);
                    dispatch_after(
                        dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kKeepDelay * NSEC_PER_SEC)),
                        gQueue, ^{
-                         if (!gGlides[@(window)]) NORGlideKeep(window);
+                         if (!gGlides[@(window)] && !gLingering[@(window)]) NORGlideKeep(window);
                        });
                  });
 }
@@ -735,6 +739,25 @@ static void DrawIntoCover(CGContextRef context, CGRect home, CGImageRef image, C
                                 frameSize.height),
                      image);
   CGContextFlush(context);
+}
+
+// Bounds how long `glide` can hold a window hidden, measured from its latest `aimedAt` so
+// re-aimed glides during rapid switching are not cut short at 2 s from initial creation.
+static void ScheduleCoverLimit(NORGlide *glide) {
+  uint32_t window = glide->window;
+  double limit = glide->kind == NORFrameLeave ? kLeaveCoverLimit : kCoverLimit;
+  double elapsed = glide->aimedAt ? Seconds(glide->aimedAt, mach_absolute_time()) : 0;
+  double remaining = MAX(limit - elapsed, 0.05);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC)), gQueue, ^{
+    if (gGlides[@(window)] != glide) return;
+    double curLimit = glide->kind == NORFrameLeave ? kLeaveCoverLimit : kCoverLimit;
+    double curElapsed = Seconds(glide->aimedAt, mach_absolute_time());
+    if (curElapsed + 0.05 < curLimit) {
+      ScheduleCoverLimit(glide);
+      return;
+    }
+    Finish(glide);
+  });
 }
 
 // A cover for `window`, at `frame`, showing `image`, at the window's level, large enough to show
@@ -815,33 +838,19 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize r
     glide->pendingReach = reach;
   }
   Clip(glide, frame.size);
-  SetCoverClickThrough(cover, home, NO);
+  SetCoverClickThrough(cover, (CGRect){CGPointZero, frame.size}, NO);
   glide->now[0] = frame.origin.x;
   glide->now[1] = frame.origin.y;
   glide->now[2] = frame.size.width;
   glide->now[3] = frame.size.height;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCoverLimit * NSEC_PER_SEC)), gQueue, ^{
-    if (gGlides[@(window)] == glide) {
-      if (glide->kind == NORFrameLeave) {
-        dispatch_after(
-            dispatch_time(DISPATCH_TIME_NOW,
-                          (int64_t)((kLeaveCoverLimit - kCoverLimit) * NSEC_PER_SEC)),
-            gQueue, ^{
-              if (gGlides[@(window)] == glide) Finish(glide);
-              ReleaseCover(glide);
-            });
-        return;
-      }
-      Finish(glide);
-    }
-    ReleaseCover(glide);
-  });
+  ScheduleCoverLimit(glide);
   return glide;
 }
 
 // `glide`'s window is gone: its cover shrinks about its middle from where it is, and fades out
 static void FadeOut(NORGlide *glide) {
   glide->closing = YES;
+  SetCoverClickThrough(glide->cover, glide->home, YES);
   CGRect from = CGRectMake(glide->now[0], glide->now[1], glide->now[2], glide->now[3]);
   glide->closedAt = CGSizeMake(MAX(from.size.width, 1), MAX(from.size.height, 1));
   Aim(glide,
@@ -1257,8 +1266,8 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     gSetSystemAlpha(transaction, glide->window, 0);
     // Move entering windows immediately in WindowServer so even a slow/100%-CPU app is already
     // at its target origin when the cover lands; AeroSpace still syncs AX (and any resize) in the
-    // background.
-    if (gTxMoveWindow && glide->kind == NORFrameEnter) {
+    // background. Skip live glides (no cover), which wait for AX arrival before setting alpha = 1.
+    if (gTxMoveWindow && glide->kind == NORFrameEnter && !glide->live) {
       gTxMoveWindow(transaction, glide->window, CGPointMake(glide->target[0], glide->target[1]));
     }
   }
@@ -1269,8 +1278,9 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
 }
 
 BOOL NORWindowShown(uint32_t window) {
+  if (!gGlides || gGlides[@(window)]) return NO;
   CGRect frame;
-  return gGlides && gGetBounds(gConnection, window, &frame) == kCGErrorSuccess && OnScreen(frame);
+  return gGetBounds(gConnection, window, &frame) == kCGErrorSuccess && OnScreen(frame);
 }
 
 BOOL NORGlidePlaced(uint32_t window) {
@@ -1294,10 +1304,15 @@ void NORGlideSetSubLevel(uint32_t window, int subLevel) {
     glide->subLevel = subLevel;
     gSetSubLevel(gConnection, glide->cover, subLevel);
   }
+  NORGlide *lingering = gLingering[@(window)];
+  if (lingering && lingering->cover && lingering->subLevel != subLevel) {
+    lingering->subLevel = subLevel;
+    gSetSubLevel(gConnection, lingering->cover, subLevel);
+  }
 }
 
 void NORGlideKeep(uint32_t window) {
-  if (!gGlides || !Moves()) return;
+  if (!gGlides || !Moves() || gGlides[@(window)] || gLingering[@(window)]) return;
   CGRect frame;
   if (gGetBounds(gConnection, window, &frame) != kCGErrorSuccess || !OnScreen(frame)) return;
   // Off the payload's queue, which answers AeroSpace
@@ -1307,7 +1322,8 @@ void NORGlideKeep(uint32_t window) {
     dispatch_async(gQueue, ^{
       CGRect now;
       // Only of the window as it is, shown: not if it moved meanwhile, or is under a cover
-      if (!gGlides[@(window)] && gGetBounds(gConnection, window, &now) == kCGErrorSuccess &&
+      if (!gGlides[@(window)] && !gLingering[@(window)] &&
+          gGetBounds(gConnection, window, &now) == kCGErrorSuccess &&
           CGRectEqualToRect(now, frame)) {
         KeepShot(window, image, frame, YES);
         // Pre-draw into the stashed cover while idle so the next workspace switch skips
@@ -1346,6 +1362,16 @@ void NORGlideClose(uint32_t window) {
     if (!glide->closing) FadeOut(glide);
     return;
   }
+  NORGlide *lingering = gLingering[key];
+  if (lingering) {
+    [gLingering removeObjectForKey:key];
+    if (lingering->cover) {
+      gGlides[key] = lingering;
+      FadeOut(lingering);
+      StartTicking();
+      return;
+    }
+  }
   // Its capture, if that is of it where it was, on screen
   if (!Moves() || !shot || !shot->current || !OnScreen(shot->frame)) return;
   glide = Cover(window, shot->frame, shot->image, shot->frame.size, 0, NO);
@@ -1358,8 +1384,9 @@ void NORGlideClose(uint32_t window) {
 }
 
 void NORGlideRepair(void) {
-  // Started (NORGlideStart), or the calls below are not there
-  if (!gGlides) return;
+  // Started (NORGlideStart), or the calls below are not there; skip while glides are animating
+  // so synchronous SkyLight IPCs never stall the 120 Hz ticker on gQueue.
+  if (!gGlides || gGlides.count > 0) return;
   pid_t dock = getpid();
   NSArray<NSDictionary *> *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
       kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));

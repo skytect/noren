@@ -2,7 +2,7 @@ diff --git a/Sources/AppBundle/focusCache.swift b/Sources/AppBundle/focusCache.s
 index 00b81b8..9897d18 100644
 --- a/Sources/AppBundle/focusCache.swift
 +++ b/Sources/AppBundle/focusCache.swift
-@@ -1,17 +1,97 @@
+@@ -1,17 +1,99 @@
  import Common
  
  @MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
@@ -97,7 +97,9 @@ index 00b81b8..9897d18 100644
 +        return
 +    }
 +    let inPendingHandoff = MacApp.pendingNativeFocus.map { $0.windowId == window.windowId && ContinuousClock.now < $0.deadline } ?? false
-+    if !inPendingHandoff, !(try await window.isShown(cm)) { return }
++    // Let an in-flight nativeFocus() handoff finish instead of cancelling and restarting it.
++    if inPendingHandoff { return }
++    if !(try await window.isShown(cm)) { return }
 +    if globalFocus.windowOrNil != window { return } // the focus moved meanwhile
 +    isNativeFocusPickedByMacos = false
 +    window.nativeFocus()

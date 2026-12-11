@@ -135,6 +135,8 @@ final class GapResize {
   }
 
   func end() {
+    sending?.cancel()
+    sending = nil
     resizing = nil
     startFrames = [:]
     stopped = .zero
@@ -181,7 +183,8 @@ final class GapResize {
         }
         // The next distance is read from where the windows are: wait a moment for them to get there.
         // A resize AeroSpace did not carry out stops the gap that way too, so this never spins.
-        let moved = await edges(of: hit, changedFrom: edge)
+        let moved = await edges(of: hit, changedFrom: edge, waitX: dx != 0, waitY: dy != 0)
+        guard resizing != nil, !Task.isCancelled else { break }
         if dx != 0, moved.x == edge.x { stopped.dx = dx.sign == .plus ? 1 : -1 }
         if dy != 0, moved.y == edge.y { stopped.dy = dy.sign == .plus ? 1 : -1 }
       }
@@ -197,14 +200,15 @@ final class GapResize {
     return whole * stopped > 0 ? 0 : whole
   }
 
-  /// `hit`'s edges once either differs from `before`, or after 60 ms: an app takes its new size
-  /// a moment after AeroSpace sets it
-  private func edges(of hit: GapHit, changedFrom before: (x: CGFloat?, y: CGFloat?)) async -> (
-    x: CGFloat?, y: CGFloat?
-  ) {
-    for _ in 0..<12 {
+  /// `hit`'s edges once all requested axes differ from `before`, or after 150 ms: an app takes its
+  /// new size a moment after AeroSpace sets it
+  private func edges(
+    of hit: GapHit, changedFrom before: (x: CGFloat?, y: CGFloat?), waitX: Bool, waitY: Bool
+  ) async -> (x: CGFloat?, y: CGFloat?) {
+    for _ in 0..<30 {
+      guard !Task.isCancelled else { break }
       let now = edges(of: hit)
-      if now.x != before.x || now.y != before.y { return now }
+      if (!waitX || now.x != before.x) && (!waitY || now.y != before.y) { return now }
       try? await Task.sleep(for: .milliseconds(5))
     }
     return edges(of: hit)
@@ -231,6 +235,7 @@ final class GapResize {
     do {
       _ = try await aeroSpace.run(
         ["resize", "--window-id", String(window), dimension, Self.amount(by)])
+      guard resizing != nil, !Task.isCancelled else { return true }
       let now = WindowFrames.of(windows)
       let overshoot = TileSpill.overshoot(
         from: windows.compactMap { startFrames[$0] }, to: windows.compactMap { now[$0] },

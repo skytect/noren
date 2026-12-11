@@ -27,6 +27,7 @@ enum WindowEvents {
   private static let front: UInt32 = 1508
   private static var handlers: [(WindowEvent) -> Void] = []
   private static var watchScheduled = false
+  private static var extraWatched: Set<CGWindowID> = []
 
   /// Calls `handler` for each notification from now on.
   static func observe(_ handler: @escaping (WindowEvent) -> Void) {
@@ -45,25 +46,31 @@ enum WindowEvents {
     watchWindowsOnScreen()
   }
 
-  /// Asks for the notifications about every app window on screen now, noren's own aside,
-  /// coalesced to once per run loop turn so a focus/workspace burst runs it once after redraws.
-  static func watchWindowsOnScreen() {
+  /// Asks for the notifications about every app window on screen now (plus any `including` window
+  /// that may not yet appear in `optionOnScreenOnly`), noren's own aside, coalesced to once per
+  /// run loop turn so a focus/workspace burst runs it once after redraws.
+  static func watchWindowsOnScreen(including extra: CGWindowID? = nil) {
+    if let extra { extraWatched.insert(extra) }
     guard !watchScheduled else { return }
     watchScheduled = true
     DispatchQueue.main.async {
       watchScheduled = false
+      let extras = extraWatched
+      extraWatched.removeAll()
       guard let skyLight = SkyLight.shared,
         let windows = CGWindowListCopyWindowInfo(
           [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
       else { return }
       let own = ProcessInfo.processInfo.processIdentifier
-      skyLight.requestNotifications(
-        for: windows.compactMap {
-          guard $0[kCGWindowLayer as String] as? Int == 0,
-            $0[kCGWindowOwnerPID as String] as? pid_t != own
-          else { return nil }
-          return $0[kCGWindowNumber as String] as? CGWindowID
-        })
+      var ids = Set<CGWindowID>(extras)
+      for info in windows {
+        guard info[kCGWindowLayer as String] as? Int == 0,
+          info[kCGWindowOwnerPID as String] as? pid_t != own,
+          let id = info[kCGWindowNumber as String] as? CGWindowID
+        else { continue }
+        ids.insert(id)
+      }
+      skyLight.requestNotifications(for: Array(ids))
     }
   }
 

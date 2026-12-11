@@ -131,11 +131,11 @@ index d8781a8..d9e8e90 100644
 -    func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
 +    @MainActor func getFocusedWindow(_ cm: CancellationMode, _ reading: FocusedWindowReading) async throws -> Window? {
 +        if reading == .lastTold {
-+            if let told = lastToldFocusedNativeWindowId, let window = Window.get(byNativeId: told, pid: pid) {
-+                return window
-+            }
 +            if let pending = MacApp.pendingNativeFocus, pending.pid == pid, ContinuousClock.now < pending.deadline,
 +               let window = Window.get(byId: pending.windowId) {
++                return window
++            }
++            if let told = lastToldFocusedNativeWindowId, let window = Window.get(byNativeId: told, pid: pid) {
 +                return window
 +            }
 +        }

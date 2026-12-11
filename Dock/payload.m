@@ -377,6 +377,9 @@ static CFDataRef Received(CFMessagePortRef port, SInt32 message, CFDataRef data,
         return NULL;
     }
   }
+  if (message == NORMessageBelow || message == NORMessageNormal) {
+    return CFDataCreate(NULL, NULL, 0);
+  }
   return NULL;
 }
 
@@ -449,7 +452,7 @@ __attribute__((constructor)) static void NORDockPayloadStart(void) {
       if (![tagged containsObject:number]) TurnOffShadow(number.unsignedIntValue);
     }
     [tagged setSet:onScreen];
-    NORGlideRepair();
+    if (gFades.count == 0) NORGlideRepair();
   });
   dispatch_resume(sweep);
   // The timer lives as long as the Dock
