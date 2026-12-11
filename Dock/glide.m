@@ -561,6 +561,78 @@ static void ReleaseCover(NORGlide *glide) {
   glide->context = NULL;
 }
 
+typedef struct {
+  uint32_t cover;
+  uint32_t window;
+  CGContextRef context;
+  BOOL stashed;
+} LingeringCover;
+
+// Detaches `glide` from `gLingering` and stashes its cover on `gShots` for reuse WITHOUT ordering
+// it out yet, so `NORGlideLayout` can reuse it in-place or order it out atomically in the same
+// SLSTransaction that starts the new glides (preventing a 1-3 frame flash of the underlying
+// window while captures/draws run).
+static BOOL DeferReleaseCover(NORGlide *glide, LingeringCover *out) {
+  NSNumber *key = @(glide->window);
+  if (gLingering[key] == glide) [gLingering removeObjectForKey:key];
+  if (!glide->cover) return NO;
+  out->cover = glide->cover;
+  out->window = glide->window;
+  NORShot *shot = !glide->closing ? gShots[key] : nil;
+  if (shot && !shot->cover) {
+    shot->cover = glide->cover;
+    shot->context = glide->context;
+    shot->coverHome = glide->home;
+    shot->coverClipped = glide->clipped;
+    shot->coverResolution = glide->resolution;
+    if (shot->coverColorSpace) CGColorSpaceRelease(shot->coverColorSpace);
+    shot->coverColorSpace = glide->colorSpace;
+    shot->coverLevel = glide->level;
+    shot->coverSubLevel = glide->subLevel;
+    shot->coverDrawnSize = glide->drawnSize;
+    shot->coverDrawn = (glide->shotSeq != 0 && glide->shotSeq == shot->seq);
+    glide->colorSpace = NULL;
+    out->context = NULL;
+    out->stashed = YES;
+  } else {
+    out->context = glide->context;
+    out->stashed = NO;
+  }
+  glide->cover = 0;
+  glide->context = NULL;
+  return YES;
+}
+
+// Orders out any deferred lingering covers that were not reused by `started`, inside `transaction`.
+static void OrderOutDeferredLingering(CFTypeRef transaction, LingeringCover *deferred,
+                                      size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    if (deferred[i].stashed) {
+      NORShot *shot = gShots[@(deferred[i].window)];
+      if (!shot || shot->cover != deferred[i].cover) {
+        deferred[i].cover = 0;
+        continue;
+      }
+    }
+    if (transaction) {
+      gOrderGroup(transaction, deferred[i].cover, 0, deferred[i].window);
+      if (gTxOrderWindow) gTxOrderWindow(transaction, deferred[i].cover, 0, 0);
+    }
+  }
+}
+
+// Releases any non-stashed deferred lingering covers after their order-out transaction commits.
+static void ReleaseDeferredLingering(LingeringCover *deferred, size_t count, BOOL orderedInTx) {
+  for (size_t i = 0; i < count; i++) {
+    if (!deferred[i].cover) continue;
+    if (!orderedInTx || !gTxOrderWindow) gOrderWindow(gConnection, deferred[i].cover, 0, 0);
+    if (deferred[i].stashed) continue;
+    if (deferred[i].context) CGContextRelease(deferred[i].context);
+    gReleaseWindow(gConnection, deferred[i].cover);
+  }
+  free(deferred);
+}
+
 // Shows `glide`'s window again, and takes its cover away a moment later (at once for a window that
 // left, as it is in its corner, or closed). A live one is shown where it is, its transform its own
 // again. One that stays where it glided to is captured there anew.
@@ -1054,14 +1126,22 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     planned[i].speed = speed;
   }
 
-  // Release any lingering covers for windows about to move (or on a panning display) so an old
-  // workspace's cover never sits frozen on top of the next workspace, and so Cover() can reuse it
+  // Detach any lingering covers for windows about to move (or on a panning display) so Cover()
+  // can reuse them in-place, without ordering them out yet: ordering them out before Capture() /
+  // DrawIntoCover() exposes the underlying window for 1-3 frames (flashing black if Chromium is
+  // still re-compositing). Any cover not reused by `started` is ordered out atomically in the
+  // same final SLSTransaction below.
+  LingeringCover *deferred = calloc(MAX(gLingering.count, 1), sizeof(LingeringCover));
+  size_t deferredCount = 0;
   for (size_t i = 0; i < captures; i++) {
     NORGlide *lingering = gLingering[@(planned[i].window)];
-    if (lingering) ReleaseCover(lingering);
+    if (lingering && DeferReleaseCover(lingering, &deferred[deferredCount])) deferredCount++;
   }
   for (NORGlide *lingering in gLingering.allValues) {
-    if ([panning containsObject:@(lingering->display)]) ReleaseCover(lingering);
+    if ([panning containsObject:@(lingering->display)] &&
+        DeferReleaseCover(lingering, &deferred[deferredCount])) {
+      deferredCount++;
+    }
   }
 
   // A capture takes tens of milliseconds for a large window: capture in parallel, then create
@@ -1129,7 +1209,20 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   free(images);
   free(reusedShot);
   free(planned);
-  if (started.count == 0) return;
+  if (started.count == 0) {
+    BOOL orderedInTx = NO;
+    if (deferredCount > 0) {
+      CFTypeRef out = gTransactionCreate(gConnection);
+      OrderOutDeferredLingering(out, deferred, deferredCount);
+      if (out) {
+        gCommit(out, 0);
+        CFRelease(out);
+        orderedInTx = YES;
+      }
+    }
+    ReleaseDeferredLingering(deferred, deferredCount, orderedInTx);
+    return;
+  }
 
   // Draw all uncached covers in parallel (each has its own CGContextRef and SkyLight window)
   if (toDraw.count > 0) {
@@ -1142,7 +1235,12 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   }
 
   CFTypeRef transaction = gTransactionCreate(gConnection);
-  if (!transaction) return;
+  if (!transaction) {
+    OrderOutDeferredLingering(NULL, deferred, deferredCount);
+    ReleaseDeferredLingering(deferred, deferredCount, NO);
+    return;
+  }
+  OrderOutDeferredLingering(transaction, deferred, deferredCount);
   for (NSNumber *window in unpanned) {
     CGRect real;
     if (gGetBounds(gConnection, window.unsignedIntValue, &real) == kCGErrorSuccess) {
@@ -1166,6 +1264,7 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
   }
   gCommit(transaction, 0);
   CFRelease(transaction);
+  ReleaseDeferredLingering(deferred, deferredCount, YES);
   StartTicking();
 }
 
