@@ -48,8 +48,8 @@ final class Border: Part {
   /// server reports late
   private static let cornersLag: TimeInterval = 0.5
   /// How long a window's frame must hold, after a move the pointer did not make, before the ring
-  /// comes back over it: as long as the payload's glide takes
-  private static let settle: TimeInterval = NOR_GLIDE_RESPONSE
+  /// comes back over it: short enough to appear as the glide lands rather than lagging behind
+  private static let settle: TimeInterval = 0.08
   /// How long after Drag's last move the window counts as moved by the pointer
   private static let dragMoveHold: TimeInterval = 0.1
   /// How far, in points, a window's edge must go to count as moved: an app answering a frame it
@@ -305,7 +305,7 @@ private final class Ring {
   /// Over a tiled window Layers put under the others: the normal level, one sublevel above it
   private static let subLevelBelow = SkyLight.below + 1
   /// Coming back over a window that has moved
-  private static let fadeIn: CFTimeInterval = 0.08
+  private static let fadeIn: CFTimeInterval = 0.04
   private static let easeOut = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
 
   /// Covers the screen of the window ringed; the ring is drawn in it, so it moves and reshapes on

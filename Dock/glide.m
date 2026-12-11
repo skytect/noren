@@ -69,7 +69,7 @@ static const NSTimeInterval kCoverLinger = 1.0 / 30;
 // How long a cover stays after a workspace-enter window becomes visible (alpha = 1): Chromium/Yab
 // (VizBufferQueueDiscardOnVisibilityChange) discards its GPU buffer while corner-parked and only
 // starts re-compositing once alpha = 1; clicks already pass through the cover meanwhile.
-static const NSTimeInterval kEnterCoverLinger = 0.28;
+static const NSTimeInterval kEnterCoverLinger = 0.38;
 // How long after a cover drops before NORGlideKeep recaptures the window, so Chromium has finished
 // re-rastering and we never cache a blank frame into gShots
 static const NSTimeInterval kKeepDelay = 0.25;
