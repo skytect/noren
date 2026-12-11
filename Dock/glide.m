@@ -77,8 +77,10 @@ static const NSTimeInterval kKeepDelay = 0.25;
 static const double kGrowFrom = 0.96;
 // How long a closing window's image takes to fade out, in seconds: quicker than a window grows in
 static const double kCloseFade = 0.8 * NOR_FADE;
-// How long a cover stays at most, in seconds, from when it goes up
+// How long a cover stays at most, in seconds, from when it goes up; leaving windows keep alpha = 0
+// longer so a 100%-CPU app slow to execute hideInCorner does not pop back onto the new workspace.
 static const double kCoverLimit = 2.0;
+static const double kLeaveCoverLimit = 6.0;
 
 // The cover's tags at creation, as yabai's proxies (window_manager_create_window_proxy), and "no
 // shadow", as the payload gives every app window
@@ -741,7 +743,19 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize r
   glide->now[2] = frame.size.width;
   glide->now[3] = frame.size.height;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCoverLimit * NSEC_PER_SEC)), gQueue, ^{
-    if (gGlides[@(window)] == glide) Finish(glide);
+    if (gGlides[@(window)] == glide) {
+      if (glide->kind == NORFrameLeave) {
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW,
+                          (int64_t)((kLeaveCoverLimit - kCoverLimit) * NSEC_PER_SEC)),
+            gQueue, ^{
+              if (gGlides[@(window)] == glide) Finish(glide);
+              ReleaseCover(glide);
+            });
+        return;
+      }
+      Finish(glide);
+    }
     ReleaseCover(glide);
   });
   return glide;
