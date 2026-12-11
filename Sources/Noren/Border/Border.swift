@@ -48,8 +48,9 @@ final class Border: Part {
   /// server reports late
   private static let cornersLag: TimeInterval = 0.5
   /// How long a window's frame must hold, after a move the pointer did not make, before the ring
-  /// comes back over it: short enough to appear as the glide lands rather than lagging behind
-  private static let settle: TimeInterval = 0.08
+  /// comes back over it: aligned with the Dock glide spring (~150 ms) so the ring lands with the
+  /// window instead of fading in over the sliding cover
+  private static let settle: TimeInterval = 0.15
   /// How long after Drag's last move the window counts as moved by the pointer
   private static let dragMoveHold: TimeInterval = 0.1
   /// How far, in points, a window's edge must go to count as moved: an app answering a frame it
@@ -79,6 +80,8 @@ final class Border: Part {
   /// Until when Drag counts as moving the window: it takes the mouse from every other app, so
   /// macOS reads the button as up
   private var draggedUntil = Date.distantPast
+  /// True while Drag has an active window drag or gap resize in progress
+  private var dragActive = false
 
   /// `isHeld` tells whether the Dock payload holds a new window hidden, or it is still fading in.
   init(
@@ -131,6 +134,8 @@ final class Border: Part {
         wake()
       }
     case .focusedWorkspaceChanged(let workspace, _):
+      cornersCheck?.invalidate()
+      cornersCheck = nil
       if state.focusedWorkspaceChanged(
         workspace: workspace, glides: glides, settle: Self.settle, now: now)
       {
@@ -167,6 +172,15 @@ final class Border: Part {
   func dragged() {
     draggedUntil = Date(timeIntervalSinceNow: Self.dragMoveHold)
     wake()
+  }
+
+  func dragBegan() {
+    dragActive = true
+  }
+
+  func dragEnded() {
+    dragActive = false
+    draggedUntil = .distantPast
   }
 
   private func applyColors() {
@@ -208,16 +222,23 @@ final class Border: Part {
     case .idle: break
     case .stop:
       stopFrames()
-      cornersCheck = Self.timer(cornersCheck, after: Self.cornersLag) { [unowned self] in fit() }
+      cornersCheck = Self.timer(cornersCheck, after: Self.cornersLag) { [unowned self] in
+        fit(allowGlide: false)
+      }
     }
   }
 
   /// Fits the ring over the focused window's edge, or hides it when there is nothing to ring. A
   /// window the pointer moves is followed as it goes; one moved otherwise has the ring leave until
   /// its frame has held for `settle`.
-  private func fit() {
+  private func fit(allowGlide: Bool = true) {
     let now = Date()
-    let frame = target.flatMap { isHeld($0) ? nil : Self.frame(of: $0) }
+    let heldTarget = target.map(isHeld) ?? false
+    let frame = target.flatMap { heldTarget ? nil : Self.frame(of: $0) }
+    // While Dock/glide.m hides an entering window at `systemAlpha = 0`, `kCGWindowIsOnscreen` can
+    // be false: keep retrying (`hasTarget: true, onScreen: false`) while already away instead of
+    // cancelling `settleCheck` via `.hide`.
+    let hasTarget = frame != nil || (target != nil && !heldTarget && state.isAway)
     let onScreen = frame.map(Self.isMostlyOnScreen) ?? false
     let hadFrame = lastFrame != nil
     let moved =
@@ -228,10 +249,12 @@ final class Border: Part {
     } else {
       lastFrame = nil
     }
-    let byPointer = NSEvent.pressedMouseButtons != 0 || draggedUntil > now
+    let byPointer =
+      dragActive || NSEvent.pressedMouseButtons != 0
+      || CGEventSource.buttonState(.hidSystemState, button: .left) || draggedUntil > now
     switch state.evaluate(
-      hasTarget: frame != nil, onScreen: onScreen, moved: moved, byPointer: byPointer,
-      glides: glides, settle: Self.settle, now: now.timeIntervalSinceReferenceDate)
+      hasTarget: hasTarget, onScreen: onScreen, moved: moved, byPointer: byPointer,
+      glides: glides && allowGlide, settle: Self.settle, now: now.timeIntervalSinceReferenceDate)
     {
     case .hide:
       settleCheck?.invalidate()
@@ -244,26 +267,41 @@ final class Border: Part {
       // (`settleCheck`/`cornersCheck`) cannot leave `pacing` wedged.
       stopFrames()
     case .waitForWindow(let retry):
+      cornersCheck?.invalidate()
+      cornersCheck = nil
+      stopFrames()
       ring.leave()
       if let retry {
         settleCheck = Self.timer(settleCheck, after: retry) { [unowned self] in fit() }
       }
     case .waitForGlide(let retry):
+      cornersCheck?.invalidate()
+      cornersCheck = nil
+      stopFrames()
       ring.leave()
-      settleCheck = Self.timer(settleCheck, after: retry) { [unowned self] in fit() }
+      if let retry {
+        settleCheck = Self.timer(settleCheck, after: retry) { [unowned self] in fit() }
+      }
     case .show(let cancelLeave):
       guard let target, let frame else { return }
       if cancelLeave { ring.cancelLeave() }
       let wasAway = ring.isAway
       // Asked each time, not only when the frame changes: the window server may report an app's new
       // corners a moment after its window has moved
-      ring.show(
+      let screenChanged = ring.show(
         frame: frame, corners: CornerRadii.of(target, frame: frame),
         below: SkyLight.shared?.isBelow(target) ?? false)
-      // Re-fit once more after a glide/leave lands in case a newly opened or slow-resizing window
-      // finishes its AX frame change slightly after `settle`
+      if screenChanged, frames != nil {
+        // Rebind CADisplayLink to the new display's refresh rate after crossing screens
+        frames?.invalidate()
+        frames = ring.displayLink { [unowned self] in tick() }
+      }
+      // Re-fit in-place once more after a glide/leave lands in case a newly opened or slow-resizing
+      // window finishes its AX frame change slightly after `settle`
       if wasAway {
-        cornersCheck = Self.timer(cornersCheck, after: 0.25) { [unowned self] in fit() }
+        cornersCheck = Self.timer(cornersCheck, after: 0.25) { [unowned self] in
+          fit(allowGlide: false)
+        }
       }
     }
   }
@@ -399,16 +437,22 @@ private final class Ring {
   }
 
   /// Fits the ring over `frame` with `corners` at once, orders it in if it is out, and fades it
-  /// back in if it is away.
-  func show(frame: CGRect, corners: WindowCorners, below: Bool) {
+  /// back in if it is away. Returns whether the ring window moved to a different screen frame.
+  @discardableResult
+  func show(frame: CGRect, corners: WindowCorners, below: Bool) -> Bool {
     let ordered = !window.isVisible
-    if below != shownBelow {
+    let levelChanged = below != shownBelow
+    if levelChanged {
+      // Ordering out before changing window level + sublevel forces WindowServer to rebind the
+      // CAContext surface cleanly; mutating level/sublevel in-place can drop the composite layer.
+      if !ordered { window.orderOut(nil) }
       window.level = below ? .normal : Self.level
     }
     let screens = NSScreen.screens
     let screen =
       frame.indexOfLargestOverlap(in: screens.map(\.frame)).map { screens[$0].frame } ?? frame
-    if screen != window.frame {
+    let screenChanged = screen != window.frame
+    if screenChanged {
       window.setFrame(screen, display: false)
     }
     if frame != shownFrame || corners != shownCorners || window.frame.origin != shownWindowOrigin {
@@ -425,13 +469,14 @@ private final class Ring {
       gradient.opacity = 1
       CATransaction.commit()
     }
-    if ordered { window.orderFrontRegardless() }
+    if ordered || levelChanged { window.orderFrontRegardless() }
     // After ordering in, which may set the sublevel afresh
-    if below != shownBelow || ordered {
+    if levelChanged || ordered {
       shownBelow = below
       SkyLight.shared?.setSubLevel(
         below ? Self.subLevelBelow : 0, of: CGWindowID(window.windowNumber))
     }
+    return screenChanged
   }
 
   /// Clears the ring at once: its window is moving

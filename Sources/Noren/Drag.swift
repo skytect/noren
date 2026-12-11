@@ -40,6 +40,9 @@ final class Drag: Part {
   /// The key held for a drag
   private let modifier: CGEventFlags
   private let gaps: GapResize
+  /// Called when a drag or gap resize starts / ends: keeps the border locked to the pointer
+  private let began: @MainActor @Sendable () -> Void
+  private let ended: @MainActor @Sendable () -> Void
   /// Called for each move of a dragged window or gap: the border follows
   private let moved: @MainActor @Sendable () -> Void
   /// Called with the window a press with the key grabs
@@ -51,10 +54,14 @@ final class Drag: Part {
   /// press with the key takes, which no app then sees.
   init(
     config: DragConfig, aeroSpace: AeroSpaceClient,
+    began: @escaping @MainActor @Sendable () -> Void = {},
     moved: @escaping @MainActor @Sendable () -> Void,
+    ended: @escaping @MainActor @Sendable () -> Void = {},
     grabbed: @escaping @MainActor @Sendable (CGWindowID, pid_t) -> Void
   ) {
+    self.began = began
     self.moved = moved
+    self.ended = ended
     self.grabbed = grabbed
     gaps = GapResize(aeroSpace: aeroSpace)
     modifier =
@@ -99,7 +106,8 @@ final class Drag: Part {
   private func startTap() {
     guard let skyLight = SkyLight.shared,
       let tap = Tap(
-        modifier: modifier, gaps: gaps, skyLight: skyLight, moved: moved, grabbed: grabbed)
+        modifier: modifier, gaps: gaps, skyLight: skyLight, began: began, moved: moved,
+        ended: ended, grabbed: grabbed)
     else {
       log.error("could not create the event tap; dragging windows is off")
       return
@@ -129,7 +137,9 @@ nonisolated private final class Tap: @unchecked Sendable {
   private let modifier: CGEventFlags
   private let gaps: GapResize
   private let skyLight: SkyLight
+  private let began: @MainActor @Sendable () -> Void
   private let moved: @MainActor @Sendable () -> Void
+  private let ended: @MainActor @Sendable () -> Void
   /// Called with each window a press with the key grabs: the press reaches no app, so nothing
   /// else sees the click
   private let grabbed: @MainActor @Sendable (CGWindowID, pid_t) -> Void
@@ -140,13 +150,17 @@ nonisolated private final class Tap: @unchecked Sendable {
   /// Starts the tap on its own thread; nil when the window server refuses one.
   init?(
     modifier: CGEventFlags, gaps: GapResize, skyLight: SkyLight,
+    began: @escaping @MainActor @Sendable () -> Void,
     moved: @escaping @MainActor @Sendable () -> Void,
+    ended: @escaping @MainActor @Sendable () -> Void,
     grabbed: @escaping @MainActor @Sendable (CGWindowID, pid_t) -> Void
   ) {
     self.modifier = modifier
     self.gaps = gaps
     self.skyLight = skyLight
+    self.began = began
     self.moved = moved
+    self.ended = ended
     self.grabbed = grabbed
     let mask: CGEventMask =
       1 << CGEventType.leftMouseDown.rawValue | 1 << CGEventType.leftMouseDragged.rawValue
@@ -212,12 +226,18 @@ nonisolated private final class Tap: @unchecked Sendable {
       // test; a floating window over the gap takes the press
       if held.isEmpty, let hit = gaps.hit(at: point), AppWindow.at(point, in: skyLight) == nil {
         gesture = .gap
-        DispatchQueue.main.async { [gaps] in gaps.begin(hit, at: point) }
+        DispatchQueue.main.async { [gaps, began] in
+          began()
+          gaps.begin(hit, at: point)
+        }
         return false
       }
       guard held == modifier, let window = AppWindow.at(point, in: skyLight) else { return true }
       NSRunningApplication(processIdentifier: window.pid)?.activate()
-      DispatchQueue.main.async { [grabbed] in grabbed(window.id, window.pid) }
+      DispatchQueue.main.async { [grabbed, began] in
+        began()
+        grabbed(window.id, window.pid)
+      }
       gesture = .window(
         mover: Mover(window: window.id, pid: window.pid), origin: window.frame.origin, start: point)
       Self.tellAeroSpace(began: true)
@@ -252,10 +272,15 @@ nonisolated private final class Tap: @unchecked Sendable {
   private func end() {
     switch gesture {
     case .none: return
-    case .gap: DispatchQueue.main.async { [gaps] in gaps.end() }
+    case .gap:
+      DispatchQueue.main.async { [gaps, ended] in
+        gaps.end()
+        ended()
+      }
     case .window(let mover, _, _):
       mover.finish()
       Self.tellAeroSpace(began: false)
+      DispatchQueue.main.async { [ended] in ended() }
     }
     gesture = .none
   }

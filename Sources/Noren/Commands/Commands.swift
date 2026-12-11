@@ -63,6 +63,7 @@ enum Commands {
            noren close
            noren wallpaper make OUT.heic HH:MM=IMAGE...
            noren notes [new|scratch|open ID|list [--json]]
+           noren curtain [--ready PATH] [--timeout SECONDS]
     """
 
   /// Runs the command `name` with `arguments`, and returns its exit status.
@@ -78,6 +79,7 @@ enum Commands {
     case "close": await Close.run(arguments)
     case "wallpaper": WallpaperCommand.run(arguments)
     case "notes": NotesCommand.run(arguments)
+    case "curtain": await Curtain.run(arguments)
     case "special" where arguments.first == "open": SpecialOpen.run(Array(arguments.dropFirst()))
     case "special", "pin", "hints", "overview", "workspace", "expect": post([name] + arguments)
     default: fail(usage, status: 2)

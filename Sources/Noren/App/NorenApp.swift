@@ -46,11 +46,20 @@ final class NorenApp {
       }
     }
     Task {
+      var announcedReady = false
       for await event in aeroSpace.events() {
         if event == .connected {
           for part in parts { await part.prepare() }
         }
         for part in parts { part.handle(event) }
+        if event == .connected, !announcedReady {
+          announcedReady = true
+          // Let Bar, Border, and Layers paint their first frame before dropping any restart curtain
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            DistributedNotificationCenter.default().postNotificationName(
+              .init(Curtain.readyNotification), object: nil, userInfo: nil, deliverImmediately: true)
+          }
+        }
       }
     }
   }
@@ -73,6 +82,18 @@ final class NorenApp {
     }
     log.info("the config changed; starting afresh")
     guard let executable = Bundle.main.executablePath else { return }
+    let readyPath = "/tmp/noren-curtain-ready-\(getpid())"
+    try? FileManager.default.removeItem(atPath: readyPath)
+    let curtain = Process()
+    curtain.executableURL = URL(fileURLWithPath: executable)
+    curtain.arguments = ["curtain", "--ready", readyPath, "--timeout", "4"]
+    if (try? curtain.run()) != nil {
+      for _ in 0..<30 {
+        if FileManager.default.fileExists(atPath: readyPath) { break }
+        usleep(50_000)
+      }
+      try? FileManager.default.removeItem(atPath: readyPath)
+    }
     execv(executable, CommandLine.unsafeArgv)
     Problems.report(
       "noren could not start afresh with its new config: \(String(cString: strerror(errno)))")
