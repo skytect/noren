@@ -1075,11 +1075,12 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
     if (planned[i].kind == NORFrameEnter && shot && shot->image) {
       images[i] = CGImageRetain(shot->image);
       reusedShot[i] = YES;
-    } else if (planned[i].kind == NORFrameLeave && shot && shot->coverDrawn && shot->image &&
+    } else if (planned[i].kind == NORFrameLeave && shot && shot->image &&
                fabs(shot->frame.size.width - planned[i].from.size.width) <= 2 &&
                fabs(shot->frame.size.height - planned[i].from.size.height) <= 2 &&
                Seconds(MAX(shot->capturedAt, shot->shownAt), now) < 0.8) {
-      // Rapid switch: the window was captured and pre-drawn <800 ms ago at this size
+      // Rapid switch: reuse the existing shot instead of capturing a window that may still be
+      // re-compositing after alpha = 1 (which would poison gShots with a black Chromium frame).
       images[i] = CGImageRetain(shot->image);
       reusedShot[i] = YES;
     }
