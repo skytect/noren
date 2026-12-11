@@ -111,6 +111,7 @@ typedef CGError (*SLSTransactionSetWindowTransformFunction)(CFTypeRef, uint32_t,
                                                              CGAffineTransform);
 typedef CGError (*SLSTransactionOrderWindowGroupFunction)(CFTypeRef, uint32_t, int, uint32_t);
 typedef CGError (*SLSTransactionOrderWindowFunction)(CFTypeRef, uint32_t, int, uint32_t);
+typedef CGError (*SLSTransactionMoveWindowWithGroupFunction)(CFTypeRef, uint32_t, CGPoint);
 typedef CGError (*SLSTransactionSetWindowSystemAlphaFunction)(CFTypeRef, uint32_t, float);
 typedef CGError (*SLSGetWindowTransformFunction)(int, uint32_t, CGAffineTransform *);
 typedef CGError (*SLSSetWindowClipShapeFunction)(int, uint32_t, CFTypeRef);
@@ -137,6 +138,7 @@ static SLSTransactionCommitFunction gCommit;
 static SLSTransactionSetWindowTransformFunction gSetTransform;
 static SLSTransactionOrderWindowGroupFunction gOrderGroup;
 static SLSTransactionOrderWindowFunction gTxOrderWindow;
+static SLSTransactionMoveWindowWithGroupFunction gTxMoveWindow;
 static SLSTransactionSetWindowSystemAlphaFunction gSetSystemAlpha;
 static SLSGetWindowTransformFunction gGetTransform;
 static SLSSetWindowClipShapeFunction gSetClip;
@@ -1154,6 +1156,12 @@ void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
       gOrderGroup(transaction, glide->cover, 1, glide->window);
     }
     gSetSystemAlpha(transaction, glide->window, 0);
+    // Move entering windows immediately in WindowServer so even a slow/100%-CPU app is already
+    // at its target origin when the cover lands; AeroSpace still syncs AX (and any resize) in the
+    // background.
+    if (gTxMoveWindow && glide->kind == NORFrameEnter) {
+      gTxMoveWindow(transaction, glide->window, CGPointMake(glide->target[0], glide->target[1]));
+    }
   }
   gCommit(transaction, 0);
   CFRelease(transaction);
@@ -1326,6 +1334,7 @@ BOOL NORGlideStart(void *skyLight, int connection, dispatch_queue_t queue) {
   gSetTransform = dlsym(skyLight, "SLSTransactionSetWindowTransform");
   gOrderGroup = dlsym(skyLight, "SLSTransactionOrderWindowGroup");
   gTxOrderWindow = dlsym(skyLight, "SLSTransactionOrderWindow");
+  gTxMoveWindow = dlsym(skyLight, "SLSTransactionMoveWindowWithGroup");
   gSetSystemAlpha = dlsym(skyLight, "SLSTransactionSetWindowSystemAlpha");
   gGetTransform = dlsym(skyLight, "SLSGetWindowTransform");
   gSetClip = dlsym(skyLight, "SLSSetWindowClipShape");
