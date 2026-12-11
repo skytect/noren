@@ -1,15 +1,15 @@
-// The notes panel's window: a panel floating over every app, on every Space and over full-screen
-// apps, that takes the keys without making noren the active app, so the app in front stays in
-// front. It holds the notes page (Resources/Notes, nix/notes.nix) in a web view and passes
-// messages both ways; Notes decides what they mean. Its width is set, its height follows the page
-// with the top edge kept still, and it stays where it is dragged.
+// The notes panel's window: a frosted-glass panel floating over every app, on every Space and over
+// full-screen apps, that takes keys without making noren the active app. Matches noren's dark glass
+// theme (StripPanel) with Raycast-style compact vertical proportions.
 import AppKit
 import WebKit
 import os
 
 final class NotesPanel: NSPanel {
-  /// The shortest the panel gets, in points, so an empty note still has room to type in
-  private static let minHeight: CGFloat = 64
+  /// Compact notepad card height even when empty, like Raycast Notes
+  private static let minHeight: CGFloat = 280
+  private static let cornerRadius: CGFloat = 16
+  private static let fadeDuration: TimeInterval = 0.1
 
   private let log = Logger(subsystem: "local.noren", category: "notes")
   private let web: WKWebView
@@ -25,30 +25,46 @@ final class NotesPanel: NSPanel {
     width: CGFloat, maxHeight: CGFloat, hideFromCapture: Bool,
     received: @escaping ([String: Any]) -> Void
   ) {
-    self.maxHeight = maxHeight
+    self.maxHeight = max(maxHeight, Self.minHeight)
     let bridge = Bridge(received: received)
     self.bridge = bridge
     let configuration = WKWebViewConfiguration()
     configuration.userContentController.add(bridge, name: "noren")
     web = WKWebView(frame: .zero, configuration: configuration)
+    web.setValue(false, forKey: "drawsBackground")
+    let initialFrame = NSRect(x: 0, y: 0, width: width, height: Self.minHeight)
     super.init(
-      contentRect: NSRect(x: 0, y: 0, width: width, height: Self.minHeight),
-      styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
+      contentRect: initialFrame,
+      styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered, defer: false)
     level = .floating
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    titleVisibility = .hidden
-    titlebarAppearsTransparent = true
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = true
     isMovableByWindowBackground = true
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
-    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-      standardWindowButton(button)?.isHidden = true
-    }
     if hideFromCapture { sharingType = .none }
+
+    let glass = NSVisualEffectView(frame: initialFrame)
+    glass.autoresizingMask = [.width, .height]
+    glass.material = .hudWindow
+    glass.blendingMode = .behindWindow
+    glass.state = .active
+    glass.appearance = NSAppearance(named: .darkAqua)
+    glass.wantsLayer = true
+    glass.layer?.cornerRadius = Self.cornerRadius
+    glass.layer?.cornerCurve = .continuous
+    glass.layer?.masksToBounds = true
+    glass.layer?.borderWidth = 1
+    glass.layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
+    contentView = glass
+
     web.autoresizingMask = [.width, .height]
-    web.frame = contentView?.bounds ?? .zero
-    contentView?.addSubview(web)
+    web.frame = glass.bounds
+    glass.addSubview(web)
+
     bridge.loaded = { [unowned self] in
       ready = true
       for message in waiting { deliver(message) }
@@ -82,20 +98,35 @@ final class NotesPanel: NSPanel {
   /// Brings the panel up with its top-left corner at `topLeft`, taking the keys.
   func present(topLeft: NSPoint) {
     setFrameTopLeftPoint(topLeft)
+    alphaValue = 0
     orderFrontRegardless()
     makeKey()
     makeFirstResponder(web)
     call("focus")
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = Self.fadeDuration
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+      animator().alphaValue = 1
+    }
   }
 
   /// Fits the panel to `height` points of page, within its shortest and tallest, keeping the top
-  /// edge still.
+  /// edge still and clamping inside the screen's visible bottom edge so the bar never clips.
   func fit(height: CGFloat) {
-    let height = min(max(height, Self.minHeight), maxHeight)
-    guard abs(frame.height - height) >= 1 else { return }
+    let screenArea =
+      NSScreen.screens.first { $0.frame.intersects(frame) }?.visibleFrame
+      ?? NSScreen.main?.visibleFrame
     let top = frame.maxY
+    var targetHeight = min(max(height, Self.minHeight), maxHeight)
+    var targetY = top - targetHeight
+    if let area = screenArea, targetY < area.minY + 12 {
+      let available = max(area.height - 24, Self.minHeight)
+      targetHeight = min(targetHeight, available)
+      targetY = max(area.minY + 12, top - targetHeight)
+    }
+    guard abs(frame.height - targetHeight) >= 1 || abs(frame.minY - targetY) >= 1 else { return }
     setFrame(
-      NSRect(x: frame.minX, y: top - height, width: frame.width, height: height), display: true)
+      NSRect(x: frame.minX, y: targetY, width: frame.width, height: targetHeight), display: true)
   }
 
   private func deliver(_ message: [String: Any]) {

@@ -23,19 +23,25 @@ nonisolated final class AeroSpaceSocket: Sendable {
     do {
       try await socket.start()
     } catch {
+      socket.close()
       throw .unreachable(String(describing: error))
     }
-    try await socket.send(AeroSpaceWire.bytes(of: AeroSpaceWire.protocolVersion))
-    var reader = AeroSpaceReader()
-    while true {
-      if let version = reader.nextUInt32() {
-        guard version == AeroSpaceWire.protocolVersion else {
-          socket.close()
-          throw .protocolMismatch(server: version)
+    do {
+      try await socket.send(AeroSpaceWire.bytes(of: AeroSpaceWire.protocolVersion))
+      var reader = AeroSpaceReader()
+      while true {
+        if let version = reader.nextUInt32() {
+          guard version == AeroSpaceWire.protocolVersion else {
+            socket.close()
+            throw .protocolMismatch(server: version)
+          }
+          return socket
         }
-        return socket
+        reader.append(try await socket.receive())
       }
-      reader.append(try await socket.receive())
+    } catch {
+      socket.close()
+      throw error
     }
   }
 

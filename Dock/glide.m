@@ -1342,8 +1342,9 @@ void NORGlideKeep(uint32_t window) {
           gGetBounds(gConnection, window, &now) == kCGErrorSuccess &&
           CGRectEqualToRect(now, frame)) {
         KeepShot(window, image, frame, YES);
-        // Pre-draw into the stashed cover while idle so the next workspace switch skips
-        // CGContextDrawImage / SLSDeviceLock on the critical path.
+        // Pre-draw into the stashed cover off gQueue while idle so the next workspace switch skips
+        // CGContextDrawImage / SLSDeviceLock on the critical path without ever blocking gQueue
+        // (43-93 ms per window) when a switch arrives.
         NORShot *shot = gShots[@(window)];
         CGColorSpaceRef cs = CGImageGetColorSpace(image);
         BOOL sameCS = (!cs && !shot->coverColorSpace) ||
@@ -1352,9 +1353,47 @@ void NORGlideKeep(uint32_t window) {
             shot && shot->cover && shot->context && sameCS &&
             shot->coverHome.size.width + 2 >= frame.size.width &&
             shot->coverHome.size.height + 2 >= frame.size.height) {
-          DrawIntoCover(shot->context, shot->coverHome, image, frame.size, frame.size);
-          shot->coverDrawnSize = frame.size;
-          shot->coverDrawn = YES;
+          static dispatch_queue_t preDrawQueue;
+          static dispatch_once_t once;
+          dispatch_once(&once, ^{
+            preDrawQueue = dispatch_queue_create("noren.dock.predraw", DISPATCH_QUEUE_SERIAL);
+          });
+          uint32_t cover = shot->cover;
+          CGContextRef context = shot->context;
+          CGRect home = shot->coverHome;
+          CGSize clipped = shot->coverClipped;
+          double resolution = shot->coverResolution;
+          CGColorSpaceRef coverCS = shot->coverColorSpace;
+          int level = shot->coverLevel;
+          int subLevel = shot->coverSubLevel;
+          uint64_t seq = shot->seq;
+          shot->cover = 0;
+          shot->context = NULL;
+          shot->coverColorSpace = NULL;
+          shot->coverDrawn = NO;
+          CGImageRetain(image);
+          dispatch_async(preDrawQueue, ^{
+            DrawIntoCover(context, home, image, frame.size, frame.size);
+            CGImageRelease(image);
+            dispatch_async(gQueue, ^{
+              NORShot *cur = gShots[@(window)];
+              if (cur && !cur->cover && cur->seq == seq) {
+                cur->cover = cover;
+                cur->context = context;
+                cur->coverHome = home;
+                cur->coverClipped = clipped;
+                cur->coverResolution = resolution;
+                cur->coverColorSpace = coverCS;
+                cur->coverLevel = level;
+                cur->coverSubLevel = subLevel;
+                cur->coverDrawnSize = frame.size;
+                cur->coverDrawn = YES;
+              } else {
+                if (coverCS) CGColorSpaceRelease(coverCS);
+                NORDrawnWindowRelease(cover, context);
+              }
+            });
+          });
         }
       }
       CGImageRelease(image);

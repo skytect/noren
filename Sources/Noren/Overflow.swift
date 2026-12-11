@@ -71,7 +71,16 @@ final class Overflow: Part {
 
   /// Changes the layout of each container that needs it
   private func change() async {
-    guard NSEvent.pressedMouseButtons == 0 else { return }
+    if NSEvent.pressedMouseButtons != 0
+      || CGEventSource.buttonState(.hidSystemState, button: .left)
+    {
+      // Retry shortly after mouse release so layout changes during Drag/GapResize are not dropped
+      Task { [weak self] in
+        try? await Task.sleep(for: .milliseconds(150))
+        self?.look()
+      }
+      return
+    }
     let windows: [ListedWindow]
     do {
       windows = try await aeroSpace.snapshot().windows

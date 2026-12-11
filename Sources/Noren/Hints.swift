@@ -35,7 +35,7 @@ final class Hints: Part {
     }
     showing = Task { [self] in
       await show()
-      showing = nil
+      if !Task.isCancelled { showing = nil }
     }
   }
 
@@ -73,6 +73,7 @@ final class Hints: Part {
     guard let first = tiles.first else { return }
     for tile in tiles { tile.orderFrontRegardless() }
     first.makeKey()
+    if let clicks { NSEvent.removeMonitor(clicks) }
     clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
       [unowned self] _ in
       MainActor.assumeIsolated { dismiss(refocus: false) }

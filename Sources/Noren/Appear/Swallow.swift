@@ -56,8 +56,7 @@ final class Swallow {
       return
     }
     var commands: [[String]] = []
-    for (window, entry) in closed {
-      swallowed[window] = nil
+    for (_, entry) in closed {
       guard let terminal = waiting.first(where: { $0.nativeId == entry.terminal }) else { continue }
       commands.append(
         ["move-node-to-workspace", "--window-id", String(terminal.id), entry.workspace])
@@ -65,6 +64,9 @@ final class Swallow {
     }
     do {
       try await aeroSpace.run(all: commands)
+      var updated = swallowed
+      for (window, _) in closed { updated[window] = nil }
+      swallowed = updated
     } catch {
       log.error("could not bring back the swallowed windows: \(error, privacy: .public)")
     }

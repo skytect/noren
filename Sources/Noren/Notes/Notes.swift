@@ -31,6 +31,8 @@ final class Notes: Part {
   /// The number of the note the page shows, to drop changes typed into an earlier one
   private var doc = 0
   private var scratch = ""
+  /// Text last loaded/saved for the active doc so read-only opens do not bump `modified`
+  private var lastText = ""
   /// Counts the times the panel came up, so a hide that finishes late leaves a newer one up
   private var shows = 0
 
@@ -55,11 +57,16 @@ final class Notes: Part {
   private func show(_ target: Editing) {
     guard let panel = panel ?? makePanel() else { return }
     shows += 1
-    edit(target)
+    let shown = shows
     if panel.isVisible {
-      panel.makeKey()
-      panel.call("focus")
+      panel.call("flush") { [self] in
+        guard shows == shown else { return }
+        edit(target)
+        panel.makeKey()
+        panel.call("focus")
+      }
     } else {
+      edit(target)
       panel.present(topLeft: startingPoint(for: panel))
     }
   }
@@ -94,23 +101,27 @@ final class Notes: Part {
     return panel
   }
 
-  /// Where the panel was left, while that is still on a screen; else at the right edge of the
-  /// screen under the pointer, halfway down.
+  /// Where the panel was left, clamped inside a visible screen; else at the right side of the
+  /// screen under the pointer, upper-middle so it has room to grow downward like Raycast Notes.
   private func startingPoint(for panel: NotesPanel) -> NSPoint {
+    let size = panel.frame.size
     if let corner = state.topLeft, corner.count == 2 {
       let point = NSPoint(x: corner[0], y: corner[1])
-      let frame = NSRect(
-        x: point.x, y: point.y - panel.frame.height, width: panel.frame.width,
-        height: panel.frame.height)
-      if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) { return point }
+      let frame = NSRect(x: point.x, y: point.y - size.height, width: size.width, height: size.height)
+      if let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) {
+        let area = screen.visibleFrame
+        let x = min(max(point.x, area.minX + 12), max(area.minX + 12, area.maxX - size.width - 12))
+        let y = min(max(point.y, area.minY + size.height + 12), area.maxY - 12)
+        return NSPoint(x: x, y: y)
+      }
     }
     let mouse = NSEvent.mouseLocation
     let screen =
       NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
     let area = screen?.visibleFrame ?? .zero
     return NSPoint(
-      x: area.maxX - panel.frame.width - Self.edgeInset,
-      y: area.midY + panel.frame.height / 2)
+      x: area.maxX - size.width - Self.edgeInset,
+      y: area.maxY - min(96, max(24, (area.height - size.height) / 4)))
   }
 
   // MARK: The editor and the list
@@ -135,6 +146,7 @@ final class Notes: Part {
     case .scratch: text = scratch
     }
     editing = target
+    lastText = text
     doc += 1
     panel?.send(["type": "note", "doc": doc, "text": text, "scratch": target == .scratch])
   }
@@ -210,6 +222,8 @@ final class Notes: Part {
 
   /// Keeps `text`, typed into the note shown.
   private func changed(_ text: String) {
+    guard text != lastText else { return }
+    lastText = text
     switch editing {
     case .scratch:
       scratch = text

@@ -8,7 +8,7 @@ final class Sticky: Part {
   private let log = Logger(subsystem: "local.noren", category: "sticky")
   private let aeroSpace: AeroSpaceClient
   private let apps: Set<String>
-  /// AeroSpace's ids of the pinned windows
+  /// WindowServer CGWindowIDs of the pinned windows (stable across AeroSpace restarts)
   private var pinned: Set<UInt32> = []
   /// The requests and events worked on, one at a time
   private let work = SerialQueue()
@@ -26,8 +26,8 @@ final class Sticky: Part {
   func handle(_ event: AeroSpaceEvent) {
     switch event {
     case .windowDetected(let window, _, let app?, _) where apps.contains(app):
-      work.enqueue { [self] in await pin(window) }
-    case .focusedWorkspaceChanged(let workspace, _) where !pinned.isEmpty:
+      work.enqueue { [self] in await pin(aeroSpaceId: window) }
+    case .focusedWorkspaceChanged(let workspace, _):
       work.enqueue { [self] in await follow(to: workspace) }
     default:
       break
@@ -36,34 +36,51 @@ final class Sticky: Part {
 
   private func toggleFocused() async {
     do {
-      guard let focused = try await aeroSpace.snapshot().focused else { return }
-      if pinned.remove(focused.id) != nil {
-        log.info("unpinned window \(focused.id)")
+      guard let focused = try await aeroSpace.snapshot().focused, let native = focused.nativeId
+      else { return }
+      if pinned.remove(native) != nil {
+        log.info("unpinned window \(focused.id) (native \(native))")
       } else {
-        await pin(focused.id)
+        await pin(aeroSpaceId: focused.id, nativeId: native)
       }
     } catch {
       log.error("could not pin the focused window: \(error, privacy: .public)")
     }
   }
 
-  private func pin(_ window: UInt32) async {
+  private func pin(aeroSpaceId: UInt32, nativeId: UInt32? = nil) async {
     do {
-      _ = try await aeroSpace.run(["layout", "--window-id", String(window), "floating"])
-      pinned.insert(window)
+      let native: UInt32
+      if let nativeId {
+        native = nativeId
+      } else if let found = try await aeroSpace.snapshot().windows.first(where: {
+        $0.id == aeroSpaceId
+      })?.nativeId {
+        native = found
+      } else {
+        return
+      }
+      _ = try await aeroSpace.run(["layout", "--window-id", String(aeroSpaceId), "floating"])
+      pinned.insert(native)
     } catch {
-      log.error("could not float window \(window) to pin it: \(error, privacy: .public)")
+      log.error("could not float window \(aeroSpaceId) to pin it: \(error, privacy: .public)")
     }
   }
 
   /// Brings the pinned windows to `workspace`, all in one step; one that closed is no longer
   /// pinned
   private func follow(to workspace: String) async {
+    guard !pinned.isEmpty else { return }
     do {
-      let open = Set(try await aeroSpace.snapshot().windows.map(\.id))
-      pinned.formIntersection(open)
+      let windows = try await aeroSpace.snapshot().windows
+      let byNative = Dictionary(
+        windows.compactMap { w in w.nativeId.map { ($0, w.id) } },
+        uniquingKeysWith: { first, _ in first })
+      pinned.formIntersection(byNative.keys)
+      let ids = pinned.compactMap { byNative[$0] }.sorted()
+      guard !ids.isEmpty else { return }
       try await aeroSpace.run(
-        all: pinned.sorted().map {
+        all: ids.map {
           ["move-node-to-workspace", "--window-id", String($0), "--", workspace]
         })
     } catch {

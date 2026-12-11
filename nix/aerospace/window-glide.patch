@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000..a9a1c63
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenGlide.swift
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,161 @@
 +import AppKit
 +import Common
 +
@@ -57,6 +57,7 @@ index 0000000..a9a1c63
 +    private static var leaving: [Window] = []
 +    /// Each monitor's visible workspace at the last layout, to tell which way a switch goes
 +    private static var lastWorkspaceByMonitor: [Point: String] = [:]
++    private static var lastDirectionByMonitor: [Point: Int16] = [:]
 +
 +    /// Runs `body`, a layout of the visible workspaces, gathering the frames it gives; then tells
 +    /// the payload of them and of the windows `leaving` for a corner, and sets them
@@ -94,8 +95,18 @@ index 0000000..a9a1c63
 +        let workspace = globalFocus.workspace.name
 +        let previous = lastWorkspaceByMonitor[monitorKey]
 +        lastWorkspaceByMonitor[monitorKey] = workspace
++        var dir = direction(from: previous, to: workspace)
++        // If a prior switch was cancelled mid-layout, `previous` can equal `workspace` even though
++        // windows are still moving in/out of the corner; infer a non-zero direction so Dock covers
++        // them instead of leaving the screen blank while AX moves finish.
++        if dir == 0, gathered.contains(where: { $0.kind != .tile }) {
++            let leavingWs = gathered.first(where: { $0.kind == .leave })?.window.nodeWorkspace?.name
++            dir = direction(from: leavingWs, to: workspace)
++            if dir == 0 { dir = -(lastDirectionByMonitor[monitorKey] ?? -1) }
++        }
++        if dir != 0 { lastDirectionByMonitor[monitorKey] = dir }
 +        if !isLeftMouseButtonDown && !isStartup {
-+            tellPayload(gathered, direction: direction(from: previous, to: workspace))
++            tellPayload(gathered, direction: dir)
 +        }
 +        for frame in gathered where frame.kind != .leave {
 +            frame.window.setAxFrame(frame.topLeft, frame.size)

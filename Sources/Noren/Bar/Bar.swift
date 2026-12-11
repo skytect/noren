@@ -82,7 +82,7 @@ final class Bar: Part {
     ) { [unowned self] _ in
       MainActor.assumeIsolated {
         buildScreens()
-        refresh()
+        refresh(fresh: true)
       }
     }
   }
@@ -221,13 +221,13 @@ final class Bar: Part {
   }
 
   /// Reads AeroSpace's state afresh, once for the calls made before it starts.
-  private func refresh() {
+  private func refresh(fresh: Bool = false) {
     guard !refreshQueued else { return }
     refreshQueued = true
     follow { [unowned self] aeroSpace in
       refreshQueued = false
       let changes = shownChanges
-      let snapshot = try await aeroSpace.snapshot()
+      let snapshot = try await aeroSpace.snapshot(fresh: fresh)
       // A workspace was shown meanwhile: this reading may be from before it, and would show the
       // one left again until the next
       guard changes == shownChanges else {
@@ -241,20 +241,27 @@ final class Bar: Part {
     }
   }
 
+  private var titleTask: Task<Void, Never>?
+
   /// Reads the focused window's title, apart from the bar's other reads; `fresh` for a title that
   /// changed since the last.
   private func readTitle(fresh: Bool) {
-    Task { [unowned self, aeroSpace, log] in
+    let expected = snapshot?.focusedId
+    titleTask?.cancel()
+    titleTask = Task { [unowned self, aeroSpace, log] in
       do {
         let text = try await aeroSpace.focusedTitle(fresh: fresh)
+        guard !Task.isCancelled else { return }
         // Focus moved on meanwhile: its own reading follows
         guard let focused = try await aeroSpace.snapshot().focusedId,
-          focused == snapshot?.focusedId
+          focused == expected, focused == snapshot?.focusedId
         else { return }
         title = (focused, text)
         present()
       } catch {
-        log.error("could not read the focused window's title: \(error, privacy: .public)")
+        if !Task.isCancelled {
+          log.error("could not read the focused window's title: \(error, privacy: .public)")
+        }
       }
     }
   }

@@ -29,12 +29,17 @@ final class Shade: Part {
     }
   }
 
+  private var switchTask: Task<Void, Never>?
+  private var sendGeneration: UInt64 = 0
+
   func handle(_ event: AeroSpaceEvent) {
     switch event {
     // The workspace's windows may still be coming back from their corner: again once they are
     case .focusedWorkspaceChanged:
-      Task { [weak self] in
+      switchTask?.cancel()
+      switchTask = Task { [weak self] in
         try? await Task.sleep(for: Self.afterSwitch)
+        guard !Task.isCancelled else { return }
         self?.refresh()
       }
     default: break
@@ -46,9 +51,12 @@ final class Shade: Part {
     send(focus.window)
   }
 
-  /// Puts the dimming under `window`, or takes it away for nil.
+  /// Puts the dimming under `window`, or takes it away for nil, coalescing rapid bursts.
   private func send(_ window: CGWindowID?) {
-    sends.enqueue { [opacity] in
+    sendGeneration &+= 1
+    let gen = sendGeneration
+    sends.enqueue { [self, opacity] in
+      guard gen == sendGeneration else { return }
       let shade = NORShade(window: window ?? 0, opacity: opacity, pid: getpid())
       _ = await DockPayload.send(.shade, value: shade)
     }

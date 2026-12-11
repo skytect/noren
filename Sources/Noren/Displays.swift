@@ -25,11 +25,14 @@ final class Displays: Part {
   private let settleDelay = Duration.milliseconds(500)
   /// The arrangement waiting for the burst to end, replaced by each callback
   private var settling: Task<Void, Never>?
+  /// Prevents WallpaperClock.changed() from re-entering setWallpaper() synchronously
+  private var settingWallpaper = false
 
   init(config: DisplaysConfig) {
     rules = config.place
     wallpaper = config.wallpaper.map {
       URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath)
+        .resolvingSymlinksInPath().standardizedFileURL
     }
   }
 
@@ -103,13 +106,15 @@ final class Displays: Part {
   /// of day, the still of the frame due now, asking for a tick at the next. Tells the other
   /// observers of WallpaperClock when it set one.
   private func setWallpaper() {
-    guard let wallpaper else { return }
+    guard let wallpaper, !settingWallpaper else { return }
+    settingWallpaper = true
+    defer { settingWallpaper = false }
     var picture = wallpaper
     if let stills = WallpaperStills(of: wallpaper) {
       let now = Date()
       let frame = stills.schedule.frame(at: now, in: .current)
       do {
-        picture = try stills.still(frame)
+        picture = try stills.still(frame).resolvingSymlinksInPath().standardizedFileURL
       } catch {
         log.error("could not show frame \(frame) of the wallpaper: \(error, privacy: .public)")
         return
@@ -118,7 +123,10 @@ final class Displays: Part {
     }
     let workspace = NSWorkspace.shared
     var set = false
-    for screen in NSScreen.screens where workspace.desktopImageURL(for: screen) != picture {
+    for screen in NSScreen.screens
+    where workspace.desktopImageURL(for: screen)?.resolvingSymlinksInPath().standardizedFileURL
+      != picture
+    {
       do {
         try workspace.setDesktopImageURL(picture, for: screen, options: [:])
         set = true

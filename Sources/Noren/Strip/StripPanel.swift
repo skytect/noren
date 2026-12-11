@@ -16,9 +16,11 @@ final class StripPanel {
   private let panel: NSPanel
   private let selection = CALayer()
   private var labels: [CATextLayer] = []
-  /// The workspaces laid out, and the display they are on
+  /// The workspaces laid out, and the display geometry they were laid out for
   private(set) var names: [String] = []
   private var display: CGDirectDisplayID?
+  private var screenFrame: NSRect = .zero
+  private var backingScale: CGFloat = 0
   /// A newer show or hide cancels an older pending hide
   private var hideGeneration = 0
   private(set) var isShown = false
@@ -69,9 +71,10 @@ final class StripPanel {
     return pill
   }
 
-  /// Whether the strip is laid out on `screen`.
+  /// Whether the strip is laid out on `screen` at its current geometry and scale.
   func isLaidOut(on screen: NSScreen) -> Bool {
-    display == screen.displayID
+    display == screen.displayID && screenFrame == screen.frame
+      && backingScale == screen.backingScaleFactor
   }
 
   /// Moves the selection to `position` in slots (a whole number is on a workspace) and brightens
@@ -99,6 +102,8 @@ final class StripPanel {
     guard names != self.names || !isLaidOut(on: screen) else { return }
     self.names = names
     display = screen.displayID
+    screenFrame = screen.frame
+    backingScale = screen.backingScaleFactor
     for label in labels { label.removeFromSuperlayer() }
     labels.removeAll()
     let font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)

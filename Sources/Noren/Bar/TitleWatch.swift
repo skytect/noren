@@ -6,6 +6,7 @@
 // read only as AeroSpace's events come.
 import ApplicationServices
 import Dispatch
+import Synchronization
 import os
 
 private struct UncheckedBox<T>: @unchecked Sendable {
@@ -26,7 +27,7 @@ final class TitleWatch {
   private nonisolated(unsafe) var watched: (observer: AXObserver, window: AXUIElement)?
   private var reportedUntrusted = false
   /// Incremented on each `follow(pid:)` so a slow AX reply from a previous target is ignored.
-  private nonisolated(unsafe) var generation = 0
+  private let generation = OSAllocatedUnfairLock(initialState: 0)
 
   /// Calls `changed` whenever the followed window's title changes.
   init(changed: @escaping () -> Void) {
@@ -35,8 +36,10 @@ final class TitleWatch {
 
   /// Follows the title of process `pid`'s focused window; nil follows none.
   func follow(pid: pid_t?) {
-    generation += 1
-    let current = generation
+    let current = generation.withLock { value -> Int in
+      value += 1
+      return value
+    }
     guard let pid else {
       stop()
       return
@@ -60,9 +63,9 @@ final class TitleWatch {
     // Chromium/Electron apps can block AXUIElementCopyAttributeValue, AXObserverRemoveNotification,
     // and AXObserverAddNotification for hundreds of milliseconds each.
     Self.axQueue.async { [weak self] in
-      guard let self, self.generation == current else { return }
+      guard let self, self.generation.withLock({ $0 }) == current else { return }
       let focused = Self.focusedWindow(pid)
-      guard self.generation == current else { return }
+      guard self.generation.withLock({ $0 }) == current else { return }
       if let focused, let watched = self.watched,
         watched.observer === observerBox.value, CFEqual(focused, watched.window)
       {
@@ -74,7 +77,7 @@ final class TitleWatch {
           prev.observer, prev.window, kAXTitleChangedNotification as CFString)
         self.watched = nil
       }
-      guard let focused, self.generation == current else { return }
+      guard let focused, self.generation.withLock({ $0 }) == current else { return }
       AXUIElementSetMessagingTimeout(focused, Self.messagingTimeout)
       let status = AXObserverAddNotification(
         observerBox.value, focused, kAXTitleChangedNotification as CFString,

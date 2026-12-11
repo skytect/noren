@@ -169,23 +169,29 @@ final class Overview: Part {
       return
     }
     guard !Task.isCancelled else { return }
-    for window in content.windows {
-      guard let size = sizes[window.windowID] else { continue }
-      let configuration = SCStreamConfiguration()
-      configuration.width = Int(size.width.rounded(.up))
-      configuration.height = Int(size.height.rounded(.up))
-      configuration.showsCursor = false
-      let filter = SCContentFilter(desktopIndependentWindow: window)
-      Task { [log] in
-        do {
-          let picture = try await SCScreenshotManager.captureImage(
-            contentFilter: filter, configuration: configuration)
-          // Taken away meanwhile
-          guard let panel, view.window === panel else { return }
-          pictures[window.windowID] = picture
-          view.show(picture, for: window.windowID)
-        } catch {
-          log.error("could not capture window \(window.windowID): \(error, privacy: .public)")
+    await withTaskGroup(of: Void.self) { group in
+      for window in content.windows {
+        guard let size = sizes[window.windowID] else { continue }
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int(size.width.rounded(.up))
+        configuration.height = Int(size.height.rounded(.up))
+        configuration.showsCursor = false
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        group.addTask { [log] in
+          do {
+            let picture = try await SCScreenshotManager.captureImage(
+              contentFilter: filter, configuration: configuration)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+              guard let panel = self.panel, view.window === panel else { return }
+              self.pictures[window.windowID] = picture
+              view.show(picture, for: window.windowID)
+            }
+          } catch {
+            if !Task.isCancelled {
+              log.error("could not capture window \(window.windowID): \(error, privacy: .public)")
+            }
+          }
         }
       }
     }
@@ -246,6 +252,14 @@ final class Overview: Part {
     clicks = nil
     if let panel {
       self.panel = nil
+      // Stop accepting keys and clicks immediately so the 100ms fade-out never fires late switches
+      panel.typed = nil
+      panel.ignoresMouseEvents = true
+      panel.resignKey()
+      if let view = panel.contentView as? OverviewView {
+        view.chosen = nil
+        view.dismissed = nil
+      }
       Task {
         await NSAnimationContext.runAnimationGroup { context in
           context.duration = Self.fadeOut
