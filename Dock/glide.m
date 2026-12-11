@@ -424,6 +424,27 @@ static BOOL Pan(CGDirectDisplayID display, double *offset, double *speed) {
   return NO;
 }
 
+// Blocks clicks while a gliding window is hidden at alpha 0 so clicks during the pan never fall
+// through to the desktop (which would activate Finder or trigger Show Desktop); restores
+// click-through once Finish() restores alpha = 1 so clicks reach the real window during linger.
+static void SetCoverClickThrough(uint32_t cover, CGRect home, BOOL clickThrough) {
+  if (!cover) return;
+  if (clickThrough) {
+    CFTypeRef empty = gEmptyRegion();
+    if (empty) {
+      gSetEventShape(gConnection, cover, empty);
+      CFRelease(empty);
+    }
+    return;
+  }
+  CGRect local = {CGPointZero, home.size};
+  CFTypeRef full = NULL;
+  if (gNewRegion(&local, &full) == kCGErrorSuccess && full) {
+    gSetEventShape(gConnection, cover, full);
+    CFRelease(full);
+  }
+}
+
 static uint32_t CreateDrawnWindow(CGRect frame, double resolution, int level, int subLevel,
                                   CGColorSpaceRef colorSpace, CGContextRef *context) {
   CFTypeRef region = NULL;
@@ -551,6 +572,7 @@ static void Finish(NORGlide *glide) {
     gCommit(transaction, 0);
     CFRelease(transaction);
   }
+  SetCoverClickThrough(glide->cover, glide->home, YES);
   if (glide->kind == NORFrameLeave) {
     ReleaseCover(glide);
     return;
@@ -685,6 +707,7 @@ static NORGlide *Cover(uint32_t window, CGRect frame, CGImageRef image, CGSize r
   glide->drawnSize = alreadyDrawn ? frame.size : frame.size;
   glide->shotSeq = shotSeq;
   Clip(glide, frame.size);
+  SetCoverClickThrough(cover, home, NO);
   glide->now[0] = frame.origin.x;
   glide->now[1] = frame.origin.y;
   glide->now[2] = frame.size.width;

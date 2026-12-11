@@ -2,7 +2,7 @@ diff --git a/Sources/AppBundle/focusCache.swift b/Sources/AppBundle/focusCache.s
 index 00b81b8..9897d18 100644
 --- a/Sources/AppBundle/focusCache.swift
 +++ b/Sources/AppBundle/focusCache.swift
-@@ -1,17 +1,93 @@
+@@ -1,17 +1,97 @@
  import Common
  
  @MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
@@ -19,13 +19,16 @@ index 00b81b8..9897d18 100644
          return
      }
 +    // noren: while a nativeFocus() handoff is in flight for an app (e.g. aeroMakeKeyWindow's
-+    // release-then-key sequence for Yab/Chromium across monitors), macOS momentarily keys another
-+    // window of that app (on the other monitor or in a corner). Ignore transient same-app focus
-+    // reports until the target window becomes key or the handoff window expires.
++    // release-then-key sequence for Yab/Chromium across monitors, or a click landing on an
++    // invisible leaving window before hideInCorner finishes), ignore transient same-app or
++    // hidden-workspace focus reports and restore AeroSpace's focus once the model settles.
 +    if let pending = MacApp.pendingNativeFocus {
 +        if nativeFocused?.windowId == pending.windowId {
 +            MacApp.pendingNativeFocus = nil
-+        } else if ContinuousClock.now < pending.deadline, nativeFocused?.app.pid == pending.pid {
++        } else if ContinuousClock.now < pending.deadline,
++                  nativeFocused == nil || nativeFocused?.app.pid == pending.pid || nativeFocused?.nodeWorkspace?.isVisible == false
++        {
++            isNativeFocusPickedByMacos = true
 +            return
 +        } else if ContinuousClock.now >= pending.deadline {
 +            MacApp.pendingNativeFocus = nil
@@ -93,7 +96,8 @@ index 00b81b8..9897d18 100644
 +        isNativeFocusPickedByMacos = false
 +        return
 +    }
-+    if !(try await window.isShown(cm)) { return }
++    let inPendingHandoff = MacApp.pendingNativeFocus.map { $0.windowId == window.windowId && ContinuousClock.now < $0.deadline } ?? false
++    if !inPendingHandoff, !(try await window.isShown(cm)) { return }
 +    if globalFocus.windowOrNil != window { return } // the focus moved meanwhile
 +    isNativeFocusPickedByMacos = false
 +    window.nativeFocus()
