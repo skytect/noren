@@ -101,3 +101,64 @@ index 000000000..7dce84a28
 +    var height: CGFloat { rect.height }
 +    let isMain = true
 +}
+diff --git a/Sources/AppBundle/model/MonitorInfo.swift b/Sources/AppBundle/model/MonitorInfo.swift
+index 1111111..2222222 100644
+--- a/Sources/AppBundle/model/MonitorInfo.swift
++++ b/Sources/AppBundle/model/MonitorInfo.swift
+@@ -94,22 +94,53 @@ private let testMonitorInfo = MonitorInfoImpl(
+     isMain: true,
+ )
+ 
++nonisolated(unsafe) private var cachedMonitorInfos: [MonitorInfo]? = nil
++nonisolated(unsafe) private var monitorCacheObserverInstalled = false
++
++private func installMonitorCacheObserversIfNeeded() {
++    guard !monitorCacheObserverInstalled else { return }
++    monitorCacheObserverInstalled = true
++    NotificationCenter.default.addObserver(
++        forName: NSApplication.didChangeScreenParametersNotification,
++        object: nil,
++        queue: .main,
++    ) { _ in
++        cachedMonitorInfos = nil
++    }
++    NSWorkspace.shared.notificationCenter.addObserver(
++        forName: NSWorkspace.activeSpaceDidChangeNotification,
++        object: nil,
++        queue: .main,
++    ) { _ in
++        cachedMonitorInfos = nil
++    }
++}
++
+ var mainMonitorInfo: MonitorInfo {
+     if isUnitTest { return testMonitorInfo }
++    if Thread.isMainThread, let cached = cachedMonitorInfos {
++        return cached.first(where: \.isMain) ?? cached.first ?? testMonitorInfo
++    }
+     let screens = NSScreen.screens
+     // Fallback: If main screen can't be found (e.g., during display reconfiguration),
+     // return screens.first or testMonitor to avoid crash
+     let screen = screens.withIndex.singleOrNil(where: \.value.isMainScreen) ?? screens.first.map { (0, $0) }
+     guard let screen else { return testMonitorInfo }
+     return LazyMonitorInfo(monitorAppKitNsScreenScreensId: screen.index + 1, isMain: true, screen.value)
+ }
+ 
+ var globalUnsortedMonitorInfos: [MonitorInfo] {
+-    isUnitTest
+-        ? [testMonitorInfo]
+-        : NSScreen.screens.enumerated().map { $0.element.toMonitorInfo(monitorAppKitNsScreenScreensId: $0.offset + 1) }
++    if isUnitTest { return [testMonitorInfo] }
++    if !Thread.isMainThread {
++        return NSScreen.screens.enumerated().map { $0.element.toMonitorInfo(monitorAppKitNsScreenScreensId: $0.offset + 1) }
++    }
++    installMonitorCacheObserversIfNeeded()
++    if let cached = cachedMonitorInfos { return cached }
++    let infos = NSScreen.screens.enumerated().map { $0.element.toMonitorInfo(monitorAppKitNsScreenScreensId: $0.offset + 1) }
++    cachedMonitorInfos = infos
++    return infos
+ }
+ 
+ var globalSortedMonitorInfos: [MonitorInfo] {
+     globalUnsortedMonitorInfos.sortedBy([\.rect.minX, \.rect.minY])
+ }

@@ -227,6 +227,7 @@ static NSMutableArray<NSNumber *> *gShotOrder;
 static uint64_t gShotSeq;
 static dispatch_source_t gTicker;
 static uint64_t gLastTick;
+static uint64_t gLastLayoutAt;
 
 static double Seconds(uint64_t from, uint64_t to) {
   return (double)(to - from) * gTimebase.numer / gTimebase.denom / NSEC_PER_SEC;
@@ -957,6 +958,7 @@ static BOOL Plan(const NORFrame *frame, NSMutableDictionary<NSNumber *, NSValue 
 }
 
 void NORGlideLayout(NSData *data, NSSet<NSNumber *> *skip) {
+  gLastLayoutAt = mach_absolute_time();
   const NORFrame *frames = data.bytes;
   NSUInteger count = data.length / sizeof(NORFrame);
   BOOL moves = Moves();
@@ -1188,7 +1190,8 @@ void NORGlideKeep(uint32_t window) {
         CGColorSpaceRef cs = CGImageGetColorSpace(image);
         BOOL sameCS = (!cs && !shot->coverColorSpace) ||
                       (cs && shot->coverColorSpace && CFEqual(shot->coverColorSpace, cs));
-        if (gGlides.count == 0 && shot && shot->cover && shot->context && sameCS &&
+        if (gGlides.count == 0 && Seconds(gLastLayoutAt, mach_absolute_time()) >= 0.6 &&
+            shot && shot->cover && shot->context && sameCS &&
             shot->coverHome.size.width + 2 >= frame.size.width &&
             shot->coverHome.size.height + 2 >= frame.size.height) {
           DrawIntoCover(shot->context, shot->coverHome, image, frame.size, frame.size);
