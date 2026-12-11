@@ -47,14 +47,17 @@ index af4746a..7f1ca48 100644
  
  // Potential alternative implementation
  // https://github.com/swiftlang/swift-evolution/blob/main/proposals/0392-custom-actor-executors.md
-@@ -144,6 +150,59 @@ final class MacApp: AbstractApp {
+@@ -144,6 +150,71 @@ final class MacApp: AbstractApp {
 +    /// noren: in-flight nativeFocus target, so updateFocusCache ignores transient same-app focus
 +    /// notifications while macOS / aeroMakeKeyWindow hands focus from one window to another
 +    @MainActor static var pendingNativeFocus: (windowId: OpaqueWindowId, pid: pid_t, deadline: ContinuousClock.Instant)? = nil
++    @MainActor private static var privateFocusTask: Task<Void, Never>? = nil
 +
      @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
          if serverArgs.isReadOnly { return }
          MacApp.focusJob?.cancel()
++        MacApp.privateFocusTask?.cancel()
++        MacApp.privateFocusTask = nil
 +        MacApp.pendingNativeFocus = (windowId, pid, ContinuousClock.now + .milliseconds(250))
 +        // #101: nsApp.activate() is app-level. macOS then keys whichever window of that app it
 +        // considers current, which is often a different window on the other monitor. That happens
@@ -77,28 +80,37 @@ index af4746a..7f1ca48 100644
 +           aeroCanMakeKeyWindow(),
 +           let targetNativeId = nativeWindowId(of: windowId)
 +        {
-+            MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [pid] window, job in
-+                if previousWid != 0 {
++            if previousWid != 0 {
++                // Raise on the app's AX thread, then run the 40ms release-then-key handoff off
++                // MacApp.thread so successive switches never block getNativeFocusedWindow or setAxFrame.
++                MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [pid] window, job in
 +                    window.set(Ax.isMainAttr, true)
 +                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-+                    // The raise waits for the app, which may be slow to answer: once another window
-+                    // was focused meanwhile, keying this one late would take the focus back
 +                    if job.isCancelled { return }
-+                    UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
-+                    aeroReleaseKeyWindow(pid, previousWid)
-+                    UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
-+                    // Sleep in 5ms slices so a rapid second switch cancels immediately instead of
-+                    // blocking the app's AX thread for 40ms and keying the stale window
-+                    for _ in 0 ..< 8 {
-+                        if job.isCancelled { return }
-+                        usleep(5000)
++                    Task { @MainActor in
++                        guard MacApp.pendingNativeFocus?.windowId == windowId else { return }
++                        MacApp.privateFocusTask?.cancel()
++                        MacApp.privateFocusTask = Task.detached(priority: .userInitiated) {
++                            if Task.isCancelled { return }
++                            UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
++                            aeroReleaseKeyWindow(pid, previousWid)
++                            UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
++                            try? await Task.sleep(for: .milliseconds(40))
++                            if Task.isCancelled { return }
++                            UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
++                            aeroCompleteKeyWindow(pid, targetNativeId, true)
++                            UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
++                        }
 +                    }
-+                    if job.isCancelled { return }
 +                }
-+                UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
-+                aeroCompleteKeyWindow(pid, targetNativeId, previousWid != 0)
-+                UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
-+                if previousWid == 0 {
++            } else {
++                MacApp.privateFocusTask = Task.detached(priority: .userInitiated) { [pid] in
++                    if Task.isCancelled { return }
++                    UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
++                    aeroCompleteKeyWindow(pid, targetNativeId, false)
++                    UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
++                }
++                MacApp.focusJob = withWindowAsync(windowId, .cancellable) { window, _ in
 +                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
 +                }
 +            }
@@ -107,7 +119,7 @@ index af4746a..7f1ca48 100644
          // Performance optimization. If possible avoid doing AX requests
          // (important for apps which are slow at responding even such basic AX requests. E.g. Godot)
          // Beware of the macOS bug: https://github.com/nikitabobko/AeroSpace/issues/101
-@@ -161,6 +205,8 @@ final class MacApp: AbstractApp {
+@@ -161,6 +217,8 @@ final class MacApp: AbstractApp {
                  // Raise firstly to make sure that by the time we activate the app, the window would be already on top
                  window.set(Ax.isMainAttr, true)
                  AXUIElementPerformAction(window, kAXRaiseAction as CFString)
