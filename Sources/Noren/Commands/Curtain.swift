@@ -8,6 +8,18 @@ import ScreenCaptureKit
 enum Curtain {
   static let readyNotification = "local.noren.ready"
 
+  @MainActor
+  static func main(_ arguments: [String]) -> Never {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    Task { @MainActor in
+      let status = await run(arguments)
+      exit(status)
+    }
+    NSApplication.shared.run()
+    exit(0)
+  }
+
+  @MainActor
   static func run(_ arguments: [String]) async -> Int32 {
     var readyFile: String?
     var timeout: TimeInterval = 4.0

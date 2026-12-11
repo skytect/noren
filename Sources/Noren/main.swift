@@ -5,6 +5,9 @@ import Foundation
 
 let arguments = CommandLine.arguments.dropFirst()
 if let command = arguments.first {
+  if command == "curtain" {
+    Curtain.main(Array(arguments.dropFirst()))
+  }
   Task { exit(await Commands.run(command, Array(arguments.dropFirst()))) }
   dispatchMain()
 }

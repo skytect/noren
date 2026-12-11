@@ -441,8 +441,6 @@ private final class Ring {
     let ordered = !window.isVisible
     let levelChanged = below != shownBelow
     if levelChanged {
-      // Ordering out before changing window level + sublevel forces WindowServer to rebind the
-      // CAContext surface cleanly; mutating level/sublevel in-place can drop the composite layer.
       if !ordered { window.orderOut(nil) }
       window.level = below ? .normal : Self.level
     }
@@ -459,46 +457,49 @@ private final class Ring {
       shownCorners = corners
       layOut(frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY), corners)
     }
-    if isAway {
+    let fadingIn = isAway
+    if fadingIn {
       isAway = false
-      CATransaction.begin()
-      CATransaction.setAnimationDuration(Self.fadeIn)
-      CATransaction.setAnimationTimingFunction(Self.easeOut)
-      gradient.opacity = 1
-      CATransaction.commit()
+      window.alphaValue = 0
+    } else if window.alphaValue != 1 {
+      window.alphaValue = 1
     }
-    if ordered || levelChanged { window.orderFrontRegardless() }
-    // After ordering in, which may set the sublevel afresh
-    if levelChanged || ordered {
+    if ordered || levelChanged || fadingIn {
+      window.orderFrontRegardless()
       shownBelow = below
       SkyLight.shared?.setSubLevel(
         below ? Self.subLevelBelow : 0, of: CGWindowID(window.windowNumber))
     }
+    if fadingIn {
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = Self.fadeIn
+        context.timingFunction = Self.easeOut
+        window.animator().alphaValue = 1
+      }
+    }
     return screenChanged
   }
 
-  /// Clears the ring at once: its window is moving
+  /// Clears the ring at once: its window is moving. Ordering out instead of setting layer opacity
+  /// to 0 prevents WindowServer from culling the transparent window's CAContext surface permanently.
   func leave() {
     guard !isAway else { return }
     isAway = true
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    gradient.opacity = 0
-    CATransaction.commit()
+    window.orderOut(nil)
+    window.alphaValue = 0
   }
 
   /// Restores the ring at once without fading: the workspace change was a monitor focus switch
   func cancelLeave() {
     guard isAway else { return }
     isAway = false
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    gradient.opacity = 1
-    CATransaction.commit()
+    window.alphaValue = 1
   }
 
   func hide() {
+    isAway = false
     window.orderOut(nil)
+    window.alphaValue = 1
     shownFrame = .zero
     shownWindowOrigin = nil
   }
