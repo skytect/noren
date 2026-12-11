@@ -97,7 +97,7 @@ public struct BorderState: Equatable, Sendable {
       return .waitForWindow(retryAfter: nil)
     }
     cornerRetries = 0
-    if moved, !byPointer, glides {
+    if !away, moved, !byPointer, glides {
       away = true
       cancelledLeave = false
       glideUntil = now + settle
