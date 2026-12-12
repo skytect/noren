@@ -6,15 +6,16 @@ import WebKit
 import os
 
 final class NotesPanel: NSPanel {
-  /// Compact notepad card height even when empty, like Raycast Notes
-  private static let minHeight: CGFloat = 280
+  static let minWidth: CGFloat = 260
+  static let minHeight: CGFloat = 240
+  private static let maxWidth: CGFloat = 1200
+  private static let maxHeight: CGFloat = 2000
   private static let cornerRadius: CGFloat = 16
   private static let fadeDuration: TimeInterval = 0.1
 
   private let log = Logger(subsystem: "local.noren", category: "notes")
   private let web: WKWebView
   private let bridge: Bridge
-  private let maxHeight: CGFloat
   private var ready = false
   /// Messages sent before the page loaded, delivered once it has
   private var waiting: [[String: Any]] = []
@@ -22,20 +23,20 @@ final class NotesPanel: NSPanel {
   /// - Parameters:
   ///   - received: each message the page posts, as decoded JSON
   init(
-    width: CGFloat, maxHeight: CGFloat, hideFromCapture: Bool,
+    width: CGFloat, height: CGFloat, hideFromCapture: Bool,
     received: @escaping ([String: Any]) -> Void
   ) {
-    self.maxHeight = max(maxHeight, Self.minHeight)
     let bridge = Bridge(received: received)
     self.bridge = bridge
     let configuration = WKWebViewConfiguration()
     configuration.userContentController.add(bridge, name: "noren")
     web = WKWebView(frame: .zero, configuration: configuration)
     web.setValue(false, forKey: "drawsBackground")
-    let initialFrame = NSRect(x: 0, y: 0, width: width, height: Self.minHeight)
+    let initialFrame = NSRect(
+      x: 0, y: 0, width: max(width, Self.minWidth), height: max(height, Self.minHeight))
     super.init(
       contentRect: initialFrame,
-      styleMask: [.borderless, .nonactivatingPanel],
+      styleMask: [.borderless, .nonactivatingPanel, .resizable],
       backing: .buffered, defer: false)
     level = .floating
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -45,6 +46,8 @@ final class NotesPanel: NSPanel {
     isMovableByWindowBackground = true
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
+    minSize = NSSize(width: Self.minWidth, height: Self.minHeight)
+    maxSize = NSSize(width: Self.maxWidth, height: Self.maxHeight)
     if hideFromCapture { sharingType = .none }
 
     let glass = NSVisualEffectView(frame: initialFrame)
@@ -64,6 +67,10 @@ final class NotesPanel: NSPanel {
     web.autoresizingMask = [.width, .height]
     web.frame = glass.bounds
     glass.addSubview(web)
+
+    let resizeOverlay = ResizeOverlayView(frame: glass.bounds)
+    resizeOverlay.autoresizingMask = [.width, .height]
+    glass.addSubview(resizeOverlay)
 
     bridge.loaded = { [unowned self] in
       ready = true
@@ -95,9 +102,9 @@ final class NotesPanel: NSPanel {
     web.evaluateJavaScript("noren.\(name)()") { _, _ in done() }
   }
 
-  /// Brings the panel up with its top-left corner at `topLeft`, taking the keys.
-  func present(topLeft: NSPoint) {
-    setFrameTopLeftPoint(topLeft)
+  /// Brings the panel up at `targetFrame`, taking the keys.
+  func present(frame targetFrame: NSRect) {
+    setFrame(targetFrame, display: true)
     alphaValue = 0
     orderFrontRegardless()
     makeKey()
@@ -110,25 +117,6 @@ final class NotesPanel: NSPanel {
     }
   }
 
-  /// Fits the panel to `height` points of page, within its shortest and tallest, keeping the top
-  /// edge still and clamping inside the screen's visible bottom edge so the bar never clips.
-  func fit(height: CGFloat) {
-    let screenArea =
-      NSScreen.screens.first { $0.frame.intersects(frame) }?.visibleFrame
-      ?? NSScreen.main?.visibleFrame
-    let top = frame.maxY
-    var targetHeight = min(max(height, Self.minHeight), maxHeight)
-    var targetY = top - targetHeight
-    if let area = screenArea, targetY < area.minY + 12 {
-      let available = max(area.height - 24, Self.minHeight)
-      targetHeight = min(targetHeight, available)
-      targetY = max(area.minY + 12, top - targetHeight)
-    }
-    guard abs(frame.height - targetHeight) >= 1 || abs(frame.minY - targetY) >= 1 else { return }
-    setFrame(
-      NSRect(x: frame.minX, y: targetY, width: frame.width, height: targetHeight), display: true)
-  }
-
   private func deliver(_ message: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: message),
       let json = String(data: data, encoding: .utf8)
@@ -138,6 +126,116 @@ final class NotesPanel: NSPanel {
     }
     web.evaluateJavaScript("noren.receive(\(json))") { [log] _, error in
       if let error { log.error("the notes page refused a message: \(error, privacy: .public)") }
+    }
+  }
+}
+
+/// Transparent edge/corner resize overlay above the WKWebView so any edge or corner of the
+/// borderless notes panel can be grabbed effortlessly without WKWebView swallowing the drag.
+private final class ResizeOverlayView: NSView {
+  private static let edgeWidth: CGFloat = 7
+  private static let cornerSize: CGFloat = 14
+
+  private var trackingArea: NSTrackingArea?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let trackingArea { removeTrackingArea(trackingArea) }
+    let area = NSTrackingArea(
+      rect: bounds,
+      options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+      owner: self)
+    addTrackingArea(area)
+    trackingArea = area
+  }
+
+  private func edge(at point: NSPoint) -> NSCursor.FrameResizePosition? {
+    let left = point.x <= Self.edgeWidth
+    let right = point.x >= bounds.maxX - Self.edgeWidth
+    let bottom = point.y <= Self.edgeWidth
+    let top = point.y >= bounds.maxY - Self.edgeWidth
+    let cornerLeft = point.x <= Self.cornerSize
+    let cornerRight = point.x >= bounds.maxX - Self.cornerSize
+    let cornerBottom = point.y <= Self.cornerSize
+    let cornerTop = point.y >= bounds.maxY - Self.cornerSize
+
+    if cornerLeft && cornerTop { return .topLeft }
+    if cornerRight && cornerTop { return .topRight }
+    if cornerLeft && cornerBottom { return .bottomLeft }
+    if cornerRight && cornerBottom { return .bottomRight }
+    if left { return .left }
+    if right { return .right }
+    if top { return .top }
+    if bottom { return .bottom }
+    return nil
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let local = convert(point, from: superview)
+    return edge(at: local) != nil ? self : nil
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    let local = convert(event.locationInWindow, from: nil)
+    if let pos = edge(at: local) {
+      NSCursor.frameResize(position: pos, directions: .all).set()
+    } else {
+      NSCursor.arrow.set()
+    }
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    NSCursor.arrow.set()
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    guard let window else { return }
+    let local = convert(event.locationInWindow, from: nil)
+    guard let pos = edge(at: local) else { return }
+    let startMouse = NSEvent.mouseLocation
+    let startFrame = window.frame
+    let minSize = window.minSize
+    let maxSize = window.maxSize
+
+    window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: .infinity, mode: .eventTracking) {
+      dragEvent, stop in
+      guard let dragEvent else { return }
+      if dragEvent.type == .leftMouseUp {
+        stop.pointee = true
+        return
+      }
+      let current = NSEvent.mouseLocation
+      let dx = current.x - startMouse.x
+      let dy = current.y - startMouse.y
+      var frame = startFrame
+
+      switch pos {
+      case .left, .topLeft, .bottomLeft:
+        let newWidth = min(max(startFrame.width - dx, minSize.width), maxSize.width)
+        frame.origin.x = startFrame.maxX - newWidth
+        frame.size.width = newWidth
+      case .right, .topRight, .bottomRight:
+        frame.size.width = min(max(startFrame.width + dx, minSize.width), maxSize.width)
+      case .top, .bottom:
+        break
+      @unknown default:
+        break
+      }
+
+      switch pos {
+      case .bottom, .bottomLeft, .bottomRight:
+        let newHeight = min(max(startFrame.height - dy, minSize.height), maxSize.height)
+        frame.origin.y = startFrame.maxY - newHeight
+        frame.size.height = newHeight
+      case .top, .topLeft, .topRight:
+        frame.size.height = min(max(startFrame.height + dy, minSize.height), maxSize.height)
+      case .left, .right:
+        break
+      @unknown default:
+        break
+      }
+
+      window.setFrame(frame, display: true)
     }
   }
 }

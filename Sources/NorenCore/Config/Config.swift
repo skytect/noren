@@ -94,10 +94,10 @@ public struct DimConfig: Equatable, Sendable {
 /// with vim keys. Off unless turned on.
 public struct NotesConfig: Equatable, Sendable {
   public var enable = false
-  /// The panel's width, in points
-  public var width = 360.0
-  /// The tallest the panel grows to fit its note, in points; past it the note scrolls
-  public var maxHeight = 520.0
+  /// The panel's default width, in points
+  public var width = 340.0
+  /// The panel's default height, in points (clamped to the screen's visible height)
+  public var maxHeight = 680.0
   /// Asks macOS to leave the panel out of screen sharing and recordings. macOS 15 and later
   /// still show it to apps that capture with ScreenCaptureKit (most meeting and recording apps)
   public var hideFromCapture = true

@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000..a9a1c63
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenGlide.swift
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,178 @@
 +import AppKit
 +import Common
 +
@@ -58,6 +58,10 @@ index 0000000..a9a1c63
 +    /// Each monitor's visible workspace at the last layout, to tell which way a switch goes
 +    private static var lastWorkspaceByMonitor: [Point: String] = [:]
 +    private static var lastDirectionByMonitor: [Point: Int16] = [:]
++    /// Hidden scratchpad/swallow workspaces never pan horizontally
++    private static let hiddenWorkspaces: Set<String> = ["special", "swallowed"]
++    /// True when the previous layout was cancelled mid-switch
++    private static var hadCancelledLayout = false
 +
 +    /// Runs `body`, a layout of the visible workspaces, gathering the frames it gives; then tells
 +    /// the payload of them and of the windows `leaving` for a corner, and sets them
@@ -79,11 +83,14 @@ index 0000000..a9a1c63
 +        frames = []
 +        leaving = []
 +        entering = []
++        hadCancelledLayout = true
 +    }
 +
 +    private static func endLayout() {
 +        layouts -= 1
 +        if layouts > 0 { return }
++        let wasCancelled = hadCancelledLayout
++        hadCancelledLayout = false
 +        // A window laid out after all (its workspace shown meanwhile) is not leaving
 +        let laidOut = Set(frames.map { ObjectIdentifier($0.window) })
 +        let gathered = frames + leaving.filter { !laidOut.contains(ObjectIdentifier($0)) }
@@ -91,17 +98,26 @@ index 0000000..a9a1c63
 +        frames = []
 +        leaving = []
 +        entering = []
-+        let monitorKey = globalFocus.workspace.workspaceMonitorInfo.rect.topLeftCorner
++        let monitorKey = globalFocus.workspace.nodeMonitorInfo?.rect.topLeftCorner ?? Point(x: 0, y: 0)
 +        let workspace = globalFocus.workspace.name
 +        let previous = lastWorkspaceByMonitor[monitorKey]
-+        lastWorkspaceByMonitor[monitorKey] = workspace
++        if !hiddenWorkspaces.contains(workspace) {
++            lastWorkspaceByMonitor[monitorKey] = workspace
++        }
 +        var dir = direction(from: previous, to: workspace)
 +        // If a prior switch was cancelled mid-layout, `previous` can equal `workspace` even though
 +        // windows are still moving in/out of the corner; infer a non-zero direction so Dock covers
-+        // them instead of leaving the screen blank while AX moves finish.
-+        if dir == 0, gathered.contains(where: { $0.kind != .tile }) {
-+            let leavingWs = gathered.first(where: { $0.kind == .leave })?.window.nodeWorkspace?.name
-+            dir = direction(from: leavingWs, to: workspace)
++        // them instead of leaving the screen blank while AX moves finish. Do NOT infer a pan for
++        // normal special/swallowed show/hide when no switch was cancelled.
++        if dir == 0, wasCancelled, !hiddenWorkspaces.contains(workspace),
++           gathered.contains(where: { $0.kind != .tile })
++        {
++            let leavingWs = gathered.first(where: {
++                $0.kind == .leave && !hiddenWorkspaces.contains($0.window.nodeWorkspace?.name ?? "")
++            })?.window.nodeWorkspace?.name
++            if let leavingWs {
++                dir = direction(from: leavingWs, to: workspace)
++            }
 +            if dir == 0 { dir = -(lastDirectionByMonitor[monitorKey] ?? -1) }
 +        }
 +        if dir != 0 { lastDirectionByMonitor[monitorKey] = dir }
@@ -133,6 +149,7 @@ index 0000000..a9a1c63
 +    /// other names alphabetically), -1 backward, 0 when there was no switch
 +    private static func direction(from previous: String?, to workspace: String) -> Int16 {
 +        guard let previous, previous != workspace else { return 0 }
++        if hiddenWorkspaces.contains(previous) || hiddenWorkspaces.contains(workspace) { return 0 }
 +        if let from = Int(previous), let to = Int(workspace) { return to > from ? 1 : -1 }
 +        return workspace > previous ? 1 : -1
 +    }
@@ -182,7 +199,7 @@ diff --git a/Sources/AppBundle/layout/refresh.swift b/Sources/AppBundle/layout/r
 index db57757..5706663 100644
 --- a/Sources/AppBundle/layout/refresh.swift
 +++ b/Sources/AppBundle/layout/refresh.swift
-@@ -186,10 +186,15 @@ private func layoutWorkspaces() async throws {
+@@ -186,15 +186,22 @@ private func layoutWorkspaces() async throws {
      }
  
      // to reduce flicker, first unhide visible workspaces, then hide invisible ones
@@ -201,7 +218,16 @@ index db57757..5706663 100644
 +        }
      }
      for workspace in Workspace.all where !workspace.isVisible {
-         let corner = monitorToOptimalHideCorner[workspace.workspaceMonitorInfo.rect.topLeftCorner] ?? .bottomRightCorner
+-        let corner = monitorToOptimalHideCorner[workspace.workspaceMonitorInfo.rect.topLeftCorner] ?? .bottomRightCorner
+-        for window in workspace.allLeafWindowsRecursive {
++        let windows = workspace.allLeafWindowsRecursive
++        guard !windows.isEmpty else { continue }
++        let corner = workspace.nodeMonitorInfo.flatMap { monitorToOptimalHideCorner[$0.rect.topLeftCorner] } ?? .bottomRightCorner
++        for window in windows {
+             try await (window as! MacWindow).hideInCorner(corner) // todo as!
+         }
+     }
+ }
 diff --git a/Sources/AppBundle/tree/MacWindow.swift b/Sources/AppBundle/tree/MacWindow.swift
 index 0353f1a..1930063 100644
 --- a/Sources/AppBundle/tree/MacWindow.swift

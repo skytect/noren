@@ -122,15 +122,21 @@ final class Border: Part {
         wake()
       }
     }
-    // Lightweight drift guard: if WindowServer moves/clamps the target silently without emitting
-    // notification 806 (e.g. SLSMoveWindowWithGroup, menu-bar clamp, or a dropped subscription),
-    // re-subscribe and re-fit in-place so the ring can never stay offset.
+    // Lightweight drift & missing-ring guard: if WindowServer moves/clamps the target silently
+    // without emitting notification 806, or if a race left the ring hidden on an on-screen target,
+    // re-subscribe and re-fit in-place so the ring can never stay offset or missing.
     let drift = Timer(timeInterval: 1.0, repeats: true) { [unowned self] _ in
       MainActor.assumeIsolated {
-        guard ring.isVisible, !ring.isAway, !dragActive,
-          let target, let current = Self.frame(of: target),
-          let last = lastFrame, Self.differs(current, last)
-        else { return }
+        guard !dragActive, let target, !isHeld(target), let current = Self.frame(of: target) else {
+          return
+        }
+        if !ring.isVisible {
+          guard settleCheck == nil, Self.isMostlyOnScreen(current) else { return }
+          WindowEvents.watchWindowsOnScreen(including: target)
+          fit(allowGlide: false)
+          return
+        }
+        guard !ring.isAway, let last = lastFrame, Self.differs(current, last) else { return }
         WindowEvents.watchWindowsOnScreen(including: target)
         fit(allowGlide: false)
       }

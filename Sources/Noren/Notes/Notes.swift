@@ -12,7 +12,7 @@ import os
 
 final class Notes: Part {
   /// Where the panel first comes up: this far in from the right edge of the screen
-  private static let edgeInset: CGFloat = 24
+  private static let edgeInset: CGFloat = 16
 
   /// What the editor holds
   private enum Editing: Equatable {
@@ -67,7 +67,7 @@ final class Notes: Part {
       }
     } else {
       edit(target)
-      panel.present(topLeft: startingPoint(for: panel))
+      panel.present(frame: startingFrame())
     }
   }
 
@@ -84,6 +84,7 @@ final class Notes: Part {
       }
       if case .note(let id) = editing { state.last = id }
       state.topLeft = [panel.frame.minX, panel.frame.maxY]
+      state.size = [panel.frame.width, panel.frame.height]
       saveState()
       panel.orderOut(nil)
     }
@@ -95,33 +96,47 @@ final class Notes: Part {
       return nil
     }
     let panel = NotesPanel(
-      width: config.width, maxHeight: config.maxHeight, hideFromCapture: config.hideFromCapture
+      width: config.width, height: config.maxHeight, hideFromCapture: config.hideFromCapture
     ) { [unowned self] in received($0) }
     self.panel = panel
     return panel
   }
 
-  /// Where the panel was left, clamped inside a visible screen; else at the right side of the
-  /// screen under the pointer, upper-middle so it has room to grow downward like Raycast Notes.
-  private func startingPoint(for panel: NotesPanel) -> NSPoint {
-    let size = panel.frame.size
+  /// Where the panel was left (with its saved size), clamped inside a visible screen; else tall
+  /// and narrow along the right side of the screen under the pointer, like Raycast Notes.
+  private func startingFrame() -> NSRect {
+    let mouse = NSEvent.mouseLocation
+    let pointerScreen =
+      NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    let defaultArea = pointerScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let savedWidth = state.size?.count == 2 ? max(state.size![0], NotesPanel.minWidth) : config.width
+    let savedHeight =
+      state.size?.count == 2
+      ? max(state.size![1], NotesPanel.minHeight)
+      : min(config.maxHeight, max(NotesPanel.minHeight, defaultArea.height - Self.edgeInset * 2))
+
     if let corner = state.topLeft, corner.count == 2 {
       let point = NSPoint(x: corner[0], y: corner[1])
-      let frame = NSRect(x: point.x, y: point.y - size.height, width: size.width, height: size.height)
-      if let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) {
+      let probe = NSRect(
+        x: point.x, y: point.y - savedHeight, width: savedWidth, height: savedHeight)
+      if let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(probe) }) {
         let area = screen.visibleFrame
-        let x = min(max(point.x, area.minX + 12), max(area.minX + 12, area.maxX - size.width - 12))
-        let y = min(max(point.y, area.minY + size.height + 12), area.maxY - 12)
-        return NSPoint(x: x, y: y)
+        let width = min(savedWidth, max(NotesPanel.minWidth, area.width - 24))
+        let height = min(savedHeight, max(NotesPanel.minHeight, area.height - 24))
+        let x = min(max(point.x, area.minX + 12), max(area.minX + 12, area.maxX - width - 12))
+        let top = min(max(point.y, area.minY + height + 12), area.maxY - 12)
+        return NSRect(x: x, y: top - height, width: width, height: height)
       }
     }
-    let mouse = NSEvent.mouseLocation
-    let screen =
-      NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-    let area = screen?.visibleFrame ?? .zero
-    return NSPoint(
-      x: area.maxX - size.width - Self.edgeInset,
-      y: area.maxY - min(96, max(24, (area.height - size.height) / 4)))
+
+    let width = min(savedWidth, max(NotesPanel.minWidth, defaultArea.width - Self.edgeInset * 2))
+    let height = min(
+      savedHeight, max(NotesPanel.minHeight, defaultArea.height - Self.edgeInset * 2))
+    let x = defaultArea.maxX - width - Self.edgeInset
+    let y = max(
+      defaultArea.minY + Self.edgeInset,
+      min(defaultArea.midY - height / 2, defaultArea.maxY - height - Self.edgeInset))
+    return NSRect(x: x, y: y, width: width, height: height)
   }
 
   // MARK: The editor and the list
@@ -189,8 +204,7 @@ final class Notes: Part {
       guard message["doc"] as? Int == doc, let text = message["text"] as? String else { return }
       changed(text)
     case "height":
-      guard let height = message["px"] as? Double else { return }
-      panel?.fit(height: height)
+      break
     case "hide": hide()
     case "list": showList()
     case "back": edit(editing)

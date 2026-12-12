@@ -28,6 +28,11 @@ final class Layers: Part {
     case .modeChanged, .bindingTriggered, .focusChanged: return
     default: break
     }
+    refresh()
+  }
+
+  /// Re-checks window sublevels so tiled windows stay sunk below floating windows and Special's dim.
+  func refresh() {
     looks.enqueue { [self] in await look() }
   }
 

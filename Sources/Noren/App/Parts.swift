@@ -26,9 +26,19 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   }
   let shade = focus.flatMap { config.dim.enable ? Shade(config: config.dim, focus: $0) : nil }
   let overview = config.overview.enable ? Overview(aeroSpace: aeroSpace) : nil
+  let layers =
+    config.layers.enable
+    ? Layers(
+      aeroSpace: aeroSpace,
+      relayered: {
+        border?.wake()
+        shade?.refresh()
+      }) : nil
   let special =
     config.special.enable
-    ? Special(aeroSpace: aeroSpace, show: { appear?.show($0, fade: $1) }) : nil
+    ? Special(
+      aeroSpace: aeroSpace, show: { appear?.show($0, fade: $1) },
+      relayer: { layers?.refresh() }) : nil
 
   if config.bar.enable {
     parts.append(
@@ -70,14 +80,8 @@ func makeParts(config: Config, aeroSpace: AeroSpaceClient) -> [any Part] {
   if config.restore.enable {
     parts.append(Restore(aeroSpace: aeroSpace))
   }
-  if config.layers.enable {
-    parts.append(
-      Layers(
-        aeroSpace: aeroSpace,
-        relayered: {
-          border?.wake()
-          shade?.refresh()
-        }))
+  if let layers {
+    parts.append(layers)
   }
   if config.drag.enable {
     parts.append(

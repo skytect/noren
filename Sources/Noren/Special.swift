@@ -1,13 +1,14 @@
 // The special workspace (NorenCore/SpecialWorkspace), Hyprland's scratchpad: `noren special`
 // brings the windows of the AeroSpace workspace "special" over the focused workspace, floating,
 // centred on its screen, the first focused, with the rest of the screen dimmed; again, the
-// workspace they show on leaving its screen, or closing the last of them puts them back; focusing
-// another screen leaves them showing. A key AeroSpace's config binds to move the focused window to
-// another screen (AeroSpaceConfigFacts.screenMoves), pressed on one of them, takes them all and
-// the dimming to the screen that way (CardinalDirection, as AeroSpace picks it), over its
-// workspace; AeroSpace's own `move` fails on a floating window, so the two never both move it.
-// `noren special send` puts the focused window in it and shows the special workspace with it, or,
-// for one of the special windows showing, takes it back out, tiled where it is.
+// workspace they show on leaving its screen, focusing a tiled window behind them, or closing the
+// last of them puts them back; focusing another screen leaves them showing. A key AeroSpace's
+// config binds to move the focused window to another screen (AeroSpaceConfigFacts.screenMoves),
+// pressed on one of them, takes them all and the dimming to the screen that way (CardinalDirection,
+// as AeroSpace picks it), over its workspace; AeroSpace's own `move` fails on a floating window, so
+// the two never both move it. `noren special send` puts the focused window in it and shows the
+// special workspace with it, or, for one of the special windows showing, takes it back out, tiled
+// where it is.
 //
 // `noren special open` (Commands/SpecialOpen.swift) says which app it asks to open something
 // first (expectSpecialWindow): that app's next window comes here, floated and placed while the Dock
@@ -19,8 +20,9 @@
 // The windows show at once: it is a key pressed many times a day. Only the dimming fades, briefly,
 // so the change reads as one; it sits at the normal level, one sublevel under the floating windows
 // and over the tiled ones Layers sinks (without the Dock payload the tiled windows are not sunk,
-// and the dimming goes unseen behind them). The windows showing are kept in the user defaults, so a
-// noren that restarts meanwhile can still put them back.
+// and the dimming goes unseen behind them). The windows showing are kept in user defaults by native
+// CGWindowID (scoped to the current boot session), so a noren or AeroSpace restart meanwhile can
+// still reconcile and restore or put them back.
 import AppKit
 import NorenCore
 import os
@@ -38,6 +40,8 @@ final class Special: Part {
   private let dim = Dim()
   /// Has the Dock payload show a new window it holds hidden (a window server id), faded in or at once
   private let reveal: (CGWindowID, Bool) -> Void
+  /// Asks Layers to sink tiled windows below floating windows and `dim`
+  private let relayer: () -> Void
   /// The app `noren special open` asked, until its window comes or the request lapses
   private var expected = ExpectedWindows()
   /// That app, until its window comes or the request lapses
@@ -46,18 +50,34 @@ final class Special: Part {
   private var askedOver: String?
   /// Takes the app's focused window once reuseWait passes without a new one
   private var reuse: Task<Void, Never>?
-  /// The special windows showing (AeroSpace's ids) and the workspace they show on
-  private var shown: (windows: [UInt32], workspace: String)? {
+  /// Suppresses the hidden-`special` hijack guard briefly while `noren special open` is taking a
+  /// window out of `"special"`, so a trailing `.focusedWorkspaceChanged("special", _)` in the same
+  /// event batch never races `workspace <prev>` against `take()`/`show()`.
+  private var suppressSpecialReturnUntil = ContinuousClock.now
+  /// The special windows showing (native CGWindowIDs) and the workspace they show on
+  private var shown: (windows: [CGWindowID], workspace: String)? {
     didSet { save() }
   }
+  /// The screen frame `dim` was last placed on, to detect monitor moves of `shown.workspace`
+  private var dimScreenFrame: NSRect?
+  /// Pending coalesced `toggleSpecial` presses
+  private var pendingToggles = 0
+  private var firstToggleAt: ContinuousClock.Instant?
+  /// Follow-up reconcile after `.focusChanged` in case AeroSpace removes a closed window slightly
+  /// after emitting focus-changed
+  private var reconcileFollowUp: Task<Void, Never>?
   /// The requests and events worked on, one at a time
   private let work = SerialQueue()
   /// The way each binding sends the focused window to another screen, by mode (AeroSpace's config)
   private var screenMoves: [String: [String: CardinalDirection]] = [:]
 
-  init(aeroSpace: AeroSpaceClient, show: @escaping (CGWindowID, Bool) -> Void) {
+  init(
+    aeroSpace: AeroSpaceClient, show: @escaping (CGWindowID, Bool) -> Void,
+    relayer: @escaping () -> Void = {}
+  ) {
     self.aeroSpace = aeroSpace
     reveal = show
+    self.relayer = relayer
   }
 
   /// Whether `app`'s next window is the special workspace's (Dwindle leaves it be)
@@ -67,19 +87,46 @@ final class Special: Part {
 
   func start() {
     if let saved = UserDefaults.standard.dictionary(forKey: Self.shownKey),
+      saved["boot"] as? String == Self.bootSessionUUID(),
       let windows = saved["windows"] as? [Int], let workspace = saved["workspace"] as? String
     {
-      shown = (windows.map { UInt32($0) }, workspace)
+      shown = (windows.map { CGWindowID($0) }, workspace)
+    } else if UserDefaults.standard.object(forKey: Self.shownKey) != nil {
+      UserDefaults.standard.removeObject(forKey: Self.shownKey)
+    }
+    NotificationCenter.default.addObserver(
+      forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+    ) { [unowned self] _ in
+      MainActor.assumeIsolated {
+        guard shown != nil else { return }
+        work.enqueue { [self] in await reconcile(restoreDim: true) }
+      }
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didHideApplicationNotification, object: nil, queue: .main
+    ) { [unowned self] _ in
+      MainActor.assumeIsolated {
+        guard shown != nil else { return }
+        work.enqueue { [self] in await reconcile() }
+      }
     }
   }
 
   func handle(_ request: Request) {
     switch request {
     case .toggleSpecial:
-      let asked = ContinuousClock.now
-      work.enqueue { [self] in
-        let waited = Self.ms(since: asked)
-        shown == nil ? await show(waited: waited) : await hide(waited: waited)
+      pendingToggles += 1
+      if pendingToggles == 1 {
+        firstToggleAt = .now
+        work.enqueue { [self] in
+          let count = pendingToggles
+          let asked = firstToggleAt ?? .now
+          pendingToggles = 0
+          firstToggleAt = nil
+          guard count % 2 == 1 else { return }
+          let waited = Self.ms(since: asked)
+          shown == nil ? await show(waited: waited) : await hide(waited: waited)
+        }
       }
     case .sendToSpecial: work.enqueue { [self] in await send() }
     case .expectSpecialWindow(let app): expect(app)
@@ -88,13 +135,19 @@ final class Special: Part {
   }
 
   func handle(_ event: AeroSpaceEvent) {
-    if event == .connected, let facts = aeroSpace.configFacts {
-      screenMoves = facts.screenMoves
+    if event == .connected {
+      if let facts = aeroSpace.configFacts {
+        screenMoves = facts.screenMoves
+      }
+      if shown != nil {
+        work.enqueue { [self] in await reconcile(restoreDim: true) }
+      }
     }
     if let asked {
       switch event {
       case .windowDetected(let window, _, let app, _)
       where app == asked && expected.take(asked, at: Self.now()):
+        suppressSpecialReturnUntil = ContinuousClock.now + .milliseconds(1500)
         settle()
         work.enqueue { [self] in
           if let taken = await listed(matching: { $0.id == window }) {
@@ -105,9 +158,13 @@ final class Special: Part {
       case .focusChanged(let window?, let workspace)
       where workspace == SpecialWorkspace.name && expected.take(asked, at: Self.now()):
         // A hidden special window focused while the app is asked: it shows the thing there
+        suppressSpecialReturnUntil = ContinuousClock.now + .milliseconds(1500)
+        let targetApp = asked
         settle()
         work.enqueue { [self] in
-          if let taken = await listed(matching: { $0.id == window }) {
+          var taken = await listed(matching: { $0.id == window && $0.bundleId == targetApp })
+          if taken == nil { taken = await listed(matching: { $0.id == window }) }
+          if let taken {
             await take(taken, new: false, over: askedOver)
           }
         }
@@ -115,14 +172,21 @@ final class Special: Part {
       default: break
       }
     }
-    // Hidden scratchpad windows (e.g. a floating browser window on `special`) must never hijack a
-    // monitor onto `special` when `noren special open` did not ask for them.
-    if asked == nil, case .focusedWorkspaceChanged(SpecialWorkspace.name, let previous) = event,
-      previous != SpecialWorkspace.name
+    // Hidden scratchpad windows (e.g. a floating browser window on `special`) or an explicit
+    // `workspace special` must never strand a monitor onto `special` when `noren special open` did
+    // not ask for it.
+    if asked == nil, ContinuousClock.now >= suppressSpecialReturnUntil,
+      case .focusedWorkspaceChanged(SpecialWorkspace.name, let previous) = event,
+      !HiddenWorkspaces.names.contains(previous)
     {
       log.notice("returning from hidden special workspace to \(previous, privacy: .public)")
-      work.enqueue { [aeroSpace, log] in
+      work.enqueue { [self] in
+        guard asked == nil, ContinuousClock.now >= suppressSpecialReturnUntil else {
+          return
+        }
         do {
+          let snapshot = try await aeroSpace.snapshot(fresh: true)
+          guard snapshot.focusedWorkspace?.name == SpecialWorkspace.name else { return }
           _ = try await aeroSpace.run(["workspace", previous])
         } catch {
           log.error("could not leave special workspace: \(error, privacy: .public)")
@@ -132,17 +196,38 @@ final class Special: Part {
     }
     guard shown != nil else { return }
     switch event {
-    case .focusedWorkspaceChanged(let workspace, _) where workspace != shown?.workspace:
-      // Another screen focused keeps them; their workspace gone from its screen puts them back
-      work.enqueue { [self] in if await !isVisible(shown?.workspace) { await hide() } }
+    case .focusedWorkspaceChanged(let workspace, _):
+      if workspace != shown?.workspace {
+        // Another screen focused keeps them; their workspace gone from its screen puts them back
+        work.enqueue { [self] in
+          if await !isVisible(shown?.workspace) {
+            await hide()
+          } else {
+            await reconcile()
+          }
+        }
+      } else {
+        work.enqueue { [self] in await reconcile() }
+      }
     case .focusChanged:
-      // A window closing moves the focus: the last special window closed ends the showing
-      work.enqueue { [self] in await forgetClosed() }
+      work.enqueue { [self] in await reconcile(focusChanged: true) }
+      scheduleReconcileFollowUp()
+    case .layoutChanged:
+      work.enqueue { [self] in await reconcile() }
     case .bindingTriggered(let mode, let binding):
       if let direction = screenMoves[mode]?[binding] {
         work.enqueue { [self] in await moveShowing(toward: direction) }
       }
     default: break
+    }
+  }
+
+  private func scheduleReconcileFollowUp() {
+    reconcileFollowUp?.cancel()
+    reconcileFollowUp = Task { [self] in
+      try? await Task.sleep(for: .milliseconds(200))
+      guard !Task.isCancelled, shown != nil else { return }
+      work.enqueue { [self] in await reconcile(focusChanged: true) }
     }
   }
 
@@ -152,28 +237,60 @@ final class Special: Part {
   private func moveShowing(toward direction: CardinalDirection) async {
     guard let showing = shown else { return }
     do {
-      let snapshot = try await aeroSpace.snapshot()
-      guard let focused = snapshot.focusedId, showing.windows.contains(focused) else { return }
-      let workspaces = snapshot.workspaces
-      let screens = NSScreen.screens.map { Self.windowServerRect($0.frame) }
-      guard let here = workspaces.first(where: { $0.name == showing.workspace }),
-        screens.indices.contains(here.monitorId - 1)
+      let snapshot = try await aeroSpace.snapshot(fresh: true)
+      guard let focused = snapshot.focused, let focusedNative = focused.nativeId,
+        showing.windows.contains(focusedNative)
       else { return }
-      guard let there = direction.screen(from: screens[here.monitorId - 1], among: screens) else {
+      let workspaces = snapshot.workspaces
+      guard let here = workspaces.first(where: { $0.name == showing.workspace }),
+        let hereScreen = NSScreen.aeroSpaceMonitor(here.monitorId)
+      else { return }
+      let monitorIds = Array(Set(workspaces.map(\.monitorId))).sorted()
+      let monitorScreens: [(id: Int, rect: CGRect)] = monitorIds.compactMap { id in
+        NSScreen.aeroSpaceMonitor(id).map { (id, Self.windowServerRect($0.frame)) }
+      }
+      let hereRect = Self.windowServerRect(hereScreen.frame)
+      guard let there = direction.screen(from: hereRect, among: monitorScreens.map(\.rect)),
+        let targetMonitor = monitorScreens.first(where: { $0.rect == there })?.id,
+        let workspace = workspaces.first(where: {
+          $0.isVisible && $0.monitorId == targetMonitor && !HiddenWorkspaces.names.contains($0.name)
+        })
+      else {
         log.info("no screen \(direction.rawValue, privacy: .public) of the special workspace's")
         return
       }
-      guard let index = screens.firstIndex(of: there),
-        let workspace = workspaces.first(where: { $0.isVisible && $0.monitorId == index + 1 })
-      else { return }
-      let windows = showing.windows.compactMap { id in snapshot.windows.first { $0.id == id } }
+      let windows = showing.windows.compactMap { native in
+        snapshot.windows.first { $0.nativeId == native }
+      }
+      guard !windows.isEmpty else {
+        shown = nil
+        dim.hide()
+        dimScreenFrame = nil
+        return
+      }
       // One step, so AeroSpace lays out once
-      try await aeroSpace.run(
-        all: windows.map { Self.move($0.id, to: workspace.name) } + [Self.focus(focused)])
-      shown = (windows.map(\.id), workspace.name)
+      do {
+        try await aeroSpace.run(
+          all: windows.map { Self.move($0.id, to: workspace.name) } + [Self.focus(focused.id)])
+      } catch {
+        log.error("partial failure moving special workspace: \(error, privacy: .public)")
+      }
+      let after = try await aeroSpace.snapshot(fresh: true)
+      let moved = showing.windows.compactMap { native in
+        after.windows.first { $0.nativeId == native && $0.workspace == workspace.name }
+      }
+      guard !moved.isEmpty else {
+        await reconcile(restoreDim: true)
+        return
+      }
+      shown = (moved.compactMap(\.nativeId), workspace.name)
       let display = NSScreen.aeroSpaceMonitor(workspace.monitorId)
-      await place(windows, on: display)
-      dim.show(on: display)
+      if let display {
+        dim.show(on: display)
+        dimScreenFrame = display.frame
+      }
+      relayer()
+      await place(moved, on: display)
       log.notice("moved the special workspace over \(workspace.name, privacy: .public)")
     } catch {
       log.error("could not move the special workspace: \(error, privacy: .public)")
@@ -184,10 +301,12 @@ final class Special: Part {
   private func expect(_ app: String) {
     expected.expect(app, at: Self.now())
     asked = app
+    suppressSpecialReturnUntil = ContinuousClock.now + .milliseconds(1500)
     reuse?.cancel()
     work.enqueue { [self] in
       // Asked before the app was, so read ahead of the work on any window it opens
-      askedOver = try? await aeroSpace.snapshot().focusedWorkspace?.name
+      let ws = try? await aeroSpace.snapshot().focusedWorkspace?.name
+      askedOver = ws.flatMap { HiddenWorkspaces.names.contains($0) ? nil : $0 }
     }
     reuse = Task { [self] in
       try? await Task.sleep(for: Self.reuseWait)
@@ -195,6 +314,7 @@ final class Special: Part {
       while !Task.isCancelled, let asked, expects(asked) {
         if let window = await focusedWindow(of: asked) {
           guard expected.take(asked, at: Self.now()) else { break }
+          suppressSpecialReturnUntil = ContinuousClock.now + .milliseconds(1500)
           settle()
           work.enqueue { [self] in await take(window, new: false, over: askedOver) }
           return
@@ -232,7 +352,7 @@ final class Special: Part {
   /// The window AeroSpace lists that `matching` picks
   private func listed(matching: (ListedWindow) -> Bool) async -> ListedWindow? {
     do {
-      return try await aeroSpace.snapshot().windows.first(where: matching)
+      return try await aeroSpace.snapshot(fresh: true).windows.first(where: matching)
     } catch {
       log.error("could not list the windows: \(error, privacy: .public)")
       return nil
@@ -245,6 +365,7 @@ final class Special: Part {
   private func take(_ taken: ListedWindow, new: Bool, over workspace: String?) async {
     let window = taken.id
     defer { if new, let native = taken.nativeId { reveal(native, false) } }
+    guard let native = taken.nativeId else { return }
     guard var showing = shown else {
       // Hidden in the special workspace, it shows with the others; anywhere else, it joins them
       await show(
@@ -252,26 +373,28 @@ final class Special: Part {
         over: workspace)
       return
     }
-    let joins = !showing.windows.contains(window)
+    let joins = !showing.windows.contains(native)
     var commands: [[String]] = []
     if joins {
+      if !taken.isFloating { commands.append(Self.float(window)) }
       if taken.workspace != showing.workspace {
         commands.append(Self.move(window, to: showing.workspace))
       }
-      if !taken.isFloating { commands.append(Self.float(window)) }
     }
     do {
       // One step, so AeroSpace lays out once
       try await aeroSpace.run(all: commands + [Self.focus(window)])
       if joins {
-        showing.windows.append(window)
+        showing.windows.append(native)
         shown = showing
+        relayer()
         await place(
           [taken], from: showing.windows.count - 1, on: await screen(of: showing.workspace))
       }
     } catch {
       log.error(
         "could not show window \(window) in the special workspace: \(error, privacy: .public)")
+      await reconcile(restoreDim: true)
     }
   }
 
@@ -285,32 +408,63 @@ final class Special: Part {
   private func show(
     adding: ListedWindow? = nil, focusing: UInt32? = nil, over target: String? = nil,
     waited: Int = 0
-  )
-    async
-  {
+  ) async {
     var steps = Steps(waited: waited)
-    defer { log.notice("showed the special workspace: \(steps.text, privacy: .public)") }
     do {
-      let snapshot = try await aeroSpace.snapshot()
-      let windows = snapshot.windows(on: SpecialWorkspace.name) + (adding.map { [$0] } ?? [])
+      let snapshot = try await aeroSpace.snapshot(fresh: true)
+      var windows = snapshot.windows(on: SpecialWorkspace.name)
+      if let adding, !windows.contains(where: { $0.id == adding.id }) {
+        windows.append(adding)
+      }
       steps.mark("list")
-      // The app's focus may have gone to the hidden special workspace meanwhile
       guard let focus = focusing ?? adding?.id ?? windows.first?.id,
-        let workspace = target ?? snapshot.focusedWorkspace?.name
+        let workspace = Self.targetWorkspace(requested: target, in: snapshot)
       else { return }
-      // One step, so AeroSpace lays out once
-      try await aeroSpace.run(
-        all: windows.filter { $0.workspace != workspace }.map { Self.move($0.id, to: workspace) }
-          + windows.filter { !$0.isFloating }.map { Self.float($0.id) } + [Self.focus(focus)])
+      // Float before moving so a newly added tiled window never transiently enters the tiling tree.
+      // If focus transiently landed on a hidden workspace (e.g. `special`), switch back to
+      // `workspace` explicitly so the monitor is never left on `special`.
+      var commands =
+        windows.filter { !$0.isFloating }.map { Self.float($0.id) }
+        + windows.filter { $0.workspace != workspace }.map { Self.move($0.id, to: workspace) }
+      if snapshot.focusedWorkspace?.name != workspace {
+        commands.append(["workspace", workspace])
+      }
+      commands.append(Self.focus(focus))
+      do {
+        try await aeroSpace.run(all: commands)
+      } catch {
+        log.debug("partial failure showing special workspace: \(error, privacy: .public)")
+      }
       steps.mark("move, float and focus \(windows.count)")
-      shown = (windows.map(\.id), workspace)
-      let display = Self.screen(of: workspace, in: snapshot)
-      await place(windows, on: display)
-      steps.mark("place")
+      let after = try await aeroSpace.snapshot(fresh: true)
+      let wantedNatives = Set(windows.compactMap(\.nativeId))
+      let present = after.windows.filter {
+        guard let native = $0.nativeId else { return false }
+        return wantedNatives.contains(native) && $0.workspace == workspace
+      }
+      guard !present.isEmpty else { return }
+      shown = (present.compactMap(\.nativeId), workspace)
+      let display = Self.screen(of: workspace, in: after)
       dim.show(on: display)
+      dimScreenFrame = display?.frame
+      relayer()
+      await place(present, on: display)
+      steps.mark("place")
+      log.notice("showed the special workspace: \(steps.text, privacy: .public)")
     } catch {
       log.error("could not show the special workspace: \(error, privacy: .public)")
     }
+  }
+
+  /// Resolves the visible non-hidden workspace to show special windows over.
+  private static func targetWorkspace(
+    requested target: String?, in snapshot: AeroSpaceSnapshot
+  ) -> String? {
+    if let target, !HiddenWorkspaces.names.contains(target) { return target }
+    if let focused = snapshot.focusedWorkspace?.name, !HiddenWorkspaces.names.contains(focused) {
+      return focused
+    }
+    return snapshot.visible.first(where: { !HiddenWorkspaces.names.contains($0.name) })?.name
   }
 
   /// Whether `workspace` is on a screen; true when AeroSpace cannot say, so nothing is put back on
@@ -318,41 +472,99 @@ final class Special: Part {
   private func isVisible(_ workspace: String?) async -> Bool {
     guard let workspace else { return false }
     do {
-      return try await aeroSpace.snapshot().visible.contains { $0.name == workspace }
+      return try await aeroSpace.snapshot(fresh: true).visible.contains { $0.name == workspace }
     } catch {
       log.error("could not read the workspaces on screen: \(error, privacy: .public)")
       return true
     }
   }
 
-  /// Forgets the special windows showing that closed, and ends the showing when none is left
-  private func forgetClosed() async {
+  /// Reconciles `shown` against AeroSpace's live window state: forgets closed/minimized/hidden/
+  /// tiled/moved-away windows, hides `dim` when none remain, restores `dim` after restart or screen
+  /// change, and auto-hides special when focus intentionally moves to a tiled window behind it.
+  private func reconcile(restoreDim: Bool = false, focusChanged: Bool = false) async {
     guard var showing = shown else { return }
+    let snapshot: AeroSpaceSnapshot
     do {
-      let open = Set(try await aeroSpace.snapshot().windows.map(\.id))
-      showing.windows.removeAll { !open.contains($0) }
+      snapshot = try await aeroSpace.snapshot(fresh: true)
     } catch {
       log.error("could not read the windows open: \(error, privacy: .public)")
       return
     }
-    guard showing.windows.count != shown?.windows.count else { return }
-    shown = showing.windows.isEmpty ? nil : showing
-    if shown == nil { dim.hide() }
+    if !snapshot.visible.contains(where: { $0.name == showing.workspace }) {
+      if snapshot.focusedWorkspace?.name == SpecialWorkspace.name,
+        asked == nil, ContinuousClock.now >= suppressSpecialReturnUntil
+      {
+        _ = try? await aeroSpace.run(["workspace", showing.workspace])
+        return
+      }
+      await hide()
+      return
+    }
+    let liveWindows = showing.windows.compactMap { native in
+      snapshot.windows.first {
+        $0.nativeId == native && $0.workspace == showing.workspace && $0.isFloating
+      }
+    }
+    if liveWindows.isEmpty {
+      shown = nil
+      dim.hide()
+      dimScreenFrame = nil
+      return
+    }
+    let removedSome = liveWindows.count != showing.windows.count
+    if removedSome {
+      showing.windows = liveWindows.compactMap(\.nativeId)
+      shown = showing
+    }
+    let display = Self.screen(of: showing.workspace, in: snapshot)
+    if restoreDim || (display != nil && display?.frame != dimScreenFrame) {
+      dim.show(on: display)
+      dimScreenFrame = display?.frame
+      relayer()
+      if !restoreDim {
+        await place(liveWindows, on: display)
+      }
+    }
+    if focusChanged, let focused = snapshot.focused, focused.workspace == showing.workspace,
+      !liveWindows.contains(where: { $0.id == focused.id })
+    {
+      if removedSome {
+        // A special window just closed and macOS fell back to a tiled window of the same app:
+        // keep focus on the remaining special windows.
+        _ = try? await aeroSpace.run(Self.focus(liveWindows[0].id))
+      } else {
+        // Focus intentionally moved to a tiled window behind special: auto-hide special so the
+        // focused window and its border are not trapped behind the dim overlay.
+        await hide()
+      }
+    }
   }
 
   private func hide(waited: Int = 0) async {
     guard let showing = shown else { return }
     var steps = Steps(waited: waited)
+    reconcileFollowUp?.cancel()
+    reconcileFollowUp = nil
     shown = nil
     dim.hide()
+    dimScreenFrame = nil
     do {
-      // In one step, each move tried: a window closed meanwhile is gone, the rest still go back
-      try await aeroSpace.run(
-        all: showing.windows.map { Self.move($0, to: SpecialWorkspace.name) })
+      let snapshot = try await aeroSpace.snapshot(fresh: true)
+      let ids = showing.windows.compactMap { native in
+        snapshot.windows.first {
+          $0.nativeId == native && $0.workspace == showing.workspace && $0.isFloating
+        }?.id
+      }
+      if !ids.isEmpty {
+        // In one step, each move tried: a window closed meanwhile is gone, the rest still go back
+        try await aeroSpace.run(all: ids.map { Self.move($0, to: SpecialWorkspace.name) })
+      }
+      steps.mark("move \(ids.count)")
     } catch {
       log.debug("not every special window went back: \(error, privacy: .public)")
+      steps.mark("move \(showing.windows.count)")
     }
-    steps.mark("move \(showing.windows.count)")
     log.notice("hid the special workspace: \(steps.text, privacy: .public)")
   }
 
@@ -375,26 +587,41 @@ final class Special: Part {
   }
 
   private func send() async {
-    let focused: ListedWindow
     do {
-      guard let window = try await aeroSpace.snapshot().focused else { return }
-      focused = window
+      let snapshot = try await aeroSpace.snapshot(fresh: true)
+      guard let focused = snapshot.focused, let focusedNative = focused.nativeId else { return }
       let id = String(focused.id)
       if var showing = shown {
-        if let index = showing.windows.firstIndex(of: focused.id) {
+        if let index = showing.windows.firstIndex(of: focusedNative) {
           // Out of the special workspace: tiled where it shows
-          showing.windows.remove(at: index)
+          var remaining = showing.windows
+          remaining.remove(at: index)
+          var commands: [[String]] = [["layout", "--window-id", id, "tiling"]]
+          if let nextNative = remaining.first,
+            let nextWindow = snapshot.windows.first(where: { $0.nativeId == nextNative })
+          {
+            commands.append(Self.focus(nextWindow.id))
+          }
+          try await aeroSpace.run(all: commands)
+          showing.windows = remaining
           shown = showing.windows.isEmpty ? nil : showing
-          if shown == nil { dim.hide() }
-          _ = try await aeroSpace.run(["layout", "--window-id", id, "tiling"])
+          if shown == nil {
+            dim.hide()
+            dimScreenFrame = nil
+          }
+          relayer()
         } else {
           // Into it, among the others showing
-          try await aeroSpace.run(all: [
-            ["layout", "--window-id", id, "floating"],
-            Self.move(focused.id, to: showing.workspace),
-          ])
-          showing.windows.append(focused.id)
+          var commands: [[String]] = []
+          if !focused.isFloating { commands.append(Self.float(focused.id)) }
+          if focused.workspace != showing.workspace {
+            commands.append(Self.move(focused.id, to: showing.workspace))
+          }
+          commands.append(Self.focus(focused.id))
+          try await aeroSpace.run(all: commands)
+          showing.windows.append(focusedNative)
           shown = showing
+          relayer()
           await place(
             [focused], from: showing.windows.count - 1, on: await screen(of: showing.workspace))
         }
@@ -461,15 +688,27 @@ final class Special: Part {
   /// `rect`, in AppKit's screen coordinates, in the window server's (y down from the primary
   /// screen's top)
   private static func windowServerRect(_ rect: NSRect) -> CGRect {
-    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+    let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
     return CGRect(
       x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
+  }
+
+  private static func bootSessionUUID() -> String {
+    var size = 0
+    guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+    var uuid = [CChar](repeating: 0, count: size)
+    guard sysctlbyname("kern.bootsessionuuid", &uuid, &size, nil, 0) == 0 else { return "" }
+    return String(decoding: uuid.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
   }
 
   private func save() {
     if let shown {
       UserDefaults.standard.set(
-        ["windows": shown.windows.map { Int($0) }, "workspace": shown.workspace],
+        [
+          "boot": Self.bootSessionUUID(),
+          "windows": shown.windows.map { Int($0) },
+          "workspace": shown.workspace,
+        ],
         forKey: Self.shownKey)
     } else {
       UserDefaults.standard.removeObject(forKey: Self.shownKey)
@@ -485,13 +724,17 @@ private final class Dim {
   private static let easeOut = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
 
   private var window: NSWindow?
+  /// Monotonic counter so a cancelled fade-out's completion never orders out a newer `show()`.
+  private var generation = 0
 
   func show(on screen: NSScreen?) {
     guard let screen else { return }
+    generation += 1
     let window = self.window ?? Self.make()
     self.window = window
     window.setFrame(screen.frame, display: false)
-    window.alphaValue = 0
+    let wasVisible = window.isVisible && window.alphaValue > 0.5
+    if !wasVisible { window.alphaValue = 0 }
     window.orderFrontRegardless()
     // Under the floating windows (sublevel 0), over the tiled ones Layers sinks
     SkyLight.shared?.setSubLevel(-1, of: CGWindowID(window.windowNumber))
@@ -504,14 +747,17 @@ private final class Dim {
 
   func hide() {
     guard let window else { return }
+    generation += 1
+    let gen = generation
     NSAnimationContext.runAnimationGroup { context in
       context.duration = Self.fade
       context.timingFunction = Self.easeOut
       window.animator().alphaValue = 0
-    } completionHandler: {
+    } completionHandler: { [weak self] in
       // Called on the main thread. Shown again meanwhile: the new fade-in owns it
       MainActor.assumeIsolated {
-        if window.alphaValue == 0 { window.orderOut(nil) }
+        guard let self, self.generation == gen else { return }
+        window.orderOut(nil)
       }
     }
   }

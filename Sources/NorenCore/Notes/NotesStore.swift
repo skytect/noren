@@ -54,11 +54,16 @@ public struct NotesState: Codable, Equatable, Sendable {
   public var pinned: [String] = []
   /// The panel's top-left corner, in screen points, where it was last moved to.
   public var topLeft: [Double]?
+  /// The panel's width and height, in screen points, when the user resized it.
+  public var size: [Double]?
 
-  public init(last: String? = nil, pinned: [String] = [], topLeft: [Double]? = nil) {
+  public init(
+    last: String? = nil, pinned: [String] = [], topLeft: [Double]? = nil, size: [Double]? = nil
+  ) {
     self.last = last
     self.pinned = pinned
     self.topLeft = topLeft
+    self.size = size
   }
 }
 

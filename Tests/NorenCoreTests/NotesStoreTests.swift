@@ -93,7 +93,8 @@ import Testing
   }
 
   @Test func `the panel's state survives a reload`() throws {
-    let state = NotesState(last: "20261201-090000-0001", pinned: [], topLeft: [1200, 900])
+    let state = NotesState(
+      last: "20261201-090000-0001", pinned: [], topLeft: [1200, 900], size: [340, 680])
 
     try store.save(state)
 

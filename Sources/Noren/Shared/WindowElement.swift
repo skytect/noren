@@ -16,10 +16,12 @@ nonisolated enum WindowElement {
     guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
       let windows = value as? [AXUIElement]
     else { return nil }
-    return windows.first { element in
+    guard let element = windows.first(where: { element in
       var found: CGWindowID = 0
       return _AXUIElementGetWindow(element, &found) == .success && found == window
-    }
+    }) else { return nil }
+    if let timeout { AXUIElementSetMessagingTimeout(element, timeout) }
+    return element
   }
 
   /// The window server id of the focused window of the app with process id `pid`, as the app
