@@ -108,6 +108,7 @@ let
     ./workspace-trees.patch
     ./close-keeps-window.patch
     ./fewer-ax-reads.patch
+    ./system-dialog-windows.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),

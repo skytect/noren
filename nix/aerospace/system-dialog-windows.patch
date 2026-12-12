@@ -1,0 +1,12 @@
+diff --git a/Sources/AppBundle/model/AxUiElementWindowType.swift b/Sources/AppBundle/model/AxUiElementWindowType.swift
+index 4b61f29..8e2a3c1 100644
+--- a/Sources/AppBundle/model/AxUiElementWindowType.swift
++++ b/Sources/AppBundle/model/AxUiElementWindowType.swift
+@@ -191,6 +191,7 @@ extension AxUiElementMock {
+         return subrole == kAXStandardWindowSubrole ||
+             subrole == kAXDialogSubrole || // macOS native file picker ("Open..." menu) (kAXDialogSubrole value)
+             subrole == kAXFloatingWindowSubrole || // telegram image viewer
++            (subrole == kAXSystemDialogSubrole && get(Ax.closeButtonAttr) != nil) || // Yab Peek / Little-Arc windows
+             id == .finder && subrole == "Quick Look" // Finder preview (hit space) is a floating window
+     }
+ 
