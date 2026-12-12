@@ -60,6 +60,9 @@ final class Special: Part {
   }
   /// The screen frame `dim` was last placed on, to detect monitor moves of `shown.workspace`
   private var dimScreenFrame: NSRect?
+  /// Last user-positioned frame (in window-server coordinates) per special window so dragging or
+  /// resizing a special window persists across hide/show instead of snapping back to center
+  private var savedFrames: [CGWindowID: CGRect] = [:]
   /// Pending coalesced `toggleSpecial` presses
   private var pendingToggles = 0
   private var firstToggleAt: ContinuousClock.Instant?
@@ -448,7 +451,7 @@ final class Special: Part {
       dim.show(on: display)
       dimScreenFrame = display?.frame
       relayer()
-      await place(present, on: display)
+      await place(present, on: display, preserveSaved: true)
       steps.mark("place")
       log.notice("showed the special workspace: \(steps.text, privacy: .public)")
     } catch {
@@ -506,7 +509,35 @@ final class Special: Part {
         $0.nativeId == native && $0.workspace == showing.workspace && $0.isFloating
       }
     }
+    // If the user click-dragged a special window onto another monitor, AeroSpace rebinds it to
+    // that monitor's visible workspace; follow it there with `dim` and any sibling special windows
+    // instead of dropping it from `shown`.
+    let visibleNames = Set(snapshot.visible.map(\.name))
+    let draggedToOtherMonitor = showing.windows.compactMap { native in
+      snapshot.windows.first {
+        $0.nativeId == native && $0.workspace != showing.workspace && $0.isFloating
+          && visibleNames.contains($0.workspace)
+          && !HiddenWorkspaces.names.contains($0.workspace)
+      }
+    }
+    if let moved = draggedToOtherMonitor.first {
+      let targetWs = moved.workspace
+      let siblingsToMove = liveWindows.map { Self.move($0.id, to: targetWs) }
+      if !siblingsToMove.isEmpty {
+        try? await aeroSpace.run(all: siblingsToMove)
+      }
+      let allNatives = (liveWindows + draggedToOtherMonitor).compactMap(\.nativeId)
+      shown = (allNatives, targetWs)
+      let display = Self.screen(of: targetWs, in: snapshot)
+      if let display {
+        dim.show(on: display)
+        dimScreenFrame = display.frame
+      }
+      relayer()
+      return
+    }
     if liveWindows.isEmpty {
+      for native in showing.windows { savedFrames.removeValue(forKey: native) }
       shown = nil
       dim.hide()
       dimScreenFrame = nil
@@ -514,6 +545,10 @@ final class Special: Part {
     }
     let removedSome = liveWindows.count != showing.windows.count
     if removedSome {
+      let liveSet = Set(liveWindows.compactMap(\.nativeId))
+      for native in showing.windows where !liveSet.contains(native) {
+        savedFrames.removeValue(forKey: native)
+      }
       showing.windows = liveWindows.compactMap(\.nativeId)
       shown = showing
     }
@@ -546,6 +581,11 @@ final class Special: Part {
     var steps = Steps(waited: waited)
     reconcileFollowUp?.cancel()
     reconcileFollowUp = nil
+    for native in showing.windows {
+      if let frame = Self.currentFrame(of: native) {
+        savedFrames[native] = frame
+      }
+    }
     shown = nil
     dim.hide()
     dimScreenFrame = nil
@@ -603,6 +643,7 @@ final class Special: Part {
             commands.append(Self.focus(nextWindow.id))
           }
           try await aeroSpace.run(all: commands)
+          savedFrames.removeValue(forKey: focusedNative)
           showing.windows = remaining
           shown = showing.windows.isEmpty ? nil : showing
           if shown == nil {
@@ -664,14 +705,43 @@ final class Special: Part {
     }
   }
 
-  /// Gives `windows` their frames on `screen`, the first as the `from`th
-  private func place(_ windows: [ListedWindow], from first: Int = 0, on screen: NSScreen?) async {
+  /// Gives `windows` their frames on `screen`, the first as the `from`th. When `preserveSaved` is
+  /// true, any window previously dragged/resized by the user keeps its saved frame (clamped to
+  /// `screen`'s visible area) instead of snapping back to center.
+  private func place(
+    _ windows: [ListedWindow], from first: Int = 0, on screen: NSScreen?,
+    preserveSaved: Bool = false
+  ) async {
     guard let screen else { return }
     let visible = Self.windowServerRect(screen.visibleFrame)
-    let frames = windows.enumerated().map { offset, window in
-      (window, SpecialWorkspace.frame(index: first + offset, in: visible))
+    let frames = windows.enumerated().map { offset, window -> (ListedWindow, CGRect) in
+      if preserveSaved, let native = window.nativeId, let saved = savedFrames[native] {
+        return (window, Self.clamp(saved, inside: visible))
+      }
+      return (window, SpecialWorkspace.frame(index: first + offset, in: visible))
     }
     await Self.setFrames(frames)
+  }
+
+  /// Current window-server frame of `window`, if on-screen.
+  private static func currentFrame(of window: CGWindowID) -> CGRect? {
+    guard
+      let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]],
+      let first = info.first,
+      let bounds = first[kCGWindowBounds as String] as? NSDictionary,
+      let rect = CGRect(dictionaryRepresentation: bounds),
+      rect.width > 50, rect.height > 50
+    else { return nil }
+    return rect
+  }
+
+  /// Clamps `frame` so it stays comfortably inside `visible` (in window-server coordinates).
+  private static func clamp(_ frame: CGRect, inside visible: CGRect) -> CGRect {
+    let width = min(frame.width, visible.width)
+    let height = min(frame.height, visible.height)
+    let x = min(max(frame.minX, visible.minX), max(visible.minX, visible.maxX - width))
+    let y = min(max(frame.minY, visible.minY), max(visible.minY, visible.maxY - height))
+    return CGRect(x: x, y: y, width: width, height: height)
   }
 
   /// Off the main thread: each frame is a call into the window's app
