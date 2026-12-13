@@ -133,14 +133,15 @@ final class Dwindle: Part {
     }
     switch DwindleNesting(of: window, among: windows, existing: existing) {
     case .join(let nativeId, let direction):
-      // Shown in its first tile as soon as it is there; the join then glides it on. Joined before
-      // it got there, it shows where the join put it.
+      // Keep the window held in `place()` until its real window-server frame reaches AeroSpace's
+      // tile (both before and after `join-with`) so a slow app opening on another monitor (e.g.
+      // Yab opening on ws 6 while ws 1 is focused) never leaks visibly on the wrong monitor.
       place(nativeId)
       let joining = ContinuousClock.now
       await run(
         [["join-with", "--window-id", String(window), direction.rawValue]] + focus, for: window)
       log.notice("window \(window) joined in \(joining.duration(to: .now), privacy: .public)")
-      show(nativeId, true)
+      place(nativeId)
       scheduleRefit(window)
     case .leave(let nativeId, let fade):
       // Tiled windows (`fade == true`) wait in `place()` until their real window-server frame
@@ -159,26 +160,28 @@ final class Dwindle: Part {
     }
   }
 
-  /// Re-checks a newly tiled window 350 ms later and re-applies AeroSpace's assigned tile frame
-  /// if the app (e.g. Yab/Chromium crossing monitors) clamped or dropped the initial `AXSize`
-  /// and overlapped its neighbour.
+  /// Re-checks a newly tiled window after 400 ms (and retries once at 900 ms if still drifted or
+  /// the app's AX thread timed out) and re-applies AeroSpace's assigned tile frame so a slow app
+  /// crossing monitors never overlaps its neighbours.
   private func scheduleRefit(_ window: UInt32) {
     Task { [self] in
-      try? await Task.sleep(for: .milliseconds(350))
-      guard let listed = try? await aeroSpace.snapshot(fresh: true).windows.first(where: {
-        $0.id == window
-      }),
-        !listed.isFloating, !listed.isFullscreen, listed.isWorkspaceVisible,
-        let native = listed.nativeId,
-        let step = listed.treePath.last, step.layout == "window",
-        let actual = Self.frame(of: native)
-      else { return }
-      let tile = step.rect
-      guard
-        abs(actual.minX - tile.minX) > 4 || abs(actual.minY - tile.minY) > 4
+      for delay in [400, 500] {
+        try? await Task.sleep(for: .milliseconds(delay))
+        guard let listed = try? await aeroSpace.snapshot(fresh: true).windows.first(where: {
+          $0.id == window
+        }),
+          !listed.isFloating, !listed.isFullscreen, listed.isWorkspaceVisible,
+          let native = listed.nativeId,
+          let step = listed.treePath.last, step.layout == "window",
+          let actual = Self.frame(of: native)
+        else { return }
+        let tile = step.rect
+        let drifted =
+          abs(actual.minX - tile.minX) > 4 || abs(actual.minY - tile.minY) > 4
           || abs(actual.width - tile.width) > 4 || abs(actual.height - tile.height) > 4
-      else { return }
-      await Self.applyFrame(tile, to: native, pid: listed.pid)
+        if !drifted { return }
+        _ = await Self.applyFrame(tile, to: native, pid: listed.pid)
+      }
     }
   }
 
@@ -193,10 +196,11 @@ final class Dwindle: Part {
 
   @concurrent
   private nonisolated static func applyFrame(_ frame: CGRect, to window: CGWindowID, pid: pid_t)
-    async
+    async -> Bool
   {
-    guard let element = WindowElement.of(window, pid: pid, timeout: 0.5) else { return }
+    guard let element = WindowElement.of(window, pid: pid, timeout: 1.0) else { return false }
     WindowElement.setFrame(element, frame)
+    return true
   }
 
   /// Runs `commands` about the new window `window` in one step, logging a failure

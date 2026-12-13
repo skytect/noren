@@ -124,7 +124,7 @@ index d8781a8..d9e8e90 100644
                  ]
                  let job = RunLoopJob(.cancellable)
                  let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)) ?? []
-@@ -133,12 +136,24 @@ final class MacApp: AbstractApp {
+@@ -133,12 +136,29 @@ final class MacApp: AbstractApp {
      }
  
      // todo merge together with detectNewWindows
@@ -134,7 +134,12 @@ index d8781a8..d9e8e90 100644
 +            if let told = lastToldFocusedNativeWindowId,
 +               let window = Window.get(byNativeId: told, pid: pid),
 +               window.nodeWorkspace?.isVisible != false {
-+                return window
++                let visibleOfApp = Workspace.all.filter(\.isVisible)
++                    .flatMap(\.allLeafWindowsRecursive)
++                    .filter { $0.app.pid == pid }
++                if visibleOfApp.count <= 1 {
++                    return window
++                }
 +            }
 +            if let pending = MacApp.pendingNativeFocus, pending.pid == pid, ContinuousClock.now < pending.deadline,
 +               let window = Window.get(byId: pending.windowId) {
@@ -343,7 +348,30 @@ index a28d74d..c8ee40b 100644
                  // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
                  // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
                  let onePixelOffset = macApp.appId == .zoom ? .zero : Point(x: 1, y: -1)
-@@ -219,8 +239,8 @@ final class MacWindow: Window {
+@@ -179,4 +199,21 @@ final class MacWindow: Window {
+-        guard let prevUnhiddenProportionalPositionInsideWorkspaceRect else { return }
++        guard let prevUnhiddenProportionalPositionInsideWorkspaceRect else {
++            // noren: if a floating window on a visible workspace got stranded at a hide corner
++            // (e.g. rapid workspace switches cancelling an earlier hide/unhide race), rescue it
++            // back inside its monitor's visible area immediately using its WindowServer frame.
++            if isFloating, let nodeWorkspace,
++               let frame = macApp.windowServerFrame(windowId),
++               let monitor = nodeWorkspace.nodeMonitorInfo
++            {
++                let center = Point(x: frame.midX, y: frame.midY)
++                if !monitor.rect.contains(center) {
++                    let area = monitor.visibleRectPaddedByOuterGaps
++                    let x = (area.minX + max(0, (area.width - frame.width) / 2)).coerce(in: area.minX ... max(area.minX, area.maxX - frame.width))
++                    let y = (area.minY + max(0, (area.height - frame.height) / 2)).coerce(in: area.minY ... max(area.minY, area.maxY - frame.height))
++                    setAxFrame(Point(x: x, y: y), nil)
++                }
++            }
++            return
++        }
+         guard let nodeWorkspace else { return } // hiding only makes sense for workspace windows
+         guard let parent else { return }
+         NorenGlide.enters(self)
+@@ -219,8 +255,8 @@ final class MacWindow: Window {
      }
  
      @MainActor override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {

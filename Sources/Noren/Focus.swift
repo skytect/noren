@@ -39,6 +39,8 @@ final class Focus: Part {
   private var lastAeroSpaceFocusAt = Date.distantPast
   /// Whether the latest `read()` returned `.unknown` (e.g. macOS hadn't activated the new app yet)
   private var needsConfirm = false
+  /// Follow-up read when `needsConfirm` is armed so focus & border always converge after slow app activation
+  private var confirmTask: Task<Void, Never>?
   /// AeroSpace's windows by window server id and by AeroSpace id, from the snapshot read again
   /// after each of its events that may open one or change whether one fills its monitor: a click's
   /// or focus-changed event's window is judged by it at once, not after asking AeroSpace, which is
@@ -229,14 +231,30 @@ final class Focus: Part {
     switch reading {
     case .focused(let window):
       needsConfirm = false
+      confirmTask?.cancel()
+      confirmTask = nil
       told = number
       tell(window)
     case .unmarked:
       needsConfirm = false
+      confirmTask?.cancel()
+      confirmTask = nil
       told = number
       tell(nil)
     case .unknown:
       needsConfirm = true
+      scheduleConfirm()
+    }
+  }
+
+  /// Retries `read()` shortly after `.unknown` (e.g. macOS hadn't finished activating the newly
+  /// focused app yet) so the border never stays missing or stranded on the old monitor.
+  private func scheduleConfirm() {
+    confirmTask?.cancel()
+    confirmTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(120))
+      guard !Task.isCancelled, let self, self.needsConfirm else { return }
+      self.read()
     }
   }
 
@@ -250,12 +268,17 @@ final class Focus: Part {
   }
 
   /// `pid`'s topmost visible window on screen at the normal level, skipping windows AeroSpace
-  /// parked in a screen corner on an inactive workspace.
+  /// parked in a screen corner on an inactive workspace. When a click is pending for `pid`, prefer
+  /// windows at the clicked window's sublevel so a floating window on another monitor does not
+  /// beat a clicked tiled window.
   private func topWindow(of pid: pid_t) -> CGWindowID? {
     guard
       let windows = CGWindowListCopyWindowInfo(
         [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     else { return nil }
+    let preferredBelow: Bool? =
+      clicked.isPending ? asked.flatMap { SkyLight.shared?.isBelow($0) } : nil
+    var fallback: CGWindowID?
     for info in windows {
       guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
         info[kCGWindowLayer as String] as? Int == 0,
@@ -266,9 +289,14 @@ final class Focus: Part {
       {
         continue
       }
+      if let preferredBelow, let skyLight = SkyLight.shared, skyLight.isBelow(id) != preferredBelow
+      {
+        if fallback == nil { fallback = id }
+        continue
+      }
       return id
     }
-    return nil
+    return fallback
   }
 
   /// Whether at least half of `frame` (in Quartz display coordinates) lies on active displays,

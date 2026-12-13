@@ -167,9 +167,9 @@ final class Border: Part {
       if state.focusedWorkspaceChanged(
         workspace: workspace, glides: glides, settle: Self.settle, now: now)
       {
-        // Defer `ring.leave()` by 10 ms so a paired `.focusedMonitorChanged` on a cross-monitor
+        // Defer `ring.leave()` by 25 ms so a paired `.focusedMonitorChanged` on a cross-monitor
         // switch cancels it before the ring ever flashes away.
-        leaveCheck = Self.timer(leaveCheck, after: 0.01) { [unowned self] in
+        leaveCheck = Self.timer(leaveCheck, after: 0.025) { [unowned self] in
           leaveCheck = nil
           if state.isAway {
             ring.leave()
@@ -436,6 +436,8 @@ private final class Ring {
   private var shownBelow: Bool?
   /// Clear, out of the way of its window moving
   private(set) var isAway = false
+  /// True while a fade-in `NSAnimationContext` is in flight
+  private var isFading = false
   /// Whether the ring window is ordered on screen
   var isVisible: Bool { window.isVisible }
 
@@ -493,9 +495,10 @@ private final class Ring {
     let screen =
       frame.indexOfLargestOverlap(in: screens.map(\.frame)).map { screens[$0].frame } ?? frame
     let screenChanged = screen != window.frame
-    // Order out before changing level or moving to another screen so the old border geometry never
-    // flashes for a frame on the wrong screen or at the wrong sublevel.
-    if wasVisible && (levelChanged || screenChanged) {
+    // Only order out on a window-level change (macOS requires re-ordering for level changes).
+    // On screen changes, move + re-lay out atomically inside CATransaction without ordering out
+    // so cross-monitor focus switches never drop the border window off screen.
+    if wasVisible && levelChanged {
       window.orderOut(nil)
     }
     if levelChanged {
@@ -503,6 +506,7 @@ private final class Ring {
     }
     if screenChanged {
       window.setFrame(screen, display: false)
+      updateScale()
     }
     if frame != shownFrame || corners != shownCorners || window.frame.origin != shownWindowOrigin {
       shownFrame = frame
@@ -511,11 +515,11 @@ private final class Ring {
       layOut(frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY), corners)
     }
     let fadingIn = isAway
-    let needsOrder = !wasVisible || levelChanged || screenChanged || fadingIn
+    let needsOrder = !wasVisible || levelChanged || fadingIn
     if fadingIn {
       isAway = false
       setAlphaImmediate(0)
-    } else if window.alphaValue != 1 {
+    } else if window.alphaValue != 1 || isFading {
       setAlphaImmediate(1)
     }
     if needsOrder {
@@ -527,11 +531,14 @@ private final class Ring {
         below ? Self.subLevelBelow : 0, of: CGWindowID(window.windowNumber))
     }
     if fadingIn {
-      NSAnimationContext.runAnimationGroup { context in
+      isFading = true
+      NSAnimationContext.runAnimationGroup({ context in
         context.duration = Self.fadeIn
         context.timingFunction = Self.easeOut
         window.animator().alphaValue = 1
-      }
+      }, completionHandler: { [weak self] in
+        MainActor.assumeIsolated { self?.isFading = false }
+      })
     }
     return screenChanged
   }
@@ -560,11 +567,25 @@ private final class Ring {
     shownWindowOrigin = nil
   }
 
-  /// Sets `window.alphaValue` immediately while cancelling any in-flight `animator()` fade.
+  /// Keeps manually created CALayers crisp when moving between 1x external and 2x Retina displays.
+  private func updateScale() {
+    let scale = window.backingScaleFactor
+    gradient.contentsScale = scale
+    gradient.mask?.contentsScale = scale
+    for (piece, ring) in zip(pieces, rings) {
+      piece.contentsScale = scale
+      ring.contentsScale = scale
+    }
+  }
+
+  /// Sets `window.alphaValue` immediately, cancelling any in-flight `animator()` fade.
   private func setAlphaImmediate(_ alpha: CGFloat) {
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0
-      window.animator().alphaValue = alpha
+    if isFading {
+      isFading = false
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0
+        window.animator().alphaValue = alpha
+      }
     }
     window.alphaValue = alpha
   }

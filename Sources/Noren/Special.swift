@@ -532,6 +532,9 @@ final class Special: Part {
       if let display {
         dim.show(on: display)
         dimScreenFrame = display.frame
+        if !liveWindows.isEmpty {
+          await place(liveWindows, on: display)
+        }
       }
       relayer()
       return
@@ -723,16 +726,33 @@ final class Special: Part {
     await Self.setFrames(frames)
   }
 
-  /// Current window-server frame of `window`, if on-screen.
+  /// Current window-server frame of `window`, if mostly on-screen (skips corner-parked windows so
+  /// a workspace switch never overwrites `savedFrames` with AeroSpace's hide corner).
   private static func currentFrame(of window: CGWindowID) -> CGRect? {
     guard
       let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]],
       let first = info.first,
       let bounds = first[kCGWindowBounds as String] as? NSDictionary,
       let rect = CGRect(dictionaryRepresentation: bounds),
-      rect.width > 50, rect.height > 50
+      rect.width > 50, rect.height > 50, Self.isMostlyOnScreen(rect)
     else { return nil }
     return rect
+  }
+
+  private static func isMostlyOnScreen(_ frame: CGRect) -> Bool {
+    let area = frame.width * frame.height
+    guard area > 0 else { return false }
+    var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(UInt32(displays.count), &displays, &count) == .success else {
+      return true
+    }
+    var shown: CGFloat = 0
+    for display in displays.prefix(Int(count)) {
+      let overlap = frame.intersection(CGDisplayBounds(display))
+      if !overlap.isNull { shown += overlap.width * overlap.height }
+    }
+    return shown >= area / 2
   }
 
   /// Clamps `frame` so it stays comfortably inside `visible` (in window-server coordinates).

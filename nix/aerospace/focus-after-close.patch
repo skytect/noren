@@ -2,7 +2,7 @@ diff --git a/Sources/AppBundle/focusCache.swift b/Sources/AppBundle/focusCache.s
 index 00b81b8..9897d18 100644
 --- a/Sources/AppBundle/focusCache.swift
 +++ b/Sources/AppBundle/focusCache.swift
-@@ -1,17 +1,111 @@
+@@ -1,17 +1,112 @@
  import Common
  
  @MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
@@ -64,6 +64,7 @@ index 00b81b8..9897d18 100644
 +        ) {
 +            isNativeFocusPickedByMacos = true
 +        } else {
++            MacApp.cancelPendingNativeFocus()
 +            _ = nativeFocused?.focusWindow()
 +            isNativeFocusPickedByMacos = false
 +        }

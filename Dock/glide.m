@@ -1304,7 +1304,7 @@ BOOL NORGlidePlaced(uint32_t window) {
   CGRect frame;
   if (!target || gGetBounds(gConnection, window, &frame) != kCGErrorSuccess) return NO;
   CGRect to = target.rectValue;
-  return fabs(frame.origin.x - to.origin.x) <= 1 && fabs(frame.origin.y - to.origin.y) <= 1 &&
+  return fabs(frame.origin.x - to.origin.x) <= 4 && fabs(frame.origin.y - to.origin.y) <= 4 &&
          OnScreen(frame);
 }
 

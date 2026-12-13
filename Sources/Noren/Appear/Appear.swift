@@ -153,7 +153,9 @@ final class Appear: Part {
     unchecked.remove(window)
     send(.place, window)
     uncovered(window, fade: false)
-    if held[window] != nil { hold(window, for: .seconds(NOR_FADE)) }
+    // Keep the border holding off until NOR_HOLD_LIMIT (or until the window actually lands) so a
+    // slow cross-monitor app doesn't get a border drawn on the wrong screen after 100 ms.
+    if held[window] != nil { hold(window, for: .seconds(NOR_HOLD_LIMIT)) }
   }
 
   /// Whether `window` is held hidden or still fading in, as far as noren knows.
@@ -310,7 +312,7 @@ final class Appear: Part {
           contentFilter: filter, configuration: configuration)
       } catch {
         log.error("could not capture the screen to cover it: \(error, privacy: .public)")
-        covered.remove(window)
+        if generation == coverGeneration { covered.removeAll() } else { covered.remove(window) }
         return
       }
       // Its windows were shown before the capture came back
