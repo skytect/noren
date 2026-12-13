@@ -141,12 +141,62 @@ final class Dwindle: Part {
         [["join-with", "--window-id", String(window), direction.rawValue]] + focus, for: window)
       log.notice("window \(window) joined in \(joining.duration(to: .now), privacy: .public)")
       show(nativeId, true)
+      scheduleRefit(window)
     case .leave(let nativeId, let fade):
-      show(nativeId, fade)
-      await run(focus, for: window)
+      // Tiled windows (`fade == true`) wait in `place()` until their real window-server frame
+      // reaches AeroSpace's tile so an app that opens on another monitor (e.g. Yab opening on
+      // ws 6 while ws 1 is focused) never flashes on the wrong workspace first.
+      if fade {
+        place(nativeId)
+        await run(focus, for: window)
+        scheduleRefit(window)
+      } else {
+        show(nativeId, false)
+        await run(focus, for: window)
+      }
     case .gone:
       break
     }
+  }
+
+  /// Re-checks a newly tiled window 350 ms later and re-applies AeroSpace's assigned tile frame
+  /// if the app (e.g. Yab/Chromium crossing monitors) clamped or dropped the initial `AXSize`
+  /// and overlapped its neighbour.
+  private func scheduleRefit(_ window: UInt32) {
+    Task { [self] in
+      try? await Task.sleep(for: .milliseconds(350))
+      guard let listed = try? await aeroSpace.snapshot(fresh: true).windows.first(where: {
+        $0.id == window
+      }),
+        !listed.isFloating, !listed.isFullscreen, listed.isWorkspaceVisible,
+        let native = listed.nativeId,
+        let step = listed.treePath.last, step.layout == "window",
+        let actual = Self.frame(of: native)
+      else { return }
+      let tile = step.rect
+      guard
+        abs(actual.minX - tile.minX) > 4 || abs(actual.minY - tile.minY) > 4
+          || abs(actual.width - tile.width) > 4 || abs(actual.height - tile.height) > 4
+      else { return }
+      await Self.applyFrame(tile, to: native, pid: listed.pid)
+    }
+  }
+
+  private static func frame(of window: CGWindowID) -> CGRect? {
+    guard
+      let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]],
+      let first = info.first,
+      let bounds = first[kCGWindowBounds as String] as? NSDictionary
+    else { return nil }
+    return CGRect(dictionaryRepresentation: bounds)
+  }
+
+  @concurrent
+  private nonisolated static func applyFrame(_ frame: CGRect, to window: CGWindowID, pid: pid_t)
+    async
+  {
+    guard let element = WindowElement.of(window, pid: pid, timeout: 0.5) else { return }
+    WindowElement.setFrame(element, frame)
   }
 
   /// Runs `commands` about the new window `window` in one step, logging a failure
