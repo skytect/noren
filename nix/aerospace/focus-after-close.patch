@@ -2,7 +2,7 @@ diff --git a/Sources/AppBundle/focusCache.swift b/Sources/AppBundle/focusCache.s
 index 00b81b8..9897d18 100644
 --- a/Sources/AppBundle/focusCache.swift
 +++ b/Sources/AppBundle/focusCache.swift
-@@ -1,17 +1,99 @@
+@@ -1,17 +1,111 @@
  import Common
  
  @MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
@@ -42,9 +42,21 @@ index 00b81b8..9897d18 100644
 +        // corner-parked window on another workspace or `special` during a workspace switch)
 +        let sameAppHidden = nativeFocused?.nodeWorkspace?.isVisible == false
 +            && nativeFocused?.app.pid == globalFocus.windowOrNil?.app.pid
++        // Clicking a visible window of an app (e.g. Yab on ws 6) activates the app before its new
++        // AXFocusedWindowChanged arrives; macOS can transiently report a corner-parked window of
++        // that app on a hidden workspace (e.g. ws 3). Never hijack another monitor onto that
++        // hidden workspace while the app already has a visible window on screen.
++        let hiddenWhileAppVisible = nativeFocused?.nodeWorkspace?.isVisible == false
++            && nativeFocused.map { nf in
++                Workspace.all.contains { ws in
++                    ws.isVisible && ws.allLeafWindowsRecursive.contains { $0.app.pid == nf.app.pid }
++                }
++            } == true
 +        // The previous key window is asked about only when it matters, as its app may be slow to answer
 +        if keyWorkspace != focusedWorkspace, sameAppHidden {
 +            isNativeFocusPickedByMacos = true
++        } else if keyWorkspace != focusedWorkspace, hiddenWhileAppVisible {
++            return
 +        } else if keyWorkspace != focusedWorkspace, norenIsKeyWindowPickedByMacos(
 +            previous: try await previousKeyWindow(lastKnownNativeFocusedWindowId, cm),
 +            keyWorkspace: keyWorkspace,
