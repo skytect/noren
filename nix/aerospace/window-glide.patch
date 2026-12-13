@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000..a9a1c63
 --- /dev/null
 +++ b/Sources/AppBundle/layout/norenGlide.swift
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,186 @@
 +import AppKit
 +import Common
 +
@@ -80,10 +80,18 @@ index 0000000..a9a1c63
 +    private static func cancelLayout() {
 +        layouts -= 1
 +        if layouts > 0 { return }
++        // Floating windows' `unhideFromCorner()` already cleared
++        // `prevUnhiddenProportionalPositionInsideWorkspaceRect = nil` before queuing their frame
++        // here; apply those frames even on cancellation so a cancelled layout can never strand a
++        // floating window at the hide corner.
++        let unhidden = frames.filter { $0.kind == .enter && $0.topLeft != nil }
 +        frames = []
 +        leaving = []
 +        entering = []
 +        hadCancelledLayout = true
++        for frame in unhidden {
++            frame.window.setAxFrame(frame.topLeft, frame.size)
++        }
 +    }
 +
 +    private static func endLayout() {
