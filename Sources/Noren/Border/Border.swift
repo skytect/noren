@@ -82,6 +82,12 @@ final class Border: Part {
   private var draggedUntil = Date.distantPast
   /// True while Drag has an active window drag or gap resize in progress
   private var dragActive = false
+  /// When focus last moved to a different window, so a slight post-focus nudge (e.g. accordion
+  /// padding or app clamp) updates the ring in-place instead of flashing it away for `settle`
+  private var lastRetargetAt = Date.distantPast
+  /// Short deferral before ordering the ring out on `.focusedWorkspaceChanged` so a paired
+  /// `.focusedMonitorChanged` (1–3 ms later on cross-monitor switches) cancels it with zero blink
+  private var leaveCheck: Timer?
 
   /// `isHeld` tells whether the Dock payload holds a new window hidden, or it is still fading in.
   init(
@@ -149,6 +155,8 @@ final class Border: Part {
     switch event {
     case .focusedMonitorChanged(let workspace, _):
       if state.focusedMonitorChanged(workspace: workspace, now: now) {
+        leaveCheck?.invalidate()
+        leaveCheck = nil
         settleCheck?.invalidate()
         settleCheck = nil
         wake()
@@ -159,9 +167,18 @@ final class Border: Part {
       if state.focusedWorkspaceChanged(
         workspace: workspace, glides: glides, settle: Self.settle, now: now)
       {
-        ring.leave()
-        wake()
+        // Defer `ring.leave()` by 10 ms so a paired `.focusedMonitorChanged` on a cross-monitor
+        // switch cancels it before the ring ever flashes away.
+        leaveCheck = Self.timer(leaveCheck, after: 0.01) { [unowned self] in
+          leaveCheck = nil
+          if state.isAway {
+            ring.leave()
+            wake()
+          }
+        }
       } else {
+        leaveCheck?.invalidate()
+        leaveCheck = nil
         settleCheck?.invalidate()
         settleCheck = nil
         wake()
@@ -218,6 +235,7 @@ final class Border: Part {
       target = window
       WindowEvents.pinned = window
       lastFrame = nil
+      lastRetargetAt = Date()
       cornersCheck?.invalidate()
       cornersCheck = nil
       state.retargetChanged()
@@ -275,11 +293,15 @@ final class Border: Part {
     let byPointer =
       dragActive || NSEvent.pressedMouseButtons != 0
       || CGEventSource.buttonState(.hidSystemState, button: .left) || draggedUntil > now
+    let justRetargeted = now.timeIntervalSince(lastRetargetAt) < 0.2
     switch state.evaluate(
       hasTarget: hasTarget, onScreen: onScreen, moved: moved, byPointer: byPointer,
-      glides: glides && allowGlide, settle: Self.settle, now: now.timeIntervalSinceReferenceDate)
+      glides: glides && allowGlide && !justRetargeted, settle: Self.settle,
+      now: now.timeIntervalSinceReferenceDate)
     {
     case .hide:
+      leaveCheck?.invalidate()
+      leaveCheck = nil
       settleCheck?.invalidate()
       settleCheck = nil
       cornersCheck?.invalidate()
@@ -290,6 +312,8 @@ final class Border: Part {
       // (`settleCheck`/`cornersCheck`) cannot leave `pacing` wedged.
       stopFrames()
     case .waitForWindow(let retry):
+      leaveCheck?.invalidate()
+      leaveCheck = nil
       cornersCheck?.invalidate()
       cornersCheck = nil
       stopFrames()
@@ -301,9 +325,11 @@ final class Border: Part {
       cornersCheck?.invalidate()
       cornersCheck = nil
       stopFrames()
-      ring.leave()
+      if leaveCheck == nil { ring.leave() }
       settleCheck = Self.timer(settleCheck, after: retry) { [unowned self] in fit() }
     case .show(let cancelLeave):
+      leaveCheck?.invalidate()
+      leaveCheck = nil
       guard let target, let frame else { return }
       if cancelLeave { ring.cancelLeave() }
       let wasAway = ring.isAway
@@ -461,16 +487,20 @@ private final class Ring {
   /// back in if it is away. Returns whether the ring window moved to a different screen frame.
   @discardableResult
   func show(frame: CGRect, corners: WindowCorners, below: Bool) -> Bool {
-    let ordered = !window.isVisible
+    let wasVisible = window.isVisible
     let levelChanged = below != shownBelow
-    if levelChanged {
-      if !ordered { window.orderOut(nil) }
-      window.level = below ? .normal : Self.level
-    }
     let screens = NSScreen.screens
     let screen =
       frame.indexOfLargestOverlap(in: screens.map(\.frame)).map { screens[$0].frame } ?? frame
     let screenChanged = screen != window.frame
+    // Order out before changing level or moving to another screen so the old border geometry never
+    // flashes for a frame on the wrong screen or at the wrong sublevel.
+    if wasVisible && (levelChanged || screenChanged) {
+      window.orderOut(nil)
+    }
+    if levelChanged {
+      window.level = below ? .normal : Self.level
+    }
     if screenChanged {
       window.setFrame(screen, display: false)
     }
@@ -481,15 +511,18 @@ private final class Ring {
       layOut(frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY), corners)
     }
     let fadingIn = isAway
+    let needsOrder = !wasVisible || levelChanged || screenChanged || fadingIn
     if fadingIn {
       isAway = false
-      window.alphaValue = 0
+      setAlphaImmediate(0)
     } else if window.alphaValue != 1 {
-      window.alphaValue = 1
+      setAlphaImmediate(1)
     }
-    if ordered || levelChanged || fadingIn {
-      window.orderFrontRegardless()
+    if needsOrder {
       shownBelow = below
+      SkyLight.shared?.setSubLevel(
+        below ? Self.subLevelBelow : 0, of: CGWindowID(window.windowNumber))
+      window.orderFrontRegardless()
       SkyLight.shared?.setSubLevel(
         below ? Self.subLevelBelow : 0, of: CGWindowID(window.windowNumber))
     }
@@ -509,28 +542,39 @@ private final class Ring {
     guard !isAway else { return }
     isAway = true
     window.orderOut(nil)
-    window.alphaValue = 0
+    setAlphaImmediate(0)
   }
 
   /// Restores the ring at once without fading: the workspace change was a monitor focus switch
   func cancelLeave() {
     guard isAway else { return }
     isAway = false
-    window.alphaValue = 1
+    setAlphaImmediate(1)
   }
 
   func hide() {
     isAway = false
     window.orderOut(nil)
-    window.alphaValue = 1
+    setAlphaImmediate(1)
     shownFrame = .zero
     shownWindowOrigin = nil
+  }
+
+  /// Sets `window.alphaValue` immediately while cancelling any in-flight `animator()` fade.
+  private func setAlphaImmediate(_ alpha: CGFloat) {
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      window.animator().alphaValue = alpha
+    }
+    window.alphaValue = alpha
   }
 
   /// Lays the four pieces over `ring`, the window's frame in the ring window's content (origin at
   /// its bottom-left), each ring with its corner's radius.
   private func layOut(_ ring: CGRect, _ corners: WindowCorners) {
     let bounds = CGRect(origin: .zero, size: ring.size)
+    let midX = floor(bounds.width / 2)
+    let midY = floor(bounds.height / 2)
     let radii = [corners.topLeft, corners.topRight, corners.bottomLeft, corners.bottomRight]
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -540,13 +584,16 @@ private final class Ring {
       let right = index % 2 == 1
       let top = index < 2
       let quarter = CGRect(
-        x: right ? bounds.width / 2 : 0, y: top ? bounds.height / 2 : 0, width: bounds.width / 2,
-        height: bounds.height / 2)
+        x: right ? midX : 0,
+        y: top ? midY : 0,
+        width: right ? bounds.width - midX : midX,
+        height: top ? bounds.height - midY : midY)
       piece.frame = quarter
       ring.frame = bounds.offsetBy(dx: -quarter.minX, dy: -quarter.minY)
       ring.cornerRadius = radii[index]
     }
     CATransaction.commit()
+    CATransaction.flush()
   }
 }
 
