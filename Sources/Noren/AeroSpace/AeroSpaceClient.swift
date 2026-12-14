@@ -192,15 +192,31 @@ final class AeroSpaceClient {
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  /// The answer frame to the aerospace command `args`.
+  /// The answer frame to the aerospace command `args`. Bounds the whole round-trip so a wedged
+  /// AeroSpace server cannot hang Noren indefinitely; triggers a bundled-agent restart on timeout.
   @concurrent
   private nonisolated static func answerFrame(_ args: [String]) async throws(AeroSpaceError)
     -> Data
   {
-    let socket = try await AeroSpaceSocket.open()
-    defer { socket.close() }
-    try await socket.send(try request(args))
-    return try await AeroSpaceFrames(socket).next()
+    let timedOut = OSAllocatedUnfairLock(initialState: false)
+    let markTimedOut: @Sendable () -> Void = { timedOut.withLock { $0 = true } }
+    do throws(AeroSpaceError) {
+      let socket = try await AeroSpaceSocket.open(timeout: .seconds(5), onTimeout: markTimedOut)
+      let timer = AeroSpaceSocket.scheduleTimeout(
+        .seconds(10), on: socket, onTimeout: markTimedOut)
+      defer {
+        timer.cancel()
+        socket.close()
+      }
+      try await socket.send(try request(args))
+      return try await AeroSpaceFrames(socket).next()
+    } catch {
+      if timedOut.withLock({ $0 }) {
+        Task.detached { await BundledAeroSpace.restartIfWedged() }
+        throw .unreachable("AeroSpace did not respond in time")
+      }
+      throw error
+    }
   }
 
   // MARK: Events
@@ -225,7 +241,9 @@ final class AeroSpaceClient {
     while !Task.isCancelled {
       var delay = reconnectDelay
       do {
-        let socket = try await AeroSpaceSocket.open()
+        let socket = try await AeroSpaceSocket.open(timeout: .seconds(5)) {
+          Task.detached { await BundledAeroSpace.restartIfWedged() }
+        }
         defer { socket.close() }
         try await socket.send(
           try Self.request(["subscribe", "--no-send-initial"] + AeroSpaceEvent.subscriptionNames))

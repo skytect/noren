@@ -18,8 +18,12 @@ nonisolated final class AeroSpaceSocket: Sendable {
   }
 
   /// A connection to AeroSpace that has agreed on the protocol version.
-  static func open() async throws(AeroSpaceError) -> AeroSpaceSocket {
+  static func open(
+    timeout: Duration? = .seconds(5), onTimeout: @Sendable @escaping () -> Void = {}
+  ) async throws(AeroSpaceError) -> AeroSpaceSocket {
     let socket = AeroSpaceSocket(connection: NWConnection(to: .unix(path: path), using: .tcp))
+    let timer = timeout.map { scheduleTimeout($0, on: socket, onTimeout: onTimeout) }
+    defer { timer?.cancel() }
     do {
       try await socket.start()
     } catch {
@@ -43,6 +47,21 @@ nonisolated final class AeroSpaceSocket: Sendable {
       socket.close()
       throw error
     }
+  }
+
+  /// Cancels `socket` after `timeout` if the returned work item is not cancelled first.
+  static func scheduleTimeout(
+    _ timeout: Duration, on socket: AeroSpaceSocket,
+    onTimeout: @Sendable @escaping () -> Void = {}
+  ) -> DispatchWorkItem {
+    let item = DispatchWorkItem {
+      onTimeout()
+      socket.close()
+    }
+    let comps = timeout.components
+    let nanos = comps.seconds * 1_000_000_000 + comps.attoseconds / 1_000_000_000
+    Self.queue.asyncAfter(deadline: .now() + .nanoseconds(Int(nanos)), execute: item)
+    return item
   }
 
   func send(_ data: Data) async throws(AeroSpaceError) {
@@ -89,6 +108,9 @@ nonisolated final class AeroSpaceSocket: Sendable {
           connection.stateUpdateHandler = nil
           connection.cancel()
           continuation.resume(throwing: error)
+        case .cancelled:
+          connection.stateUpdateHandler = nil
+          continuation.resume(throwing: NWError.posix(.ECANCELED))
         default:
           break
         }

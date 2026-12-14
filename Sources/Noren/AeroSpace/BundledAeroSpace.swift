@@ -15,8 +15,8 @@ import ServiceManagement
 import os
 
 final class BundledAeroSpace: Part {
-  static let label = "local.noren.aerospace"
-  private static let bundleId = "bobko.aerospace"
+  nonisolated static let label = "local.noren.aerospace"
+  private nonisolated static let bundleId = "bobko.aerospace"
 
   private let log = Logger(subsystem: "local.noren", category: "aerospace")
   /// The bundled app and command
@@ -81,27 +81,56 @@ final class BundledAeroSpace: Part {
     }
   }
 
+  private nonisolated static let lastWatchdogRestart = OSAllocatedUnfairLock<
+    ContinuousClock.Instant?
+  >(initialState: nil)
+  private nonisolated static let watchdogLog = Logger(
+    subsystem: "local.noren", category: "aerospace")
+
+  /// Restarts the bundled AeroSpace agent if it is alive yet stopped answering IPC, rate-limited so
+  /// concurrent timed-out requests only trigger one kickstart.
+  @concurrent
+  nonisolated static func restartIfWedged() async {
+    let app = Bundle.main.bundleURL.appending(path: "Contents/Helpers/AeroSpace.app")
+    guard FileManager.default.fileExists(atPath: app.path) else { return }
+    guard !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty else {
+      return
+    }
+    let shouldRestart = lastWatchdogRestart.withLock { last -> Bool in
+      let now = ContinuousClock.now
+      if let last, now - last < .seconds(15) { return false }
+      last = now
+      return true
+    }
+    guard shouldRestart else { return }
+    let target = "gui/\(getuid())/\(label)"
+    watchdogLog.error("AeroSpace stopped answering IPC; restarting \(target, privacy: .public)")
+    _ = await run("/bin/launchctl", ["kickstart", "-k", target], timeout: .seconds(5))
+  }
+
   /// Restarts the agent's AeroSpace if it is another build than the bundled one
   private func restartIfOtherBuild() async {
     // Its exit status is not looked at: with no AeroSpace answering, it fails yet names its own
-    guard let (_, output) = await Self.run(command.path, ["-v"]),
+    guard let (_, output) = await Self.run(command.path, ["-v"], timeout: .seconds(5)),
       let versions = AeroSpaceVersions(output: output), versions.appIsOtherBuild
     else { return }
     log.info(
       "AeroSpace \(versions.app ?? "", privacy: .public) runs; restarting it onto \(versions.command, privacy: .public)"
     )
     let target = "gui/\(getuid())/\(Self.label)"
-    let result = await Self.run("/bin/launchctl", ["kickstart", "-k", target])
+    let result = await Self.run("/bin/launchctl", ["kickstart", "-k", target], timeout: .seconds(5))
     if result?.status != 0 {
       Problems.report(
         "could not restart AeroSpace onto noren's build (\(target)): \(result?.output ?? "")")
     }
   }
 
-  /// `executable`'s exit status and output, nil when it could not run. Off the main thread:
-  /// AeroSpace may be slow to answer.
+  /// `executable`'s exit status and output, nil when it could not run or exceeded `timeout`. Off
+  /// the main thread: AeroSpace may be slow to answer.
   @concurrent
-  private nonisolated static func run(_ executable: String, _ arguments: [String]) async -> (
+  private nonisolated static func run(
+    _ executable: String, _ arguments: [String], timeout: Duration? = nil
+  ) async -> (
     status: Int32, output: String
   )? {
     let process = Process()
@@ -115,8 +144,23 @@ final class BundledAeroSpace: Part {
     } catch {
       return nil
     }
+    var timer: DispatchWorkItem?
+    let timedOut = OSAllocatedUnfairLock(initialState: false)
+    if let timeout {
+      let item = DispatchWorkItem {
+        timedOut.withLock { $0 = true }
+        if process.isRunning { process.terminate() }
+      }
+      let comps = timeout.components
+      let nanos = comps.seconds * 1_000_000_000 + comps.attoseconds / 1_000_000_000
+      DispatchQueue.global(qos: .utility).asyncAfter(
+        deadline: .now() + .nanoseconds(Int(nanos)), execute: item)
+      timer = item
+    }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
+    timer?.cancel()
+    if timedOut.withLock({ $0 }) { return nil }
     return (process.terminationStatus, String(decoding: data, as: UTF8.self))
   }
 }

@@ -1,0 +1,136 @@
+diff --git a/Sources/AppBundle/tree/WorkspacesContainerEx.swift b/Sources/AppBundle/tree/WorkspacesContainerEx.swift
+index 1111111..2222222 100644
+--- a/Sources/AppBundle/tree/WorkspacesContainerEx.swift
++++ b/Sources/AppBundle/tree/WorkspacesContainerEx.swift
+@@ -16,8 +16,13 @@ extension WorkspacesContainer {
+         if let workspace { return workspace }
+ 
+         let stub = getStubWorkspace(forPoint: parent.info.rect.topLeftCorner)
+-        check(setVisibleWorkspace(stub))
+-        return stub
++        if setVisibleWorkspace(stub) { return stub }
++        let fallback = (1 ... Int.max).lazy
++            .map { Workspace.get(byName: String($0)) }
++            .first { $0.isEffectivelyEmpty && !$0.isVisible && !config.persistentWorkspaces.contains($0.name) && $0.forceAssignedMonitorInfo == nil }
++            .orDie("Can't create empty workspace")
++        _ = setVisibleWorkspace(fallback)
++        return fallback
+     }
+ 
+     @MainActor func bindWorkspace(_ workspace: Workspace) -> Bool {
+@@ -41,7 +46,9 @@ extension WorkspacesContainer {
+     {
+         return prev
+     }
+-    if let candidate = container.mostRecentChild as? Workspace {
++    if let candidate = container.mostRecentChild as? Workspace,
++       isValidAssignment(workspace: candidate, point: point)
++    {
+         return candidate
+     }
+     return (1 ... Int.max).lazy
+diff --git a/Sources/AppBundle/tree/MacApp.swift b/Sources/AppBundle/tree/MacApp.swift
+index 1111111..2222222 100644
+--- a/Sources/AppBundle/tree/MacApp.swift
++++ b/Sources/AppBundle/tree/MacApp.swift
+@@ -217,15 +217,17 @@ final class MacApp: AbstractApp {
+ 
+     func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
+         setFrameJobs.removeValue(forKey: windowId)?.cancel()
++        guard let nativeWindowId = windowIdMapping.forward[windowId], let thread else { return }
+         let semaphore = DispatchSemaphore(value: 0)
+-        let job = withWindowAsync(windowId, .nonCancellable) { [axApp] window, job in
++        let job = thread.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [axApp, windows] job in
++            defer { semaphore.signal() }
++            guard let window = windows.threadGuarded[nativeWindowId] else { return }
+             try? disableAnimations(app: axApp.threadGuarded, job) {
+-                try setFrame(window, topLeft, size, job)
++                try setFrame(window.ax, topLeft, size, job)
+             }
+-            semaphore.signal()
+         }
+         switch job.isCancelled {
+             case true: return
+-            case false: semaphore.wait()
++            case false: _ = semaphore.wait(timeout: .now() + .milliseconds(250))
+         }
+     }
+ 
+@@ -280,11 +282,15 @@ final class MacApp: AbstractApp {
+     }
+ 
+     func getAxRectForTermination(_ windowId: OpaqueWindowId) -> Rect? {
++        guard let nativeWindowId = windowIdMapping.forward[windowId], let thread else { return nil }
+         let future = CompletableFuture<Rect?>()
+-        let job = withWindowAsync(windowId, .nonCancellable) { window, job in
+-            future.complete(try AppBundle::getAxRect(window: window, job: job))
++        let job = thread.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [windows] job in
++            var rect: Rect? = nil
++            defer { future.complete(rect) }
++            guard let window = windows.threadGuarded[nativeWindowId] else { return }
++            rect = try? AppBundle::getAxRect(window: window.ax, job: job)
+         }
+         return switch job.isCancelled {
+             case true: nil
+-            case false: future.blockingGet()
++            case false: future.blockingGet(timeout: .now() + .milliseconds(250)) ?? nil
+         }
+     }
+ 
+diff --git a/Sources/AppBundle/util/CompletableFuture.swift b/Sources/AppBundle/util/CompletableFuture.swift
+index 1111111..2222222 100644
+--- a/Sources/AppBundle/util/CompletableFuture.swift
++++ b/Sources/AppBundle/util/CompletableFuture.swift
+@@ -14,4 +14,9 @@ final class CompletableFuture<T>: Sendable {
+         semaphore.wait()
+         return unsafe value.orDie("semaphore should have been signaled")
+     }
++
++    func blockingGet(timeout: DispatchTime) -> T? {
++        guard semaphore.wait(timeout: timeout) == .success else { return nil }
++        return unsafe value.orDie("semaphore should have been signaled")
++    }
+ }
+diff --git a/Sources/AppBundle/util/appBundleUtil.swift b/Sources/AppBundle/util/appBundleUtil.swift
+index 1111111..2222222 100644
+--- a/Sources/AppBundle/util/appBundleUtil.swift
++++ b/Sources/AppBundle/util/appBundleUtil.swift
+@@ -1,5 +1,6 @@
+ import AppKit
+ import Common
++import Darwin
+ import Foundation
+ import os
+ 
+@@ -26,8 +27,15 @@ func initTerminationHandler() {
+ private struct AppServerTerminationHandler: TerminationHandler {
+     @MainActor
+     func beforeTermination() {
++        if !isUnitTest {
++            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 3) {
++                _exit(1)
++            }
++        }
++        let deadline = DispatchTime.now().uptimeNanoseconds + 2_000_000_000
+         // Make all windows fullscreen before Quit
+         for window in MacWindow.allWindowsMap.values {
++            if DispatchTime.now().uptimeNanoseconds >= deadline { break }
+             // makeAllWindowsVisibleAndRestoreSize may be invoked when something went wrong (e.g. some windows are unbound)
+             // that's why it's not allowed to use `.parent` call in here
+             let monitor = window.macApp.getAxRectForTermination(window.windowId)?.center.monitorApproximation ?? mainMonitorInfo
+diff --git a/Sources/Common/util/commonUtil.swift b/Sources/Common/util/commonUtil.swift
+index 1111111..2222222 100644
+--- a/Sources/Common/util/commonUtil.swift
++++ b/Sources/Common/util/commonUtil.swift
+@@ -52,6 +52,11 @@ public func dieT<T>(_ __message: String = "", fileId: MyFileId = #myFileId) -> T
+             message: message,
+         )
+     }
++    if !isUnitTest && isServer {
++        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 4) {
++            _exit(1)
++        }
++    }
+     if let terminationHandler, !recursionDetectorDuringTermination {
+         MainActor.runSync {
+             $recursionDetectorDuringTermination.withValue(true) {
