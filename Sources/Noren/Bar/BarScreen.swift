@@ -100,8 +100,8 @@ final class BarScreen {
   /// at each change of a wallpaper that changes with the time of day; System Settings sets it at
   /// any time. For a wallpaper file with a schedule, set in System Settings, it paints the frame of
   /// the time, as macOS shows it with Dynamic chosen there, asking WallpaperClock for the next.
-  func showWallpaper() {
-    let url = NSWorkspace.shared.desktopImageURL(for: screen)
+  func showWallpaper(url overrideURL: URL? = nil) {
+    let url = overrideURL ?? NSWorkspace.shared.desktopImageURL(for: screen)
     let wallpaperFile = Wallpaper.read(url)
     var frame = 0
     if let schedule = wallpaperFile?.schedule {

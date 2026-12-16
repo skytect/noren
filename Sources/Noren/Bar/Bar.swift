@@ -72,7 +72,7 @@ final class Bar: Part {
   func start() {
     status?.start { [unowned self] in redraw() }
     clock.start { [unowned self] in redraw() }
-    WallpaperClock.observe { [unowned self] in showWallpapers() }
+    WallpaperClock.observe { [unowned self] in showWallpapers(url: $0) }
     titles = TitleWatch { [unowned self] in readTitle(fresh: true) }
     watch = MenuBarWatch(
       inMenuBar: { [unowned self] in inMenuBar($0) }, cover: { [unowned self] in uncover(false) })
@@ -162,8 +162,8 @@ final class Bar: Part {
     }
   }
 
-  private func showWallpapers() {
-    for screen in screens { screen.showWallpaper() }
+  private func showWallpapers(url: URL? = nil) {
+    for screen in screens { screen.showWallpaper(url: url) }
   }
 
   private func buildScreens() {

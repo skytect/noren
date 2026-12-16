@@ -51,7 +51,7 @@ final class Displays: Part {
         }
       }, context)
     guard wallpaper != nil else { return }
-    WallpaperClock.observe { [unowned self] in setWallpaper() }
+    WallpaperClock.observe { [unowned self] _ in setWallpaper() }
     setWallpaper()
   }
 
@@ -110,6 +110,7 @@ final class Displays: Part {
     settingWallpaper = true
     defer { settingWallpaper = false }
     var picture = wallpaper
+    var nextChange: Date?
     if let stills = WallpaperStills(of: wallpaper) {
       let now = Date()
       let frame = stills.schedule.frame(at: now, in: .current)
@@ -119,7 +120,7 @@ final class Displays: Part {
         log.error("could not show frame \(frame) of the wallpaper: \(error, privacy: .public)")
         return
       }
-      WallpaperClock.tick(at: stills.schedule.nextChange(after: now, in: .current))
+      nextChange = stills.schedule.nextChange(after: now, in: .current)
     }
     let workspace = NSWorkspace.shared
     var set = false
@@ -136,6 +137,7 @@ final class Displays: Part {
         )
       }
     }
-    if set { WallpaperClock.changed() }
+    if set { WallpaperClock.changed(to: picture) }
+    if let nextChange { WallpaperClock.tick(at: nextChange) }
   }
 }

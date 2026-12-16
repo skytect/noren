@@ -7,12 +7,12 @@
 import AppKit
 
 enum WallpaperClock {
-  private static var observers: [() -> Void] = []
+  private static var observers: [(URL?) -> Void] = []
   private static var timer: Timer?
   private static var due: Date?
 
   /// Calls `observer` whenever the wallpaper may have changed or a frame asked for comes due.
-  static func observe(_ observer: @escaping () -> Void) {
+  static func observe(_ observer: @escaping (URL?) -> Void) {
     if observers.isEmpty { followSystem() }
     observers.append(observer)
   }
@@ -29,12 +29,13 @@ enum WallpaperClock {
     due = date
   }
 
-  /// Tells every observer the wallpaper may have changed.
-  static func changed() {
+  /// Tells every observer the wallpaper may have changed; `url` is the picture noren just set,
+  /// since `NSWorkspace.desktopImageURL(for:)` can still return the previous one synchronously.
+  static func changed(to url: URL? = nil) {
     timer?.invalidate()
     timer = nil
     due = nil
-    for observer in observers { observer() }
+    for observer in observers { observer(url) }
   }
 
   private static func followSystem() {
