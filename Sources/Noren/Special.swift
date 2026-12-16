@@ -101,7 +101,13 @@ final class Special: Part {
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { [unowned self] _ in
       MainActor.assumeIsolated {
-        guard shown != nil else { return }
+        if shown == nil {
+          if dim.isVisible {
+            dim.hide()
+            dimScreenFrame = nil
+          }
+          return
+        }
         work.enqueue { [self] in await reconcile(restoreDim: true) }
       }
     }
@@ -109,7 +115,13 @@ final class Special: Part {
       forName: NSWorkspace.didHideApplicationNotification, object: nil, queue: .main
     ) { [unowned self] _ in
       MainActor.assumeIsolated {
-        guard shown != nil else { return }
+        guard shown != nil else {
+      if dim.isVisible {
+        dim.hide()
+        dimScreenFrame = nil
+      }
+      return
+    }
         work.enqueue { [self] in await reconcile() }
       }
     }
@@ -144,6 +156,9 @@ final class Special: Part {
       }
       if shown != nil {
         work.enqueue { [self] in await reconcile(restoreDim: true) }
+      } else if dim.isVisible {
+        dim.hide()
+        dimScreenFrame = nil
       }
     }
     if let asked {
@@ -197,7 +212,13 @@ final class Special: Part {
       }
       return
     }
-    guard shown != nil else { return }
+    guard shown != nil else {
+      if dim.isVisible {
+        dim.hide()
+        dimScreenFrame = nil
+      }
+      return
+    }
     switch event {
     case .focusedWorkspaceChanged(let workspace, _):
       if workspace != shown?.workspace {
@@ -486,7 +507,13 @@ final class Special: Part {
   /// tiled/moved-away windows, hides `dim` when none remain, restores `dim` after restart or screen
   /// change, and auto-hides special when focus intentionally moves to a tiled window behind it.
   private func reconcile(restoreDim: Bool = false, focusChanged: Bool = false) async {
-    guard var showing = shown else { return }
+    guard var showing = shown else {
+      if dim.isVisible {
+        dim.hide()
+        dimScreenFrame = nil
+      }
+      return
+    }
     let snapshot: AeroSpaceSnapshot
     do {
       snapshot = try await aeroSpace.snapshot(fresh: true)
@@ -816,6 +843,7 @@ private final class Dim {
   private var window: NSWindow?
   /// Monotonic counter so a cancelled fade-out's completion never orders out a newer `show()`.
   private var generation = 0
+  var isVisible: Bool { window?.isVisible == true }
 
   func show(on screen: NSScreen?) {
     guard let screen else { return }
@@ -849,6 +877,14 @@ private final class Dim {
         guard let self, self.generation == gen else { return }
         window.orderOut(nil)
       }
+    }
+    // Safety net: AppKit can drop completionHandler across display sleep/reconfigure, leaving the
+    // full-screen dim stranded over the desktop under the bar.
+    Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(250))
+      guard let self, self.generation == gen, window.isVisible else { return }
+      window.alphaValue = 0
+      window.orderOut(nil)
     }
   }
 

@@ -215,10 +215,23 @@ static void ShowPlaced(void) {
 }
 
 // NORMessagePlace: shows `window`, if held, once it is where AeroSpace put it, looking each frame of
-// the display; the hold's own deadline still shows it at the latest. Runs on gQueue.
+// the display; extends the hold deadline to 2.5s since AeroSpace has already claimed the window as
+// tiled, so slow apps (e.g. Yab) do not pop up floating at NOR_HOLD_LIMIT before their tile lands.
+// Runs on gQueue.
 static void Place(uint32_t window) {
-  if (!gHeld[@(window)]) return;
-  [gPlacing addObject:@(window)];
+  NSNumber *key = @(window);
+  if (!gHeld[key]) return;
+  if (![gPlacing containsObject:key]) {
+    NSDate *since = [NSDate date];
+    gHeld[key] = since;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), gQueue, ^{
+      if (gHeld[key] != since) return;
+      [gPlacing removeObject:key];
+      NSLog(@"noren: window %u was not placed in time; showing it", window);
+      Show(window, YES);
+    });
+  }
+  [gPlacing addObject:key];
   ShowPlaced();
   if (gPlacing.count == 0 || gPlacingTimer) return;
   gPlacingTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gQueue);
