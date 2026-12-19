@@ -16,9 +16,12 @@ final class NotesPanel: NSPanel {
   private let log = Logger(subsystem: "local.noren", category: "notes")
   private let web: WKWebView
   private let bridge: Bridge
+  private let received: ([String: Any]) -> Void
   private var ready = false
   /// Messages sent before the page loaded, delivered once it has
   private var waiting: [[String: Any]] = []
+  /// Last seen `NSPasteboard.general.changeCount` so we sync external copies without echoing our own
+  private var lastPasteboardChangeCount = -1
 
   /// - Parameters:
   ///   - received: each message the page posts, as decoded JSON
@@ -26,6 +29,7 @@ final class NotesPanel: NSPanel {
     width: CGFloat, height: CGFloat, hideFromCapture: Bool,
     received: @escaping ([String: Any]) -> Void
   ) {
+    self.received = received
     let bridge = Bridge(received: received)
     self.bridge = bridge
     let configuration = WKWebViewConfiguration()
@@ -43,7 +47,7 @@ final class NotesPanel: NSPanel {
     isOpaque = false
     backgroundColor = .clear
     hasShadow = true
-    isMovableByWindowBackground = true
+    isMovableByWindowBackground = false
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
     minSize = NSSize(width: Self.minWidth, height: Self.minHeight)
@@ -68,6 +72,11 @@ final class NotesPanel: NSPanel {
     web.frame = glass.bounds
     glass.addSubview(web)
 
+    let dragStrip = DragStripView(
+      frame: NSRect(x: 0, y: glass.bounds.height - 20, width: glass.bounds.width, height: 20))
+    dragStrip.autoresizingMask = [.width, .minYMargin]
+    glass.addSubview(dragStrip)
+
     let resizeOverlay = ResizeOverlayView(frame: glass.bounds)
     resizeOverlay.autoresizingMask = [.width, .height]
     glass.addSubview(resizeOverlay)
@@ -76,12 +85,79 @@ final class NotesPanel: NSPanel {
       ready = true
       for message in waiting { deliver(message) }
       waiting = []
+      syncClipboardIfNeeded()
     }
     guard let page = Bundle.main.resourceURL?.appending(path: "Notes") else { return }
     web.loadFileURL(page.appending(path: "index.html"), allowingReadAccessTo: page)
   }
 
   override var canBecomeKey: Bool { true }
+
+  /// Prevents NSPanel from intercepting Escape or Ctrl-[ before WKWebView/Vim sees it.
+  override func cancelOperation(_ sender: Any?) {}
+
+  override func becomeKey() {
+    super.becomeKey()
+    syncClipboardIfNeeded()
+  }
+
+  /// Bridges standard macOS Cmd shortcuts in an LSUIElement app (which has no Edit menu) so
+  /// Cmd+C/X/V/A/Z/Shift+Z and panel shortcuts work inside WKWebView.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    guard flags.contains(.command), !flags.contains(.control), !flags.contains(.option),
+      let key = event.charactersIgnoringModifiers?.lowercased()
+    else {
+      return super.performKeyEquivalent(with: event)
+    }
+    let shift = flags.contains(.shift)
+    switch (key, shift) {
+    case ("c", false):
+      return NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self)
+    case ("x", false):
+      return NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: self)
+    case ("v", false):
+      syncClipboardIfNeeded()
+      return NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self)
+    case ("a", false):
+      return NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: self)
+    case ("z", false):
+      call("undo")
+      return true
+    case ("z", true):
+      call("redo")
+      return true
+    case ("w", false):
+      received(["type": "hide"])
+      return true
+    case ("n", false):
+      received(["type": "new"])
+      return true
+    case ("k", false), ("o", false):
+      received(["type": "list"])
+      return true
+    default:
+      return super.performKeyEquivalent(with: event)
+    }
+  }
+
+  /// Syncs macOS pasteboard text into Vim's `+`/`*`/unnamed registers when an external app copied.
+  func syncClipboardIfNeeded() {
+    let pasteboard = NSPasteboard.general
+    let count = pasteboard.changeCount
+    guard count != lastPasteboardChangeCount else { return }
+    lastPasteboardChangeCount = count
+    let text = pasteboard.string(forType: .string) ?? ""
+    send(["type": "clipboard", "text": text])
+  }
+
+  /// Writes yanked/deleted Vim text to macOS pasteboard without echoing it back.
+  func writeClipboard(_ text: String) {
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    pasteboard.setString(text, forType: .string)
+    lastPasteboardChangeCount = pasteboard.changeCount
+  }
 
   /// Whether the page is there to show: noren runs from its app bundle.
   static var available: Bool {
@@ -109,6 +185,7 @@ final class NotesPanel: NSPanel {
     orderFrontRegardless()
     makeKey()
     makeFirstResponder(web)
+    syncClipboardIfNeeded()
     call("focus")
     NSAnimationContext.runAnimationGroup { context in
       context.duration = Self.fadeDuration
@@ -127,6 +204,14 @@ final class NotesPanel: NSPanel {
     web.evaluateJavaScript("noren.receive(\(json))") { [log] _, error in
       if let error { log.error("the notes page refused a message: \(error, privacy: .public)") }
     }
+  }
+}
+
+/// Transparent drag handle over the top grip bar so the panel moves when grabbed there while
+/// dragging inside the editor selects text normally.
+private final class DragStripView: NSView {
+  override func mouseDown(with event: NSEvent) {
+    window?.performDrag(with: event)
   }
 }
 

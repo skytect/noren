@@ -63,6 +63,7 @@ final class Notes: Part {
         guard shows == shown else { return }
         edit(target)
         panel.makeKey()
+        panel.syncClipboardIfNeeded()
         panel.call("focus")
       }
     } else {
@@ -163,7 +164,11 @@ final class Notes: Part {
     editing = target
     lastText = text
     doc += 1
-    panel?.send(["type": "note", "doc": doc, "text": text, "scratch": target == .scratch])
+    var payload: [String: Any] = [
+      "type": "note", "doc": doc, "text": text, "scratch": target == .scratch,
+    ]
+    if case .note(let id) = target { payload["id"] = id }
+    panel?.send(payload)
   }
 
   private func showList() {
@@ -203,6 +208,9 @@ final class Notes: Part {
     case "changed":
       guard message["doc"] as? Int == doc, let text = message["text"] as? String else { return }
       changed(text)
+    case "clipboard":
+      guard let text = message["text"] as? String else { return }
+      panel?.writeClipboard(text)
     case "height":
       break
     case "hide": hide()
