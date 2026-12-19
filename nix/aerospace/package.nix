@@ -94,6 +94,12 @@ let
   # an app no longer lists are asked. And each command began by asking the frontmost app for its
   # focused window, behind whatever it had been asked before; it now takes the window the app last
   # told by its focused-window notification, asking only for a window AeroSpace does not have.
+  # And unhide-visible-only (noren's own): `onHideApp` looped over every app calling `unhide()` and
+  # force-focused `prevFocus` whenever a single hidden app matched it — switching workspaces when a
+  # background app hid itself, spamming ShowService across all apps, and breaking on Cmd+Alt+H or
+  # focus-after-close. It now targets only the notification's regular hidden app (skipping the lock
+  # screen), delegates to `onNotif` when auto-unhide is off, and only re-focuses if the hidden app
+  # owned the currently focused window on a visible workspace.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
@@ -110,6 +116,7 @@ let
     ./fewer-ax-reads.patch
     ./system-dialog-windows.patch
     ./safe-stub-and-termination.patch
+    ./unhide-visible-only.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),

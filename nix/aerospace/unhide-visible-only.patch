@@ -1,0 +1,59 @@
+diff --git a/Sources/AppBundle/GlobalObserver.swift b/Sources/AppBundle/GlobalObserver.swift
+index d983f51..70c8ab8 100644
+--- a/Sources/AppBundle/GlobalObserver.swift
++++ b/Sources/AppBundle/GlobalObserver.swift
+@@ -20,26 +20,40 @@ enum GlobalObserver {
+     }
+ 
+     private static func onHideApp(_ notification: Notification) {
++        guard let hiddenApp = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
++            return
++        }
++        if hiddenApp.bundleIdentifier == lockScreenAppBundleId {
++            return
++        }
+         let notifName = notification.name.rawValue
+-        Task.startUnstructured { @MainActor in
+-            guard let token: RunSessionGuard = .isServerEnabled else { return }
+-            try await runLightSession(.globalObserver(notifName), token) {
+-                if config.automaticallyUnhideMacosHiddenApps {
+-                    if let w = prevFocus?.windowOrNil,
+-                       w.macAppUnsafe.nsApp.isHidden,
+-                       // "Hide others" (cmd-alt-h) -> don't force focus
+-                       // "Hide app" (cmd-h) -> force focus
+-                       MacApp.allAppsMap.values.count(where: { $0.nsApp.isHidden }) == 1
+-                    {
+-                        // Force focus
++        let shouldDelegateToOnNotif = MainActor.assumeIsolated {
++            guard let token: RunSessionGuard = .isServerEnabled else { return false }
++            if !config.automaticallyUnhideMacosHiddenApps {
++                return true
++            }
++            guard hiddenApp.activationPolicy == .regular, !hiddenApp.isTerminated, hiddenApp.isHidden else {
++                return false
++            }
++            let focusedBeforeHide = globalFocus.windowOrNil
++            let hidFocusedWindow = focusedBeforeHide?.app.pid == hiddenApp.processIdentifier
++                && focusedBeforeHide?.nodeWorkspace?.isVisible == true
++            hiddenApp.unhide()
++            guard hidFocusedWindow, let w = focusedBeforeHide else { return false }
++            Task.startUnstructured { @MainActor in
++                try await runLightSession(.globalObserver(notifName), token) {
++                    guard w.nodeWorkspace?.isVisible == true else { return }
++                    if globalFocus.windowOrNil != w {
+                         _ = w.focusWindow()
++                    } else {
+                         w.nativeFocus()
+                     }
+-                    for app in MacApp.allAppsMap.values {
+-                        app.nsApp.unhide()
+-                    }
+                 }
+             }
++            return false
++        }
++        if shouldDelegateToOnNotif {
++            onNotif(notification)
+         }
+     }
+ 
