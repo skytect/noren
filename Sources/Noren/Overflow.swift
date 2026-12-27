@@ -99,7 +99,7 @@ final class Overflow: Part {
           ["layout", "--window-id", String(window), "--fail-if-noop", layout])
         fit.applied(change)
         log.notice("window \(window)'s container made \(layout, privacy: .public)")
-        log.debug(
+        log.notice(
           "its workspace's windows: \(self.sizes(onWorkspaceOf: window, among: windows), privacy: .public)"
         )
       } catch {

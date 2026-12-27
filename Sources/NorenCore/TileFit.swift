@@ -10,10 +10,13 @@
 // larger than asked only once a later read agrees. A window never kept larger counts as having no
 // least size, so a container is only turned into an accordion once it surely cannot fit, never on
 // a guess: a resize that went past one app's least size (Resize, GapResize, which take it back)
-// leaves the rest room to fit.
+// leaves the rest room to fit. Nor does a window's least size count towards that while the size last
+// read back is for another tile than it has now, as when its workspace has just come on screen: it
+// may be one the app no longer keeps to. AeroSpace tells of the window again if the app does.
 //
-// Containers have no ids, so a container is known by its windows: an accordion noren made is
-// followed by the windows in it, and one the person set back to tiles is left alone until a
+// Containers have no ids, so a container is known by the windows in it, those in containers inside
+// it too: an accordion noren made is followed by them, however a new window splits the tiles in it,
+// and one the person set back to tiles is left alone until a
 // window joins it. When AeroSpace starts again it makes its tree afresh: an accordion noren made
 // that comes back as tiles was not set back by the person. Which accordions noren made, and which the
 // person set back, outlive noren itself (Kept): forgotten, an accordion noren made before it
@@ -102,8 +105,9 @@ public struct TileFit: Sendable {
       }
       let now = tree.windowIds(in: container)
       guard tree.isAccordion(container) else {
-        // The person changed its layout: it is theirs now
-        if !accordion.afresh { declined.append(now) }
+        // The person changed its layout: it is theirs now. With other windows in it, it is
+        // another container, the accordion having gone with a window that left
+        if !accordion.afresh, now == accordion.windows { declined.append(now) }
         continue
       }
       stillMade.append(Made(windows: now))
@@ -117,10 +121,13 @@ public struct TileFit: Sendable {
       guard let container = tree.holding(windows) else { return false }
       return !tree.isAccordion(container) && tree.windowIds(in: container).isSubset(of: windows)
     }
+    let left = Set(declined.compactMap(tree.holding))
+    let settled = Set(windows.filter(Self.isSettled).compactMap(\.nativeId))
+    let leastSettled = least.filter { settled.contains($0.key) }
     let overflowing = tree.containers.filter { container in
       tree.isVisible(container) && !tree.isAccordion(container) && tree.childCount(container) > 1
-        && !tree.windows(in: container).isEmpty && !tree.fits(container, least: least)
-        && !declined.contains { tree.windowIds(in: container).isSubset(of: $0) }
+        && !tree.windows(in: container).isEmpty && !tree.fits(container, least: leastSettled)
+        && !left.contains(container)
     }
     // The innermost first: an accordion inside may be enough for the container around it
     for container in overflowing
@@ -175,6 +182,14 @@ public struct TileFit: Sendable {
     least = learned
   }
 
+  /// Whether the size last read back from `window`'s app is for the tile it has now
+  private static func isSettled(_ window: ListedWindow) -> Bool {
+    guard let asked = window.sizeSet?.asked, let tile = window.treePath.last?.rect else {
+      return false
+    }
+    return abs(asked.width - tile.width) <= slack && abs(asked.height - tile.height) <= slack
+  }
+
   static func extent(_ size: CGSize, _ axis: TileSpill.Axis) -> CGFloat {
     axis == .width ? size.width : size.height
   }
@@ -193,6 +208,8 @@ private struct Tree {
   let containers: [Path]
   /// The windows directly in each container, in the listing's order
   private let windowsIn: [Path: [ListedWindow]]
+  /// The window server ids of the windows in each container, those in containers inside it too
+  private let idsUnder: [Path: Set<UInt32>]
   /// The containers directly in each container
   private let containersIn: [Path: [Path]]
   /// Each container's workspace, and whether it is on a screen
@@ -202,6 +219,7 @@ private struct Tree {
 
   init(_ windows: [ListedWindow], gaps: [TileSpill.Axis: CGFloat]) {
     var windowsIn: [Path: [ListedWindow]] = [:]
+    var idsUnder: [Path: Set<UInt32>] = [:]
     var containersIn: [Path: Set<Path>] = [:]
     var workspaceOf: [Path: (name: String, isVisible: Bool)] = [:]
     for window in windows where window.treePath.count > 1 {
@@ -210,6 +228,7 @@ private struct Tree {
       for depth in 1...parent.count {
         let container = Array(parent.prefix(depth))
         workspaceOf[container] = (window.workspace, window.isWorkspaceVisible)
+        if let id = window.nativeId { idsUnder[container, default: []].insert(id) }
         if depth > 1 {
           containersIn[Array(parent.prefix(depth - 1)), default: []].insert(container)
         }
@@ -217,6 +236,7 @@ private struct Tree {
     }
     containers = workspaceOf.keys.sorted { $0.count < $1.count }
     self.windowsIn = windowsIn
+    self.idsUnder = idsUnder
     self.containersIn = containersIn.mapValues(Array.init)
     self.workspaceOf = workspaceOf
     self.gaps = gaps
@@ -226,8 +246,9 @@ private struct Tree {
     windowsIn[container] ?? []
   }
 
+  /// The window server ids of the windows in `container`, those in containers inside it too
   func windowIds(in container: Path) -> Set<UInt32> {
-    Set(windows(in: container).compactMap(\.nativeId))
+    idsUnder[container] ?? []
   }
 
   func childCount(_ container: Path) -> Int {
@@ -242,14 +263,14 @@ private struct Tree {
     container.last?.layout.hasSuffix("_accordion") ?? false
   }
 
-  /// The container holding most of `windows` (window server ids), nil when none holds any
+  /// The container whose windows are most nearly `windows` (window server ids): the largest share
+  /// of the two sets together is in both, the inner one of two alike. Nil when none holds any.
   func holding(_ windows: Set<UInt32>) -> Path? {
-    var counts: [Path: Int] = [:]
-    for (container, listed) in windowsIn {
-      let held = listed.count(where: { $0.nativeId.map(windows.contains) ?? false })
-      if held > 0 { counts[container] = held }
+    let shares = idsUnder.compactMapValues { ids -> Double? in
+      let held = ids.intersection(windows).count
+      return held > 0 ? Double(held) / Double(ids.union(windows).count) : nil
     }
-    return counts.max {
+    return shares.max {
       $0.value < $1.value || ($0.value == $1.value && $0.key.count < $1.key.count)
     }?
     .key

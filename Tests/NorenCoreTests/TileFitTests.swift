@@ -195,4 +195,77 @@ import Testing
 
     #expect(fit.changes(for: crowded) == [.accordion(window: 1)])
   }
+
+  /// A row of window 1 beside a column of windows 2 and 3, the row an accordion or tiles
+  func beside(_ layout: String, tookWidth width: CGFloat? = nil) -> [ListedWindow] {
+    let row = ListedWindow.TreeStep(layout, row.rect)
+    let column = ListedWindow.TreeStep("v_tiles", CGRect(x: 505, y: 0, width: 495, height: 800))
+    return [
+      window(
+        1, under: [row], at: CGRect(x: 0, y: 0, width: 500, height: 800), tookWidth: width),
+      window(
+        2, under: [row, column], at: CGRect(x: 505, y: 0, width: 495, height: 400),
+        tookWidth: width),
+      window(3, under: [row, column], at: CGRect(x: 505, y: 405, width: 495, height: 395)),
+    ]
+  }
+
+  @Test
+  func `an accordion noren made is still its own after a new window split a tile in it and closed`()
+  {
+    var fit = fitWithGaps()
+    fit.applied(fit.changes(for: beside("h_tiles", tookWidth: 600))[0])
+    let accordion = ListedWindow.TreeStep("h_accordion", row.rect)
+    let split = ListedWindow.TreeStep("v_tiles", CGRect(x: 0, y: 0, width: 950, height: 800))
+    let joined =
+      beside("h_accordion", tookWidth: 600).dropFirst()
+      + [(1, 0), (4, 405)].map { id, y in
+        window(
+          UInt32(id), under: [accordion, split],
+          at: CGRect(x: 0, y: CGFloat(y), width: 950, height: 395))
+      }
+    #expect(fit.changes(for: Array(joined)) == [])
+
+    // Its apps now take the widths of their tiles
+    let afterItClosed = fit.changes(for: beside("h_accordion"))
+
+    #expect(afterItClosed == [.tiles(window: 1)])
+  }
+
+  @Test
+  func `least sizes read for the tiles a workspace had before do not make its new ones overflow`() {
+    var fit = fitWithGaps()
+    // Read back while each tile was 300 wide; the tiles are 500 and 495 wide now
+    let shown = beside("h_tiles").map { listed in
+      ListedWindow(
+        id: listed.id, nativeId: listed.nativeId, layout: listed.layout,
+        workspace: listed.workspace,
+        pid: listed.pid, bundleId: listed.bundleId, appName: listed.appName,
+        treePath: listed.treePath,
+        sizeSet: .init(
+          asked: CGSize(width: 300, height: 800), taken: CGSize(width: 600, height: 800)))
+    }
+    #expect(fit.changes(for: shown) == [])
+
+    let keptThere = fit.changes(for: beside("h_tiles", tookWidth: 600))
+
+    #expect(keptThere == [.accordion(window: 1)])
+  }
+
+  @Test
+  func `a column left when the accordion around it went is not taken for one set back to tiles`() {
+    var fit = fitWithGaps()
+    fit.applied(fit.changes(for: beside("h_tiles", tookWidth: 600))[0])
+    let column = ListedWindow.TreeStep("v_tiles", row.rect)
+    let left = [(2, 0), (3, 405)].map { id, y in
+      ListedWindow(
+        id: UInt32(id), nativeId: UInt32(id + 100), layout: "v_tiles", workspace: "1", pid: 1,
+        bundleId: nil, appName: "Editor",
+        treePath: [column, .init("window", CGRect(x: 0, y: y, width: 1000, height: 395))],
+        sizeSet: .init(
+          asked: CGSize(width: 1000, height: 395), taken: CGSize(width: 1000, height: 500)))
+    }
+
+    #expect(fit.changes(for: left) == [.accordion(window: 2)])
+  }
 }
