@@ -15,11 +15,13 @@
         --insert: #98c379;
         --visual: #c678dd;
         --replace: #e5c07b;
+        --on-block: #1c1f26;
         --danger: #e06c75;
         --select: rgba(97, 175, 239, 0.24);
         --match: rgba(229, 192, 123, 0.26);
         --match-border: rgba(229, 192, 123, 0.65);
         --bracket: rgba(97, 175, 239, 0.28);
+        --line-height: 1.4;
         --mono: ui-monospace, "SF Mono", Menlo, monospace;
       }
       html, body {
@@ -96,12 +98,12 @@
       .cm-editor.cm-focused { outline: none; }
       .cm-scroller {
         font-family: var(--mono);
-        line-height: 1.55;
         flex: 1 1 0;
         min-height: 0;
         overflow-y: auto;
         overflow-x: auto;
       }
+      #editor .cm-scroller { line-height: var(--line-height); }
       .cm-content {
         font-family: var(--mono);
         caret-color: var(--insert);
@@ -128,36 +130,47 @@
         font-weight: 600;
       }
 
-      /* Cursors: Insert uses crisp bar; Normal/Visual use block cursor; Replace uses underline */
-      .cm-cursor, .cm-dropCursor {
+      /* Cursors, as in a terminal's Vim: a bar in Insert, a steady solid block the height of the
+         line with its letter cut out in Normal and Visual, a bar under the letter in Replace, and
+         an empty block while the panel is not focused */
+      #editor .cm-cursor, #editor .cm-dropCursor {
         border-left: 2px solid var(--insert);
-        border-radius: 1px;
       }
       .cm-vimMode .cm-cursor {
         border-left: none !important;
       }
+      .cm-vimCursorLayer { animation: none !important; }
       .cm-fat-cursor {
-        background: rgba(97, 175, 239, 0.34) !important;
+        --block: var(--accent);
+        background: transparent !important;
+        color: var(--on-block) !important;
+        isolation: isolate;
+      }
+      /* The block itself: codemirror-vim's box is only as high as the font, less than the line */
+      .cm-fat-cursor::before {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset: calc(50% - var(--line-height) / 2 * 1em) 0;
+        background: var(--block);
+      }
+      #editor[data-mode^="visual"] .cm-fat-cursor { --block: var(--visual); }
+      /* Waiting for the rest of a command, or in Replace: codemirror-vim draws only the block's
+         foot, its letter transparent, over the letter in the text */
+      .cm-fat-cursor[style*="transparent"] {
+        background: color-mix(in srgb, var(--block) 60%, transparent) !important;
         color: transparent !important;
-        box-shadow: inset 0 0 0 1px rgba(97, 175, 239, 0.9);
-        border-radius: 2px;
       }
-      #editor[data-mode="visual"] .cm-fat-cursor,
-      #editor[data-mode="visual-line"] .cm-fat-cursor,
-      #editor[data-mode="visual-block"] .cm-fat-cursor {
-        background: rgba(198, 120, 221, 0.36) !important;
-        box-shadow: inset 0 0 0 1px rgba(198, 120, 221, 0.95);
-      }
-      #editor[data-mode="replace"] .cm-fat-cursor {
-        background: rgba(229, 192, 123, 0.22) !important;
-        box-shadow: inset 0 -2px 0 0 var(--replace);
-        border-radius: 0;
-      }
+      .cm-fat-cursor[style*="transparent"]::before { content: none; }
+      #editor[data-mode="replace"] .cm-fat-cursor { background: var(--replace) !important; }
       .cm-editor:not(.cm-focused) .cm-fat-cursor {
         background: transparent !important;
         outline: none !important;
-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
         color: transparent !important;
+      }
+      .cm-editor:not(.cm-focused) .cm-fat-cursor::before {
+        background: transparent;
+        box-shadow: inset 0 0 0 1px var(--dim);
       }
 
       /* Selections, search highlights, bracket matching */
