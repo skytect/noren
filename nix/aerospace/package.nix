@@ -100,6 +100,11 @@ let
   # focus-after-close. It now targets only the notification's regular hidden app (skipping the lock
   # screen), delegates to `onNotif` when auto-unhide is off, and only re-focuses if the hidden app
   # owned the currently focused window on a visible workspace.
+  # And overlays (noren's own): a window its app keeps over the others on every Space (the screen
+  # highlights and controls of an app using the computer, a picture in picture) was a floating
+  # window of the workspace it opened on, put in a screen corner with the rest of it whenever
+  # another workspace showed. The window server's tag for every Space now tells it, and it is no
+  # window to lay out, whatever its app.
   patches = [
     ./native-tabs-only.patch
     ./focus-after-close.patch
@@ -117,6 +122,7 @@ let
     ./system-dialog-windows.patch
     ./safe-stub-and-termination.patch
     ./unhide-visible-only.patch
+    ./overlays.patch
   ];
   # The version both binaries report: upstream's, and the patches' digest. noren restarts the
   # AeroSpace running when it reports another version than its command (BundledAeroSpace.swift),
@@ -236,7 +242,9 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preCheck
     local flagsArray=(-j "$NIX_BUILD_CORES" -c debug --disable-xctest)
     concatTo flagsArray swiftpmFlags swiftpmFlagsArray
-    TERM=dumb swift test --disable-sandbox "''${flagsArray[@]}" --filter "NorenSizeReadsTest|NorenTreesTest|NorenFocusCacheTest"
+    # AxWindowKindTest finds axDumps by walking up to .git, and without one never stops
+    mkdir -p .git
+    TERM=dumb swift test --disable-sandbox "''${flagsArray[@]}" --filter "NorenSizeReadsTest|NorenTreesTest|NorenFocusCacheTest|NorenOverlaysTest|AxWindowKindTest"
     runHook postCheck
   '';
 

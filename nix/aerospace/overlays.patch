@@ -1,0 +1,489 @@
+diff --git a/Sources/AppBundle/model/AxUiElementWindowType.swift b/Sources/AppBundle/model/AxUiElementWindowType.swift
+index 02db988..43c9752 100644
+--- a/Sources/AppBundle/model/AxUiElementWindowType.swift
++++ b/Sources/AppBundle/model/AxUiElementWindowType.swift
+@@ -104,6 +104,9 @@ extension AxUiElementMock {
+         _ activationPolicy: NSApplication.ActivationPolicy,
+         _ windowLevel: MacOsWindowLevel?,
+     ) -> Bool {
++        // noren: laid out, it would leave the screen with the workspace it opened on
++        if windowLevel == .overlay { return false }
++
+         if windowLevel != .normalWindow &&
+             // todo: Slowly roll out windowLevel for applications for which we have the appropriate dumps
+             (id == .slack || id == .chrome || id?.isFirefox == true || id == .braveBrowser || id == .screenstudio || id == .cleanshotx || id == .iterm2 || id == .outlook || id == .codex || id == .wisprFlow)
+diff --git a/Sources/AppBundle/windowLevelCache.swift b/Sources/AppBundle/windowLevelCache.swift
+index 3a1dfa8..a0979d1 100644
+--- a/Sources/AppBundle/windowLevelCache.swift
++++ b/Sources/AppBundle/windowLevelCache.swift
+@@ -1,6 +1,7 @@
+ import Common
+ import CoreGraphics
+ import Foundation
++import PrivateApi
+ 
+ @MainActor private var cache: [UInt32: MacOsWindowLevel] = [:]
+ @MainActor private var wip: AwaitableOneTimeBroadcastLatch? = nil
+@@ -23,6 +24,7 @@ import Foundation
+     var result: [UInt32: MacOsWindowLevel] = [:]
+     let options = CGWindowListOption(arrayLiteral: .excludeDesktopElements, .optionAll)
+     guard let cfArray = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [CFDictionary] else { return [:] }
++    let onEverySpace = windowsOnEverySpace(cfArray)
+     for elem in cfArray {
+         let dict = elem as NSDictionary
+ 
+@@ -32,18 +34,28 @@ import Foundation
+         guard let _windowId = dict[kCGWindowNumber] else { continue }
+         let windowId = ((_windowId as! CFNumber) as NSNumber).uint32Value
+ 
+-        result[windowId] = .new(windowLevel: windowLayer)
++        result[windowId] = .new(windowLevel: windowLayer, isOnEverySpace: onEverySpace.contains(windowId))
+     }
+     return result
+ }
+ 
++/// noren: the ids of the windows their apps put on every macOS Space
++private func windowsOnEverySpace(_ windows: [CFDictionary]) -> Set<UInt32> {
++    let ids = windows.compactMap { ($0 as NSDictionary)[kCGWindowNumber] as? NSNumber }
++    return aeroCopyWindowsOnEverySpace(ids as CFArray) as? Set<UInt32> ?? []
++}
++
+ enum MacOsWindowLevel: Sendable, Equatable {
++    /// noren: over the normal windows of every macOS Space (a screen highlight, a picture in
++    /// picture), so of no workspace
++    case overlay
+     case normalWindow
+     case alwaysOnTopWindow
+     case unknown(windowLevel: Int)
+ 
+-    static func new(windowLevel: Int) -> MacOsWindowLevel {
++    static func new(windowLevel: Int, isOnEverySpace: Bool = false) -> MacOsWindowLevel {
+         switch windowLevel {
++            case 1... where isOnEverySpace: .overlay
+             case 0: .normalWindow
+             case 3: .alwaysOnTopWindow
+             default: .unknown(windowLevel: windowLevel)
+@@ -52,6 +64,7 @@ enum MacOsWindowLevel: Sendable, Equatable {
+ 
+     static func fromJson(_ json: Json) -> MacOsWindowLevel? {
+         switch json {
++            case .string("overlay"): .overlay
+             case .string("normalWindow"): .normalWindow
+             case .string("alwaysOnTopWindow"): .alwaysOnTopWindow
+             case .int(let int): .new(windowLevel: Int(exactly: int).orDie())
+@@ -61,6 +74,7 @@ enum MacOsWindowLevel: Sendable, Equatable {
+ 
+     func toJson() -> Json {
+         switch self {
++            case .overlay: .string("overlay")
+             case .normalWindow: .string("normalWindow")
+             case .alwaysOnTopWindow: .string("alwaysOnTopWindow")
+             case .unknown(let layerNumber): .int(layerNumber)
+diff --git a/Sources/AppBundleTests/NorenOverlaysTest.swift b/Sources/AppBundleTests/NorenOverlaysTest.swift
+new file mode 100644
+index 0000000..8ffe34c
+--- /dev/null
++++ b/Sources/AppBundleTests/NorenOverlaysTest.swift
+@@ -0,0 +1,18 @@
++@testable import AppBundle
++import Testing
++
++struct NorenOverlaysTest {
++    @Test func testRaisedWindowOnEverySpaceIsAnOverlay() {
++        #expect(MacOsWindowLevel.new(windowLevel: 3, isOnEverySpace: true) == .overlay)
++        #expect(MacOsWindowLevel.new(windowLevel: 1000, isOnEverySpace: true) == .overlay)
++    }
++
++    @Test func testRaisedWindowOfOneSpaceIsNot() {
++        #expect(MacOsWindowLevel.new(windowLevel: 3, isOnEverySpace: false) == .alwaysOnTopWindow)
++        #expect(MacOsWindowLevel.new(windowLevel: 8, isOnEverySpace: false) == .unknown(windowLevel: 8))
++    }
++
++    @Test func testNormalWindowOnEverySpaceIsNot() {
++        #expect(MacOsWindowLevel.new(windowLevel: 0, isOnEverySpace: true) == .normalWindow)
++    }
++}
+diff --git a/Sources/PrivateApi/include/private.h b/Sources/PrivateApi/include/private.h
+index e12fd6a..5e90e73 100644
+--- a/Sources/PrivateApi/include/private.h
++++ b/Sources/PrivateApi/include/private.h
+@@ -35,4 +35,8 @@ void aeroCompleteKeyWindow(pid_t pid, uint32_t wid, bool handoff);
+ // Whether SkyLight has what aeroCompleteKeyWindow needs; when not, focus takes the public path.
+ bool aeroCanMakeKeyWindow(void);
+ 
++// The set of those of `windowIds` (CGWindowID numbers) that their apps put on every Space
++// (NSWindowCollectionBehaviorCanJoinAllSpaces); empty when SkyLight lacks the calls to tell.
++CFSetRef aeroCopyWindowsOnEverySpace(CFArrayRef windowIds) CF_RETURNS_RETAINED;
++
+ #endif
+diff --git a/Sources/PrivateApi/include/private.m b/Sources/PrivateApi/include/private.m
+index f7fc572..8f54437 100644
+--- a/Sources/PrivateApi/include/private.m
++++ b/Sources/PrivateApi/include/private.m
+@@ -72,3 +72,47 @@ void aeroCompleteKeyWindow(pid_t pid, uint32_t wid, bool handoff) {
+     _SLPSSetFrontProcessWithOptions(&psn, wid, 0x200);
+     aeroPostKeyEvents(&psn, wid);
+ }
++
++typedef int (*MainConnectionIDFunction)(void);
++typedef CFTypeRef (*QueryWindowsFunction)(int connection, CFArrayRef windowIds, uint32_t count);
++typedef CFTypeRef (*QueryResultCopyWindowsFunction)(CFTypeRef query);
++typedef bool (*IteratorAdvanceFunction)(CFTypeRef iterator);
++typedef uint32_t (*IteratorGetWindowIDFunction)(CFTypeRef iterator);
++typedef uint64_t (*IteratorGetTagsFunction)(CFTypeRef iterator);
++
++// The window server's tag of a window on every Space
++static const uint64_t kOnEverySpaceTag = 1 << 11;
++
++CFSetRef aeroCopyWindowsOnEverySpace(CFArrayRef windowIds) {
++    static MainConnectionIDFunction mainConnection;
++    static QueryWindowsFunction queryWindows;
++    static QueryResultCopyWindowsFunction copyWindows;
++    static IteratorAdvanceFunction advance;
++    static IteratorGetWindowIDFunction getWindowID;
++    static IteratorGetTagsFunction getTags;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        void *skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
++        if (!skyLight) { return; }
++        mainConnection = (MainConnectionIDFunction)dlsym(skyLight, "SLSMainConnectionID");
++        queryWindows = (QueryWindowsFunction)dlsym(skyLight, "SLSWindowQueryWindows");
++        copyWindows = (QueryResultCopyWindowsFunction)dlsym(skyLight, "SLSWindowQueryResultCopyWindows");
++        advance = (IteratorAdvanceFunction)dlsym(skyLight, "SLSWindowIteratorAdvance");
++        getWindowID = (IteratorGetWindowIDFunction)dlsym(skyLight, "SLSWindowIteratorGetWindowID");
++        getTags = (IteratorGetTagsFunction)dlsym(skyLight, "SLSWindowIteratorGetTags");
++    });
++    CFMutableSetRef result = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
++    if (!mainConnection || !queryWindows || !copyWindows || !advance || !getWindowID || !getTags) { return result; }
++    CFTypeRef query = queryWindows(mainConnection(), windowIds, (uint32_t)CFArrayGetCount(windowIds));
++    CFTypeRef iterator = query ? copyWindows(query) : NULL;
++    while (iterator && advance(iterator)) {
++        if (!(getTags(iterator) & kOnEverySpaceTag)) { continue; }
++        uint32_t windowId = getWindowID(iterator);
++        CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt32Type, &windowId);
++        CFSetAddValue(result, number);
++        CFRelease(number);
++    }
++    if (iterator) { CFRelease(iterator); }
++    if (query) { CFRelease(query); }
++    return result;
++}
+diff --git a/axDumps/grokbot.json5 b/axDumps/grokbot.json5
+new file mode 100644
+index 0000000..8cdb3e3
+--- /dev/null
++++ b/axDumps/grokbot.json5
+@@ -0,0 +1,117 @@
++{
++  "AXActivationPoint" : "<AXValue 0x7bdd8d1cb0> {value = x:-1.000000 y:1183.000000 type = kAXValueCGPointType}",
++  "AXCancelButton" : null,
++  "AXCloseButton" : {
++    "AXEnabled" : 1,
++    "AXParent" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXRole" : "AXButton",
++    "AXSubrole" : "AXCloseButton",
++    "AXTitle" : null,
++    "AXTopLevelUIElement" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "Aero.AxFailed" : "get.AXTitle(noValue)",
++    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
++  },
++  "AXDefaultButton" : null,
++  "AXDocument" : "",
++  "AXFocused" : 0,
++  "AXFrame" : "<AXValue 0x7bdc849fc0> {value = x:1799.000000 y:1150.000000 w:1800.000000 h:1121.000000 type = kAXValueCGRectType}",
++  "AXFullScreen" : 0,
++  "AXFullScreenButton" : {
++    "AXEnabled" : 1,
++    "AXParent" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXRole" : "AXButton",
++    "AXSubrole" : "AXFullScreenButton",
++    "AXTitle" : null,
++    "AXTopLevelUIElement" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "Aero.AxFailed" : "get.AXTitle(noValue)",
++    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
++  },
++  "AXGrowArea" : null,
++  "AXMain" : 1,
++  "AXMinimizeButton" : {
++    "AXEnabled" : 1,
++    "AXParent" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXRole" : "AXButton",
++    "AXSubrole" : "AXMinimizeButton",
++    "AXTitle" : null,
++    "AXTopLevelUIElement" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "Aero.AxFailed" : "get.AXTitle(noValue)",
++    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
++  },
++  "AXMinimized" : 0,
++  "AXModal" : 0,
++  "AXParent" : "<AXUIElement Application 0x7bdbcd0b70> {pid=18527}",
++  "AXPosition" : "<AXValue 0x7bdd8d1cb0> {value = x:1799.000000 y:1150.000000 type = kAXValueCGPointType}",
++  "AXProxy" : null,
++  "AXRole" : "AXWindow",
++  "AXSections" : [
++    "{\n    SectionDescription = Content;\n    SectionObject = \"<AXUIElement 0x7bdbcd14a0> {pid=18527}\";\n    SectionUniqueID = AXContent;\n}",
++    "{\n    SectionObject = \"<AXUIElement 0x7bdbcd0b70> {pid=18527}\";\n    SectionUniqueID = AXContainer;\n}"
++  ],
++  "AXSize" : "<AXValue 0x7bdd8d2df0> {value = w:1800.000000 h:1121.000000 type = kAXValueCGSizeType}",
++  "AXSubrole" : "AXStandardWindow",
++  "AXTitle" : "Grok Bot",
++  "AXTitleUIElement" : null,
++  "AXToolbarButton" : null,
++  "AXZoomButton" : {
++    "AXEnabled" : 1,
++    "AXParent" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXRole" : "AXButton",
++    "AXSubrole" : "AXFullScreenButton",
++    "AXTitle" : null,
++    "AXTopLevelUIElement" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "Aero.AxFailed" : "get.AXTitle(noValue)",
++    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
++  },
++  "Aero.AXApp" : {
++    "AXExtrasMenuBar" : null,
++    "AXFocusedUIElement" : null,
++    "AXFocusedWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXFrame" : null,
++    "AXFrontmost" : 0,
++    "AXFunctionRowTopLevelElements" : [
++
++    ],
++    "AXMainWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXManualAccessibility" : 0,
++    "AXMenuBar" : "<AXUIElement 0x7bdbcd0b70> {pid=18527}",
++    "AXPosition" : null,
++    "AXRole" : "AXApplication",
++    "AXSize" : null,
++    "AXTitle" : "Grok Bot",
++    "AXWindows" : [
++      "AXUIElement(windowId_native=40915, title=\"Sand\", role=\"AXWindow\", subrole=\"AXDialog\")",
++      "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++      "AXUIElement(windowId_native=40914, title=\"Sand\", role=\"AXWindow\", subrole=\"AXDialog\")",
++      "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
++    ],
++    "Aero.AxFailed" : "isWritable.AXFunctionRowTopLevelElements(failure), get.AXFrame(attributeUnsupported), isWritable.AXFrame(failure), get.AXFocusedUIElement(noValue), get.AXExtrasMenuBar(noValue), isWritable.AXExtrasMenuBar(failure), get.AXSize(attributeUnsupported), isWritable.AXSize(attributeUnsupported), get.AXPosition(attributeUnsupported), isWritable.AXPosition(attributeUnsupported)",
++    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
++    "Aero.AxWritable" : "AXManualAccessibility, AXFrontmost"
++  },
++  "Aero.App.appBundleId" : "com.anysphere.sand",
++  "Aero.App.nsApp.activationPolicy" : "regular",
++  "Aero.App.nsApp.appBundlePath" : "file:///Applications/Grok%20Bot.app/",
++  "Aero.App.nsApp.execPath" : "file:///Applications/Grok%20Bot.app/Contents/MacOS/Grok%20Bot",
++  "Aero.App.pid" : 18527,
++  "Aero.App.version" : "1.15.0",
++  "Aero.App.versionShort" : "1.15.0",
++  "Aero.AxFailed" : "isWritable.AXFrame(failure), get.AXGrowArea(failure), isWritable.AXActivationPoint(failure), get.AXProxy(noValue), get.AXDefaultButton(noValue), get.AXTitleUIElement(noValue), get.AXCancelButton(noValue), get.AXToolbarButton(noValue)",
++  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
++  "Aero.AxUiElementWindowType" : "window",
++  "Aero.AxUiElementWindowType_isDialogHeuristic" : false,
++  "Aero.AxWritable" : "AXFullScreen, AXPosition, AXSections, AXMain, AXMinimized, AXSize",
++  "Aero.macOS.version" : "Version 27.2.1 (Build 26B8132)",
++  "Aero.on-window-detected" : [
++
++  ],
++  "Aero.treeNodeParent" : "Optional(AppBundle.TilingContainer)",
++  "Aero.windowId_native" : 40911,
++  "Aero.windowId_opaque" : "377",
++  "Aero.windowLevel" : "normalWindow",
++  "Aero.workspace" : "2"
++}
+diff --git a/axDumps/grokbot_computer_use_controls.json5 b/axDumps/grokbot_computer_use_controls.json5
+new file mode 100644
+index 0000000..0b50eff
+--- /dev/null
++++ b/axDumps/grokbot_computer_use_controls.json5
+@@ -0,0 +1,107 @@
++{
++  "AXActivationPoint" : "<AXValue 0x7bdd8d2df0> {value = x:-1.000000 y:1183.000000 type = kAXValueCGPointType}",
++  "AXCancelButton" : null,
++  "AXCloseButton" : {
++    "AXEnabled" : 1,
++    "AXParent" : "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXRole" : "AXButton",
++    "AXSubrole" : "AXCloseButton",
++    "AXTitle" : null,
++    "AXTopLevelUIElement" : "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXWindow" : "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "Aero.AxFailed" : "get.AXTitle(noValue)",
++    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
++  },
++  "AXDefaultButton" : null,
++  "AXDocument" : "",
++  "AXFocused" : 0,
++  "AXFrame" : "<AXValue 0x7bdbddb180> {value = x:1799.000000 y:1181.000000 w:442.000000 h:176.000000 type = kAXValueCGRectType}",
++  "AXFullScreen" : 0,
++  "AXFullScreenButton" : null,
++  "AXGrowArea" : null,
++  "AXMain" : 0,
++  "AXMinimizeButton" : {
++    "AXEnabled" : 0,
++    "AXParent" : "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXRole" : "AXButton",
++    "AXSubrole" : "AXMinimizeButton",
++    "AXTitle" : null,
++    "AXTopLevelUIElement" : "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXWindow" : "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "Aero.AxFailed" : "get.AXTitle(noValue)",
++    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
++  },
++  "AXMinimized" : 0,
++  "AXModal" : 0,
++  "AXParent" : "<AXUIElement Application 0x7bdbcd11d0> {pid=18527}",
++  "AXPosition" : "<AXValue 0x7bdd392280> {value = x:1799.000000 y:1181.000000 type = kAXValueCGPointType}",
++  "AXProxy" : null,
++  "AXRole" : "AXWindow",
++  "AXSections" : [
++    "{\n    SectionDescription = Content;\n    SectionObject = \"<AXUIElement 0x7bdbd655f0> {pid=18527}\";\n    SectionUniqueID = AXContent;\n}",
++    "{\n    SectionObject = \"<AXUIElement 0x7bdbd656b0> {pid=18527}\";\n    SectionUniqueID = AXContainer;\n}"
++  ],
++  "AXSize" : "<AXValue 0x7bdd3929d0> {value = w:442.000000 h:176.000000 type = kAXValueCGSizeType}",
++  "AXSubrole" : "AXStandardWindow",
++  "AXTitle" : "Sand",
++  "AXTitleUIElement" : null,
++  "AXToolbarButton" : null,
++  "AXZoomButton" : {
++    "AXEnabled" : 0,
++    "AXParent" : "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXRole" : "AXButton",
++    "AXSubrole" : "AXZoomButton",
++    "AXTitle" : null,
++    "AXTopLevelUIElement" : "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXWindow" : "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "Aero.AxFailed" : "get.AXTitle(noValue)",
++    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
++  },
++  "Aero.AXApp" : {
++    "AXExtrasMenuBar" : null,
++    "AXFocusedUIElement" : null,
++    "AXFocusedWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXFrame" : null,
++    "AXFrontmost" : 0,
++    "AXFunctionRowTopLevelElements" : [
++
++    ],
++    "AXMainWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXManualAccessibility" : 0,
++    "AXMenuBar" : "<AXUIElement 0x7bdbd656b0> {pid=18527}",
++    "AXPosition" : null,
++    "AXRole" : "AXApplication",
++    "AXSize" : null,
++    "AXTitle" : "Grok Bot",
++    "AXWindows" : [
++      "AXUIElement(windowId_native=40915, title=\"Sand\", role=\"AXWindow\", subrole=\"AXDialog\")",
++      "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++      "AXUIElement(windowId_native=40914, title=\"Sand\", role=\"AXWindow\", subrole=\"AXDialog\")",
++      "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
++    ],
++    "Aero.AxFailed" : "isWritable.AXFunctionRowTopLevelElements(failure), get.AXFrame(attributeUnsupported), isWritable.AXFrame(failure), get.AXFocusedUIElement(noValue), get.AXExtrasMenuBar(noValue), isWritable.AXExtrasMenuBar(failure), get.AXSize(attributeUnsupported), isWritable.AXSize(attributeUnsupported), get.AXPosition(attributeUnsupported), isWritable.AXPosition(attributeUnsupported)",
++    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
++    "Aero.AxWritable" : "AXManualAccessibility, AXFrontmost"
++  },
++  "Aero.App.appBundleId" : "com.anysphere.sand",
++  "Aero.App.nsApp.activationPolicy" : "regular",
++  "Aero.App.nsApp.appBundlePath" : "file:///Applications/Grok%20Bot.app/",
++  "Aero.App.nsApp.execPath" : "file:///Applications/Grok%20Bot.app/Contents/MacOS/Grok%20Bot",
++  "Aero.App.pid" : 18527,
++  "Aero.App.version" : "1.15.0",
++  "Aero.App.versionShort" : "1.15.0",
++  "Aero.AxFailed" : "isWritable.AXFrame(failure), get.AXGrowArea(failure), isWritable.AXActivationPoint(failure), get.AXFullScreenButton(noValue), get.AXProxy(noValue), get.AXDefaultButton(noValue), get.AXTitleUIElement(noValue), get.AXCancelButton(noValue), get.AXToolbarButton(noValue)",
++  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
++  "Aero.AxUiElementWindowType" : "popup",
++  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
++  "Aero.AxWritable" : "AXPosition, AXSections, AXMain",
++  "Aero.macOS.version" : "Version 27.2.1 (Build 26B8132)",
++  "Aero.on-window-detected" : [
++
++  ],
++  "Aero.treeNodeParent" : "Optional(AppBundle.FloatingWindowsContainer)",
++  "Aero.windowId_native" : 40912,
++  "Aero.windowId_opaque" : "372",
++  "Aero.windowLevel" : "overlay",
++  "Aero.workspace" : "2"
++}
+diff --git a/axDumps/grokbot_computer_use_highlight.json5 b/axDumps/grokbot_computer_use_highlight.json5
+new file mode 100644
+index 0000000..bdcbca7
+--- /dev/null
++++ b/axDumps/grokbot_computer_use_highlight.json5
+@@ -0,0 +1,77 @@
++{
++  "AXActivationPoint" : "<AXValue 0x7bdd390c00> {value = x:-1.000000 y:1183.000000 type = kAXValueCGPointType}",
++  "AXCancelButton" : null,
++  "AXCloseButton" : null,
++  "AXDefaultButton" : null,
++  "AXDocument" : "",
++  "AXFocused" : 0,
++  "AXFrame" : "<AXValue 0x7bdbdda780> {value = x:1799.000000 y:1181.000000 w:1800.000000 h:1182.000000 type = kAXValueCGRectType}",
++  "AXFullScreen" : 0,
++  "AXFullScreenButton" : null,
++  "AXGrowArea" : null,
++  "AXMain" : 0,
++  "AXMinimizeButton" : null,
++  "AXMinimized" : 0,
++  "AXModal" : 0,
++  "AXParent" : "<AXUIElement Application 0x7bdbcd17a0> {pid=18527}",
++  "AXPosition" : "<AXValue 0x7bdd390c00> {value = x:1799.000000 y:1181.000000 type = kAXValueCGPointType}",
++  "AXProxy" : null,
++  "AXRole" : "AXWindow",
++  "AXSections" : [
++    "{\n    SectionDescription = Content;\n    SectionObject = \"<AXUIElement 0x7bdbd65680> {pid=18527}\";\n    SectionUniqueID = AXContent;\n}",
++    "{\n    SectionObject = \"<AXUIElement 0x7bdbd652f0> {pid=18527}\";\n    SectionUniqueID = AXContainer;\n}"
++  ],
++  "AXSize" : "<AXValue 0x7bdd391f80> {value = w:1800.000000 h:1182.000000 type = kAXValueCGSizeType}",
++  "AXSubrole" : "AXDialog",
++  "AXTitle" : "Sand",
++  "AXTitleUIElement" : null,
++  "AXToolbarButton" : null,
++  "AXZoomButton" : null,
++  "Aero.AXApp" : {
++    "AXExtrasMenuBar" : null,
++    "AXFocusedUIElement" : null,
++    "AXFocusedWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXFrame" : null,
++    "AXFrontmost" : 0,
++    "AXFunctionRowTopLevelElements" : [
++
++    ],
++    "AXMainWindow" : "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++    "AXManualAccessibility" : 0,
++    "AXMenuBar" : "<AXUIElement 0x7bdbd65350> {pid=18527}",
++    "AXPosition" : null,
++    "AXRole" : "AXApplication",
++    "AXSize" : null,
++    "AXTitle" : "Grok Bot",
++    "AXWindows" : [
++      "AXUIElement(windowId_native=40915, title=\"Sand\", role=\"AXWindow\", subrole=\"AXDialog\")",
++      "AXUIElement(windowId_native=40912, title=\"Sand\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
++      "AXUIElement(windowId_native=40914, title=\"Sand\", role=\"AXWindow\", subrole=\"AXDialog\")",
++      "AXUIElement(windowId_native=40911, title=\"Grok Bot\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
++    ],
++    "Aero.AxFailed" : "isWritable.AXFunctionRowTopLevelElements(failure), get.AXFrame(attributeUnsupported), isWritable.AXFrame(failure), get.AXFocusedUIElement(noValue), get.AXExtrasMenuBar(noValue), isWritable.AXExtrasMenuBar(failure), get.AXSize(attributeUnsupported), isWritable.AXSize(attributeUnsupported), get.AXPosition(attributeUnsupported), isWritable.AXPosition(attributeUnsupported)",
++    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
++    "Aero.AxWritable" : "AXManualAccessibility, AXFrontmost"
++  },
++  "Aero.App.appBundleId" : "com.anysphere.sand",
++  "Aero.App.nsApp.activationPolicy" : "regular",
++  "Aero.App.nsApp.appBundlePath" : "file:///Applications/Grok%20Bot.app/",
++  "Aero.App.nsApp.execPath" : "file:///Applications/Grok%20Bot.app/Contents/MacOS/Grok%20Bot",
++  "Aero.App.pid" : 18527,
++  "Aero.App.version" : "1.15.0",
++  "Aero.App.versionShort" : "1.15.0",
++  "Aero.AxFailed" : "isWritable.AXFrame(failure), get.AXGrowArea(failure), get.AXMinimizeButton(noValue), get.AXCloseButton(noValue), isWritable.AXActivationPoint(failure), get.AXFullScreenButton(noValue), get.AXProxy(noValue), get.AXDefaultButton(noValue), get.AXTitleUIElement(noValue), get.AXCancelButton(noValue), get.AXZoomButton(noValue), get.AXToolbarButton(noValue)",
++  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
++  "Aero.AxUiElementWindowType" : "popup",
++  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
++  "Aero.AxWritable" : "AXPosition, AXSections",
++  "Aero.macOS.version" : "Version 27.2.1 (Build 26B8132)",
++  "Aero.on-window-detected" : [
++
++  ],
++  "Aero.treeNodeParent" : "Optional(AppBundle.FloatingWindowsContainer)",
++  "Aero.windowId_native" : 40914,
++  "Aero.windowId_opaque" : "373",
++  "Aero.windowLevel" : "overlay",
++  "Aero.workspace" : "2"
++}
